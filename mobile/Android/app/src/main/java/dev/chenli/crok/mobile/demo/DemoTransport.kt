@@ -19,6 +19,7 @@ import dev.chenli.crok.mobile.data.SessionDetail
 import dev.chenli.crok.mobile.data.SessionGroup
 import dev.chenli.crok.mobile.data.PendingLogin
 import dev.chenli.crok.mobile.data.PendingOption
+import dev.chenli.crok.mobile.logic.QuestionAnswers
 import dev.chenli.crok.mobile.data.RelayErrorCode
 import dev.chenli.crok.mobile.data.ListRefreshResult
 import dev.chenli.crok.mobile.data.ListRefreshState
@@ -319,7 +320,7 @@ class DemoTransport(
                 updateCommand(command.id) { it.copy(status = CommandStatus.PENDING, error = null, updatedAt = clock()) }
                 runPrompt(command.sessionDocId, command.id, command.text, command.attachments)
             }
-            "commands:answer" -> return answer(sessionDocId, args["interactionId"] as? String, args["optionId"] as? String)
+            "commands:answer" -> return answer(sessionDocId, args["interactionId"] as? String, args["optionId"] as? String, args["answers"] as? List<*>)
             "commands:discard" -> {
                 val id = args["commandId"] as? String
                 state.update { s -> s.copy(commands = s.commands.filterNot { it.id == id && it.status == CommandStatus.FAILED }) }
@@ -736,14 +737,22 @@ class DemoTransport(
         }
     }
 
-    /** `commands:answer`: only for the request the session waits on now; the first answer from any device wins. */
-    private fun answer(sessionDocId: String?, interactionId: String?, optionId: String?): JsonElement {
+    /**
+     * `commands:answer`: only for the request the session waits on now; the first answer from any device wins. The
+     * agent's questions also take `"answer"` with at least one answer.
+     */
+    private fun answer(sessionDocId: String?, interactionId: String?, optionId: String?, answers: List<*>?): JsonElement {
         val session = session(sessionDocId)
         val pending = session.detail.pending
         if (!session.detail.online || pending == null || pending.id != interactionId) {
             throw RelayException(RelayErrorCode.EXPIRED, "That request was already answered.")
         }
-        val option = pending.options.firstOrNull { it.optionId == optionId } ?: throw RelayException(RelayErrorCode.INVALID, "No such choice.")
+        val option = if (pending.isQuestion && optionId == QuestionAnswers.ANSWER) {
+            if (answers.isNullOrEmpty()) throw RelayException(RelayErrorCode.INVALID, "Answer at least one question.")
+            PendingOption(QuestionAnswers.ANSWER, "Send", "allow_once")
+        } else {
+            pending.options.firstOrNull { it.optionId == optionId } ?: throw RelayException(RelayErrorCode.INVALID, "No such choice.")
+        }
         val id = newCommand(session.id, "answer", text = option.optionId)
         if (answered.add(pending.id)) takeAnswer(session.id, id, option) else updateCommand(id) { it.copy(status = CommandStatus.DONE, updatedAt = clock()) }
         return ref(id)

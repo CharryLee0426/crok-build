@@ -320,6 +320,10 @@ export const closeSession = mutation({
  * The session's permission request waiting for an answer, or none (`pending` absent) once it was answered anywhere or
  * the turn ended. Viewers show it with its choices; `commands:answer` brings the choice back.
  */
+/** A pending question request keeps at most this many questions, of at most this many choices each. */
+const MAX_QUESTIONS = 8;
+const MAX_QUESTION_OPTIONS = 12;
+
 export const setPending = mutation({
   args: { hostId: v.id("hosts"), sessionId: v.string(), pending: v.optional(pendingInteraction) },
   handler: async (ctx, { hostId, sessionId, pending }) => {
@@ -335,6 +339,14 @@ export const setPending = mutation({
           title: pending.title.slice(0, 500),
           detail: pending.detail?.slice(0, 4_000),
           options: pending.options.slice(0, 8),
+          questions: pending.questions?.slice(0, MAX_QUESTIONS).map((q) => ({
+            question: q.question.slice(0, 1_000),
+            multiSelect: q.multiSelect,
+            options: q.options.slice(0, MAX_QUESTION_OPTIONS).map((o) => ({
+              label: o.label.slice(0, 200),
+              description: o.description?.slice(0, 1_000),
+            })),
+          })),
         }
       : undefined;
     if (JSON.stringify(session.pending) !== JSON.stringify(next)) await ctx.db.patch(session._id, { pending: next });

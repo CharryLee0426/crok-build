@@ -569,10 +569,15 @@ final class ConvexRelay: RelayBackend, SessionsAPI, CommandsAPI, DevicesAPI, Acc
         return ref.commandId
     }
 
-    func answer(_ sessionDocId: DocID, interactionId: String, optionId: String) async throws -> DocID {
-        let ref: CommandRef = try await call(
-            "commands:answer",
-            ["sessionDocId": .string(sessionDocId), "interactionId": .string(interactionId), "optionId": .string(optionId)])
+    func answer(_ sessionDocId: DocID, interactionId: String, optionId: String, answers: [QuestionAnswer]?)
+        async throws -> DocID
+    {
+        var args: [String: JSONValue] = [
+            "sessionDocId": .string(sessionDocId), "interactionId": .string(interactionId), "optionId": .string(optionId),
+        ]
+        // Only with an answer to questions: a relay before questions refuses the argument.
+        if let answers { args["answers"] = .array(answers.map(\.json)) }
+        let ref: CommandRef = try await call("commands:answer", args)
         return ref.commandId
     }
 

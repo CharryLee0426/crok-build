@@ -48,6 +48,8 @@ final class SessionViewModel {
     var actionError: RelayError?
     /// The pending request this phone just answered, until the computer takes the answer (the request's id changes).
     private(set) var answeringRequestId: String?
+    /// The question card's picks and words, for the pending request it names; a new request starts a new draft.
+    var questionDraft = QuestionDraft()
     /// The transcript follows its end (no scroll-to-bottom button). iOS 18+: `follower.follows`; iOS 17: the bottom
     /// sentinel is on screen.
     var isAtBottom = true {
@@ -388,6 +390,7 @@ final class SessionViewModel {
         if !value.isRunning { finishAllReveals() }
         if value.unreadCount > 0 { scheduleMarkRead(force: false) }
         if let answering = answeringRequestId, value.pending?.id != answering { answeringRequestId = nil }
+        if value.pending?.id != questionDraft.requestId { questionDraft = QuestionDraft(requestId: value.pending?.id) }
     }
 
     private func scheduleMarkRead(force: Bool) {
@@ -848,11 +851,30 @@ final class SessionViewModel {
     /// Answers the pending request with one of its options. The buttons stay disabled until the computer takes an
     /// answer; `EXPIRED` (another device or the computer answered first) is not worth an alert, the card just goes.
     func answer(_ option: PendingOption, to request: PendingInteraction) async {
+        await send(optionId: option.optionId, answers: nil, to: request)
+    }
+
+    /// Sends the question card's answers (every question with a pick or words); nothing while none has either.
+    func answerQuestions(_ request: PendingInteraction) async {
+        guard let questions = request.answerableQuestions, questionDraft.requestId == request.id else { return }
+        let answers = questionDraft.answers(for: questions)
+        guard !answers.isEmpty else { return }
+        await send(optionId: Self.answerOptionId, answers: answers, to: request)
+    }
+
+    /// Skips the agent's questions: the agent hears the person declined.
+    func skipQuestions(_ request: PendingInteraction) async {
+        await send(optionId: Self.skipOptionId, answers: nil, to: request)
+    }
+
+    static let answerOptionId = "answer"
+    static let skipOptionId = "skip"
+
+    private func send(optionId: String, answers: [QuestionAnswer]?, to request: PendingInteraction) async {
         guard answeringRequestId == nil else { return }
         answeringRequestId = request.id
-        guard let error = await engine.answer(sessionDocId, interactionId: request.id, optionId: option.optionId) else {
-            return
-        }
+        guard let error = await engine.answer(sessionDocId, interactionId: request.id, optionId: optionId, answers: answers)
+        else { return }
         if answeringRequestId == request.id { answeringRequestId = nil }
         if error.code != .expired { actionError = error }
     }

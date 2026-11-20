@@ -64,6 +64,12 @@ export const InfoIcon = (p: IconProps) => (
     <path d="M12 11v5.5M12 7.6v.1" />
   </Icon>
 );
+export const QuestionIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M9.6 9.4a2.5 2.5 0 0 1 4.85.85c0 1.65-2.45 2.2-2.45 3.6M12 16.6v.1" />
+  </Icon>
+);
 export const ChevronLeftIcon = (p: IconProps) => (
   <Icon {...p}>
     <path d="m14.5 5.5-6.5 6.5 6.5 6.5" />

@@ -75,6 +75,8 @@ private struct SessionContent: View {
     @Environment(\.dismiss) private var dismiss
     @State private var planExpanded = false
     @FocusState private var composerFocused: Bool
+    /// The screen between the navigation bar and the keyboard or home indicator (caps the question card).
+    @State private var availableHeight: CGFloat = 0
     @AppStorage(SessionTheme.storageKey) private var themeID = SessionTheme.noneID
     @Environment(\.colorScheme) private var colorScheme
 
@@ -141,7 +143,7 @@ private struct SessionContent: View {
                 }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                ComposerView(model: model, focused: $composerFocused) {
+                ComposerView(model: model, focused: $composerFocused, availableHeight: availableHeight) {
                     // What was sent shows at the bottom. A transcript that fits is there already (see `contentFits`).
                     let scrolling = !model.contentFits
                     model.followBottom(scrolling: scrolling)
@@ -149,6 +151,7 @@ private struct SessionContent: View {
                 }
                 .modifier(VisibleBottomEdge(model: model))
             }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { availableHeight = $0 }
             .onChange(of: model.contentTick) { _, _ in
                 if model.shouldFollowBottom && !model.contentFits { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
             }

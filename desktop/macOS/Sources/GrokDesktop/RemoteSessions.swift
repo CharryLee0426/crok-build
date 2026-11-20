@@ -633,15 +633,19 @@ extension AppStore {
         return workingElsewhere.contains(session)
     }
 
-    /// `x.ai/remote/permission_resolved`: another device answered a request a task still shows.
+    /// `x.ai/remote/permission_resolved`: another device answered a request a task still shows (a permission request,
+    /// or the agent's questions).
     func dropAnsweredApproval(_ params: [String: Any], id: UUID) {
         guard let toolCall = RemoteAccount.text(params["toolCallId"]) else { return }
         let answered = runs[id]?.approvals.filter { $0.toolCallID == toolCall } ?? []
-        guard !answered.isEmpty else { return }
+        let questions = runs[id]?.questions.filter { $0.toolCallID == toolCall } ?? []
+        guard !answered.isEmpty || !questions.isEmpty else { return }
         for approval in answered {
             try? clients[id]?.respond(id: approval.requestID, result: ["outcome": ["outcome": "cancelled"]])
         }
+        for question in questions { try? clients[id]?.respond(id: question.requestID, result: ["outcome": "cancelled"]) }
         runs[id]?.approvals.removeAll { $0.toolCallID == toolCall }
+        runs[id]?.questions.removeAll { $0.toolCallID == toolCall }
         if state.selectedConversationID == id { banner = L10n.t("remote_answered_elsewhere", "Answered on another device.") }
     }
 }

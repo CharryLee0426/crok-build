@@ -498,10 +498,13 @@ final class CrokEngine {
         return await perform { _ = try await commands.stop(id) }
     }
 
-    /// Answers a session's pending permission request, as if clicked on its computer.
-    func answer(_ id: DocID, interactionId: String, optionId: String) async -> RelayError? {
+    /// Answers a session's pending request (a permission, or the agent's questions with `answers`), as if answered on
+    /// its computer.
+    func answer(_ id: DocID, interactionId: String, optionId: String, answers: [QuestionAnswer]? = nil) async -> RelayError? {
         let commands = self.commands
-        return await perform { _ = try await commands.answer(id, interactionId: interactionId, optionId: optionId) }
+        return await perform {
+            _ = try await commands.answer(id, interactionId: interactionId, optionId: optionId, answers: answers)
+        }
     }
 
     // MARK: New sessions

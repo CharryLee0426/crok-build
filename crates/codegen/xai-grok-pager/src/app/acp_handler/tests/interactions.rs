@@ -212,6 +212,42 @@
     }
 
     #[test]
+    fn a_question_answered_on_another_device_closes_its_card() {
+        // Remote control: a phone answered the agent's questions first; the card here goes, and other cards stay.
+        let mut app = make_app_with_agent("sess-A");
+        let (tx, _rx) = tokio::sync::oneshot::channel();
+        let raw = serde_json::value::to_raw_value(&serde_json::json!({
+            "sessionId": "sess-A",
+            "toolCallId": "tc-q",
+            "questions": [{ "question": "Which color?", "options": [{ "label": "Blue", "description": "" }] }],
+            "mode": "default",
+        }))
+        .unwrap();
+        handle(
+            AcpClientMessage::ExtMethod(xai_acp_lib::AcpArgs {
+                request: acp::ExtRequest::new("x.ai/ask_user_question", raw.into()),
+                response_tx: tx,
+            }),
+            &mut app,
+        );
+        assert!(test_agent(&app, AgentId(0)).question_view.is_some());
+        let resolved = |tool_call_id: &str| {
+            acp::ExtNotification::new(
+                xai_grok_shell::remote_control::PERMISSION_RESOLVED_METHOD,
+                serde_json::value::to_raw_value(
+                    &serde_json::json!({ "sessionId": "sess-A", "toolCallId": tool_call_id }),
+                )
+                .unwrap()
+                .into(),
+            )
+        };
+        assert!(!handle_ext_notification(&resolved("tc-other"), &mut app));
+        assert!(test_agent(&app, AgentId(0)).question_view.is_some(), "another call's answer leaves it");
+        assert!(handle_ext_notification(&resolved("tc-q"), &mut app));
+        assert!(test_agent(&app, AgentId(0)).question_view.is_none(), "answered elsewhere: the card goes");
+    }
+
+    #[test]
     fn mcp_elicit_opens_elicitation_view_and_parks_response() {
         let mut app = make_app_with_agent("sess-A");
         let (tx, mut rx) = tokio::sync::oneshot::channel();

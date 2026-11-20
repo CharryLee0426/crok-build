@@ -614,6 +614,22 @@ LoggingHarness().run()
         XCTAssertEqual(store.banner, L10n.t("remote_answered_elsewhere", "Answered on another device."))
     }
 
+    func testQuestionsAnsweredOnAnotherDeviceLeaveTheTask() throws {
+        let store = AppStore(stateFile: directory.appendingPathComponent("state.json"), binaryPath: "/usr/bin/false")
+        defer { store.shutdown() }
+        let project = Project(path: directory.path)
+        let task = Conversation(projectID: project.id, title: "Task", sessionID: "s1")
+        store.state = DesktopState(projects: [project], conversations: [task], selectedProjectID: project.id, selectedConversationID: task.id)
+        let question = AgentQuestion(question: "Which color?", options: ["Red"], multiSelect: false)
+        store.runs[task.id, default: RunState()].questions = [
+            QuestionRequest(requestID: 7, questions: [question], toolCallID: "call_q"),
+            QuestionRequest(requestID: 8, questions: [question], toolCallID: "call_other"),
+        ]
+        XCTAssertTrue(store.receiveRemote("x.ai/remote/permission_resolved", params: ["sessionId": "s1", "toolCallId": "call_q"], id: task.id))
+        XCTAssertEqual(store.runs[task.id]?.questions.map(\.toolCallID), ["call_other"])
+        XCTAssertEqual(store.banner, L10n.t("remote_answered_elsewhere", "Answered on another device."))
+    }
+
     // MARK: New tasks on other computers
 
     private let newTaskComputers: [String: Any] = [

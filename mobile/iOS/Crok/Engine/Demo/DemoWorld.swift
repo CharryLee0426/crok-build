@@ -626,11 +626,15 @@ final class DemoWorld {
 
     /// `commands:answer`: the first answer to the pending request wins; one for a request that is no longer pending is
     /// `EXPIRED`. The computer takes it a moment later, the request goes, and the turn goes on (or ends, if denied).
-    func answer(sessionId: DocID, interactionId: String, optionId: String) throws {
+    func answer(sessionId: DocID, interactionId: String, optionId: String, answers: [QuestionAnswer]? = nil) throws {
         let s = try index(of: sessionId)
         guard sessions[s].detail.online, let pending = sessions[s].detail.pending, pending.id == interactionId,
             !sessions[s].answered
         else { throw RelayError(.expired, "That request was already answered.") }
+        if let questions = pending.answerableQuestions {
+            try answerQuestions(s, questions: questions, optionId: optionId, answers: answers)
+            return
+        }
         guard let option = pending.options.first(where: { $0.optionId == optionId }) else {
             throw RelayError(.invalid, "No such choice.")
         }
@@ -662,6 +666,89 @@ final class DemoWorld {
             self.finishTurn(s, reply: DemoWorld.allowedReply)
         }
     }
+
+    // MARK: Questions
+
+    /// The agent's questions in place of the permission request of `session` (the deps session): its last tool call
+    /// becomes `ask_user_question`.
+    static func askQuestions(_ session: inout Session, at: Double) {
+        let questions = [
+            PendingQuestion(
+                question: "Which versions should I move the relay to?",
+                options: [
+                    PendingQuestionOption(
+                        label: "Latest", description: "convex 1.27.3 and next 15.5.4; next changes its caching defaults"),
+                    PendingQuestionOption(label: "Patch releases only", description: "Bug fixes, no behavior changes"),
+                    PendingQuestionOption(label: "Only convex"),
+                ]),
+            PendingQuestion(
+                question: "What should I run after the update?", multiSelect: true,
+                options: [
+                    PendingQuestionOption(label: "Unit tests", description: "npm test, about 40 s"),
+                    PendingQuestionOption(label: "Type check", description: "tsc --noEmit"),
+                    PendingQuestionOption(
+                        label: "End-to-end against dev Convex", description: "Needs the dev deployment; about 3 min"),
+                ]),
+        ]
+        session.preview = questions[0].question
+        if let last = session.events.indices.last {
+            session.events[last].title = "Ask: \(questions[0].question)"
+            session.events[last].text = questions.map(\.question).joined(separator: "\n")
+            session.events[last].toolKind = "other"
+        }
+        session.detail.pending = PendingInteraction(
+            id: "call_deps_ask#1", kind: "question", title: "2 questions from Crok",
+            detail: questions.map { q in
+                ([q.question] + q.options.map { "- \($0.label)" }).joined(separator: "\n")
+            }.joined(separator: "\n\n"),
+            toolKind: "other", options: [PendingOption(optionId: "skip", name: "Skip", kind: "reject_once")],
+            questions: questions, at: at)
+    }
+
+    /// `commands:answer` for the agent's questions: `"skip"`, or `"answer"` with answers that fit (as the relay checks
+    /// them). A moment later the computer takes it and the agent replies with what it heard.
+    private func answerQuestions(_ s: Int, questions: [PendingQuestion], optionId: String, answers: [QuestionAnswer]?)
+        throws
+    {
+        let reply: String
+        switch optionId {
+        case "skip":
+            reply = DemoWorld.questionsSkippedReply
+        case "answer":
+            let answers = answers ?? []
+            for answer in answers {
+                guard let question = questions.first(where: { $0.question == answer.question }) else {
+                    throw RelayError(.invalid, "No such question.")
+                }
+                let labels = Set(question.options.map(\.label))
+                guard answer.selected.allSatisfy(labels.contains), question.multiSelect || answer.selected.count <= 1
+                else { throw RelayError(.invalid, "No such choice.") }
+            }
+            let given = answers.filter { !$0.selected.isEmpty || !($0.text ?? "").isEmpty }
+            guard !given.isEmpty else { throw RelayError(.invalid, "Answer at least one question.") }
+            reply = "Thanks. " + given.map { answer in
+                let words = answer.selected + [answer.text].compactMap { $0 }
+                return "**\(answer.question)** \(words.joined(separator: ", "))"
+            }.joined(separator: " ")
+        default:
+            throw RelayError(.invalid, "No such choice.")
+        }
+        sessions[s].answered = true
+        sessions[s].turn?.cancel()
+        let sessionId = sessions[s].detail.id
+        sessions[s].turn = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(700))
+            guard let self, !Task.isCancelled, let s = try? self.index(of: sessionId) else { return }
+            self.sessions[s].detail.pending = nil
+            self.sessions[s].answered = false
+            if let tool = self.sessions[s].events.last(where: { $0.kind == .tool && $0.status == "pending" })?.id {
+                self.updateEvent(s, id: tool, status: optionId == "skip" ? "failed" : "completed")
+            }
+            self.finishTurn(s, reply: reply)
+        }
+    }
+
+    static let questionsSkippedReply = "OK, I won't update anything for now. Tell me which versions you want."
 
     /// The reply, then the end of the turn.
     private func finishTurn(_ s: Int, reply: String) {

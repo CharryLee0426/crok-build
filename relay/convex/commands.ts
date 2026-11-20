@@ -7,7 +7,7 @@ import { fail, ownCommand, requireSession, requireViewer, viewerLabel } from "./
 import type { Attachment } from "./files";
 import { claimAttachments, withUrls } from "./files";
 import { isStarting, modelsFor, opensWithSetup, supports, takesAttachments } from "./lib/starting";
-import { attachmentInput, configId } from "./schema";
+import { attachmentInput, configId, questionAnswer } from "./schema";
 
 /**
  * What a phone or the web asks a computer to do. The computer's bridge sees new commands at once (its `inbox`
@@ -287,21 +287,70 @@ export const setConfig = mutation({
   },
 });
 
+const MAX_ANSWER_TEXT = 4_000;
+
+type QuestionAnswer = { question: string; selected: string[]; text?: string };
+
 /**
- * Answers the session's pending permission request with one of its options, as if clicked on the computer. The first
- * answer from any device wins; one for a request that is no longer pending is `EXPIRED`.
+ * A question request's answers as the command carries them (`{"answers": [...]}`), checked against the questions
+ * asked: each names one of them once, picks only its choices (one unless `multiSelect`), and has a pick or words. An
+ * answer with neither is left out; at least one must remain.
+ */
+export function questionAnswerText(
+  questions: { question: string; multiSelect: boolean; options: { label: string }[] }[],
+  answers: QuestionAnswer[],
+): string {
+  const seen = new Set<string>();
+  const kept: QuestionAnswer[] = [];
+  for (const answer of answers) {
+    const asked = questions.find((q) => q.question === answer.question);
+    if (!asked) fail("INVALID", "That question was not asked.");
+    if (seen.has(answer.question)) fail("INVALID", "A question is answered twice.");
+    seen.add(answer.question);
+    const selected = [...new Set(answer.selected)];
+    if (selected.some((label) => !asked.options.some((option) => option.label === label))) {
+      fail("INVALID", "No such choice.");
+    }
+    if (!asked.multiSelect && selected.length > 1) fail("INVALID", "That question takes one choice.");
+    const text = answer.text?.trim() ? answer.text : undefined;
+    if (text && text.length > MAX_ANSWER_TEXT) fail("INVALID", "That answer is too long.");
+    if (!selected.length && !text) continue;
+    kept.push(text ? { question: answer.question, selected, text } : { question: answer.question, selected });
+  }
+  if (!kept.length) fail("INVALID", "Answer at least one question, or skip.");
+  return JSON.stringify({ answers: kept });
+}
+
+/**
+ * Answers the session's pending request as if on the computer: a permission request with one of its options; a
+ * question request with `optionId: "answer"` and `answers`, or `"skip"`. The first answer from any device wins; one
+ * for a request that is no longer pending is `EXPIRED`.
  */
 export const answer = mutation({
-  args: { sessionDocId: v.string(), interactionId: v.string(), optionId: v.string() },
-  handler: async (ctx, { sessionDocId, interactionId, optionId }) => {
+  args: {
+    sessionDocId: v.string(),
+    interactionId: v.string(),
+    optionId: v.string(),
+    answers: v.optional(v.array(questionAnswer)),
+  },
+  handler: async (ctx, { sessionDocId, interactionId, optionId, answers }) => {
     const viewer = await requireViewer(ctx);
     const session = await requireSession(ctx, viewer, sessionDocId);
     const pending = session.pending;
     if (!session.online || !pending || pending.id !== interactionId) {
       fail("EXPIRED", "That request was already answered.");
     }
-    if (!pending.options.some((option) => option.optionId === optionId)) fail("INVALID", "No such choice.");
-    const commandId = await insertCommand(ctx, viewer, session, "answer", { text: optionId, interactionId });
+    let text: string;
+    if (pending.kind === "question") {
+      if (optionId === "skip") text = "skip";
+      else if (optionId === "answer" && answers) text = questionAnswerText(pending.questions ?? [], answers);
+      else fail("INVALID", "Answer the questions, or skip.");
+    } else {
+      if (answers) fail("INVALID", "A permission request takes one of its choices.");
+      if (!pending.options.some((option) => option.optionId === optionId)) fail("INVALID", "No such choice.");
+      text = optionId;
+    }
+    const commandId = await insertCommand(ctx, viewer, session, "answer", { text, interactionId });
     return { commandId };
   },
 });

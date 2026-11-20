@@ -59,9 +59,11 @@ protocol CommandsAPI: Sendable {
         async throws -> DocID
     func stop(_ sessionDocId: DocID) async throws -> DocID
     func requestInfo(_ sessionDocId: DocID) async throws -> DocID
-    /// Answers the session's pending permission request; `EXPIRED` once it is no longer pending (another device or the
-    /// computer answered first).
-    func answer(_ sessionDocId: DocID, interactionId: String, optionId: String) async throws -> DocID
+    /// Answers the session's pending request; `EXPIRED` once it is no longer pending (another device or the computer
+    /// answered first). A permission request takes one of its options; the agent's questions take `"answer"` with
+    /// `answers` (nil for anything else), or `"skip"`. `INVALID` for an answer that does not fit the request.
+    func answer(_ sessionDocId: DocID, interactionId: String, optionId: String, answers: [QuestionAnswer]?)
+        async throws -> DocID
     /// Sets the session's model or thinking level on its computer; the command's `result` holds `{model, effort}`
     /// once applied. `INVALID` for a value its computer does not offer.
     func setConfig(_ sessionDocId: DocID, configId: ConfigOption, value: String) async throws -> DocID
@@ -72,6 +74,10 @@ protocol CommandsAPI: Sendable {
 }
 
 extension CommandsAPI {
+    func answer(_ sessionDocId: DocID, interactionId: String, optionId: String) async throws -> DocID {
+        try await answer(sessionDocId, interactionId: interactionId, optionId: optionId, answers: nil)
+    }
+
     func sendPrompt(_ sessionDocId: DocID, text: String, clientId: String) async throws -> DocID {
         try await sendPrompt(sessionDocId, text: text, clientId: clientId, attachments: [])
     }

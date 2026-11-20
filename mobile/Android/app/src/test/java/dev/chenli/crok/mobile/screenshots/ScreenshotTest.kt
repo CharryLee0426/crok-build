@@ -7,7 +7,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.chenli.crok.mobile.auth.PendingSignIn
@@ -108,6 +112,8 @@ class ScreenshotTest {
         dark: Boolean = false,
         glass: GlassLevel = GlassLevel.Liquid,
         appearance: SessionAppearance = SessionAppearance(),
+        /** Taps and typing before the picture (picks on a question card). */
+        interact: () -> Unit = {},
         content: @Composable () -> Unit,
     ) {
         compose.mainClock.autoAdvance = false
@@ -118,6 +124,7 @@ class ScreenshotTest {
                 }
             }
         }
+        interact()
         compose.mainClock.advanceTimeBy(1_000)
         compose.onRoot().captureRoboImage("build/outputs/roborazzi/$name.png")
     }
@@ -192,6 +199,36 @@ class ScreenshotTest {
             answering = if (answering) DemoData.WAITING_REQUEST else null,
             deviceModels = deviceModels(session.detail.deviceId),
         )
+    }
+
+    /** The waiting session asked the agent's questions instead ([pending]); [answering]: this phone's answer is on its way. */
+    private fun questionSession(
+        answering: Boolean = false,
+        pending: dev.chenli.crok.mobile.data.PendingInteraction = DemoData.questionRequest(now),
+    ): SessionUiState {
+        val session = DemoData.sessions(now).first { it.id == DemoData.WAITING_SESSION }
+        return SessionUiState.build(
+            row = session.row(),
+            detail = session.detail.copy(pending = pending),
+            gone = false,
+            transcript = TranscriptState(DemoData.waitingEvents(now).sortedByDescending { it.seq }, loaded = true, historyComplete = true),
+            prompts = emptyList(),
+            optimistic = emptyList(),
+            connection = ConnectionState.Connected,
+            zone = zone,
+            answering = if (answering) pending.id else null,
+            deviceModels = deviceModels(session.detail.deviceId),
+        )
+    }
+
+    /** Eight questions of four choices each: taller than the card may grow, so the questions scroll inside it. */
+    private fun manyQuestions(): dev.chenli.crok.mobile.data.PendingInteraction {
+        val base = DemoData.questionRequest(now)
+        val questions = (1..8).map { n ->
+            val q = base.questions!![(n - 1) % 2]
+            q.copy(question = "$n. ${q.question}", options = q.options + dev.chenli.crok.mobile.data.PendingQuestionOption("Something else", "Ask me again later"))
+        }
+        return base.copy(title = "8 questions from Crok", questions = questions)
     }
 
     /** A session listed from its computer's disk, opened before its history arrived. */
@@ -480,6 +517,37 @@ class ScreenshotTest {
     @Config(qualifiers = "+fr")
     fun permissionRequestAnsweringFrench() = shoot("26-session-permission-answering-fr", dark = true) {
         SessionContent(waitingSession(answering = true), draft = "", now = now, actions = SessionActions())
+    }
+
+    // The agent's questions any device can answer (relay/DESIGN.md §2 "Questions from any device", §6).
+
+    @Test
+    fun questionRequest() = shoot("26b-session-question") {
+        SessionContent(questionSession(), draft = "", now = now, actions = SessionActions())
+    }
+
+    @Test
+    fun questionRequestPickedDark() = shoot(
+        "26c-session-question-picked-dark",
+        dark = true,
+        interact = {
+            compose.onNodeWithText("Docs").performClick()
+            compose.onNodeWithText("Home").performClick()
+            compose.onNodeWithTag("question-other-1").performTextInput("And the changelog")
+        },
+    ) {
+        SessionContent(questionSession(), draft = "", now = now, actions = SessionActions())
+    }
+
+    @Test
+    fun questionRequestLong() = shoot("26d-session-question-long") {
+        SessionContent(questionSession(pending = manyQuestions()), draft = "", now = now, actions = SessionActions())
+    }
+
+    @Test
+    @Config(qualifiers = "+de")
+    fun questionRequestAnsweringGerman() = shoot("26e-session-question-answering-de", dark = true) {
+        SessionContent(questionSession(answering = true), draft = "", now = now, actions = SessionActions())
     }
 
     // New sessions from the phone (relay/DESIGN.md §5, "New sessions").

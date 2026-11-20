@@ -239,9 +239,11 @@ final class DemoRelay: RelayBackend, SessionsAPI, CommandsAPI, DevicesAPI, Accou
         }
     }
 
-    func answer(_ sessionDocId: DocID, interactionId: String, optionId: String) async throws -> DocID {
+    func answer(_ sessionDocId: DocID, interactionId: String, optionId: String, answers: [QuestionAnswer]?)
+        async throws -> DocID
+    {
         try await mutate { world in
-            try world.answer(sessionId: sessionDocId, interactionId: interactionId, optionId: optionId)
+            try world.answer(sessionId: sessionDocId, interactionId: interactionId, optionId: optionId, answers: answers)
             return world.newId("command")
         }
     }

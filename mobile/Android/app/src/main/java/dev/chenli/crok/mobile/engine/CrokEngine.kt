@@ -6,6 +6,8 @@ import dev.chenli.crok.mobile.data.AttachmentUploader
 import dev.chenli.crok.mobile.data.RelayFiles
 import dev.chenli.crok.mobile.data.UploadUrl
 import dev.chenli.crok.mobile.logic.OutgoingAttachment
+import dev.chenli.crok.mobile.logic.QuestionAnswer
+import dev.chenli.crok.mobile.logic.QuestionAnswers
 import java.io.File
 import dev.chenli.crok.mobile.data.CommandDoc
 import dev.chenli.crok.mobile.data.CommandRef
@@ -511,13 +513,25 @@ class CrokEngine(
         suspend fun requestInfo(sessionDocId: String): String =
             call("commands:requestInfo", mapOf("sessionDocId" to sessionDocId), CommandRef.serializer()).commandId
 
-        /** Answers the session's pending permission request; `EXPIRED` once that request is no longer pending. */
-        suspend fun answer(sessionDocId: String, interactionId: String, optionId: String): String =
-            call(
-                "commands:answer",
-                mapOf("sessionDocId" to sessionDocId, "interactionId" to interactionId, "optionId" to optionId),
-                CommandRef.serializer(),
-            ).commandId
+        /**
+         * Answers the session's pending request: a permission request with one of its options; the agent's questions
+         * with [QuestionAnswers.ANSWER] and [answers], or [QuestionAnswers.SKIP]. `EXPIRED` once that request is no
+         * longer pending, `INVALID` for an answer that does not fit it.
+         */
+        suspend fun answer(
+            sessionDocId: String,
+            interactionId: String,
+            optionId: String,
+            answers: List<QuestionAnswer>? = null,
+        ): String {
+            val args = buildMap<String, Any?> {
+                put("sessionDocId", sessionDocId)
+                put("interactionId", interactionId)
+                put("optionId", optionId)
+                if (answers != null) put("answers", answers.map { it.args() })
+            }
+            return call("commands:answer", args, CommandRef.serializer()).commandId
+        }
 
         /**
          * `commands:setConfig`: the session's model ([ConfigId.MODEL]) or thinking level ([ConfigId.EFFORT], an effort's

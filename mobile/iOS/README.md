@@ -78,6 +78,7 @@ every screen runs unchanged.
 | `-CrokPageSize 8` | transcript page size (default 50), to try paging |
 | `-CrokDemoLatency 400` | with `-CrokDemo`: every query's first answer comes after 400 ms, as over the network |
 | `-CrokDemoHistory 120` | with `-CrokDemo`: 120 earlier events above the Markdown showcase, as in a long session |
+| `-CrokDemoQuestion YES` | with `-CrokDemo`: "Bump the relay's dependencies" waits on two questions from the agent (one pick, several picks, with descriptions) instead of its permission request; Send and Skip are simulated |
 | `-CrokDemoStudioOnline YES` | with `-CrokDemo`: Studio is online with an older crok that publishes no models (the dimmed model pill) |
 | `-CrokDemoConfigFails "<reason>"` | with `-CrokDemo`: the computer refuses every model or thinking-level change with that reason |
 | `-CrokDemoO11y unconfigured` / `forbidden` | with `-CrokDemo`: the o11y tab shows that state instead of its demo pages |

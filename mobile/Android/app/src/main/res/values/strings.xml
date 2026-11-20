@@ -79,6 +79,7 @@
     <!-- Session -->
     <string name="session_status_working">working…</string>
     <string name="session_status_waiting">waiting for approval on %1$s</string>
+    <string name="session_status_question">waiting for your answer on %1$s</string>
     <string name="session_status_idle">idle · %1$s</string>
     <string name="session_status_offline">offline · %1$s</string>
     <string name="session_history_loading">Loading from %1$s…</string>
@@ -103,6 +104,9 @@
     <string name="composer_placeholder">Message crok on %1$s…</string>
     <string name="composer_offline">%1$s is offline. Start crok or Crok Desktop there to continue this session.</string>
     <string name="permission_asks">Crok on %1$s asks:</string>
+    <string name="question_other_hint">Other answer…</string>
+    <string name="question_skip">Skip</string>
+    <string name="question_send_progress">Send (%1$d of %2$d)</string>
     <string name="composer_send">Send</string>
     <string name="composer_stop">Stop</string>
     <string name="prompt_not_sent">Not sent: %1$s</string>
