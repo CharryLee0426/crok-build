@@ -176,13 +176,43 @@ struct AgentQuestion: Identifiable {
     var question: String
     var options: [String]
     var multiSelect: Bool
+    /// What picking a choice means, by its label (the agent writes one for most choices).
+    var descriptions: [String: String] = [:]
+
+    /// A question of an `x.ai/ask_user_question` request; nil without its text.
+    init?(params value: [String: Any]) {
+        guard let question = value["question"] as? String else { return nil }
+        let options = value["options"] as? [[String: Any]] ?? []
+        self.init(question: question, options: options.compactMap { $0["label"] as? String },
+                  multiSelect: value["multiSelect"] as? Bool ?? value["multi_select"] as? Bool ?? false)
+        for option in options {
+            if let label = option["label"] as? String, let detail = option["description"] as? String,
+               !detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { descriptions[label] = detail }
+        }
+    }
+
+    init(question: String, options: [String], multiSelect: Bool, descriptions: [String: String] = [:]) {
+        self.question = question
+        self.options = options
+        self.multiSelect = multiSelect
+        self.descriptions = descriptions
+    }
 }
 
 struct QuestionRequest: Identifiable {
     var id = UUID()
     var requestID: Any
     var questions: [AgentQuestion]
+    /// The `ask_user_question` tool call it is for, so a request answered on another device can be withdrawn.
+    var toolCallID: String?
 
+    /// Whether a question has an answer: a choice picked, or words of the person's own.
+    static func isAnswered(_ question: AgentQuestion, selections: [String: Set<String>], notes: [String: String]) -> Bool {
+        !(selections[question.question] ?? []).isEmpty || !(notes[question.question] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// The `accepted` answer for the agent. A question with neither a choice nor words is left out (unanswered); one
+    /// answered in words only is "Other", with the words as its notes.
     func response(answers: [String: [String]], notes: [String: String] = [:]) -> [String: Any] {
         var wireAnswers: [String: [String]] = [:]
         var annotations: [String: [String: String]] = [:]
@@ -191,7 +221,8 @@ struct QuestionRequest: Identifiable {
             let selected = question.options.filter { supplied.contains($0) }
             let custom = supplied.filter { !question.options.contains($0) }
             let note = ([notes[question.question] ?? ""] + custom).filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.joined(separator: "\n")
-            wireAnswers[question.question] = selected.isEmpty && !note.isEmpty ? ["Other"] : selected
+            guard !selected.isEmpty || !note.isEmpty else { continue }
+            wireAnswers[question.question] = selected.isEmpty ? ["Other"] : selected
             if !note.isEmpty { annotations[question.question] = ["notes": note] }
         }
         return ["outcome": "accepted", "answers": wireAnswers, "annotations": annotations]

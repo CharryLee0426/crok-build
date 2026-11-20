@@ -100,43 +100,81 @@ struct ApprovalCard: View {
 
 struct QuestionCard: View {
     @EnvironmentObject var store: AppStore
+    @ObservedObject private var language = L10n.state
     var request: QuestionRequest
     @State private var selections: [String: Set<String>] = [:]
     @State private var notes: [String: String] = [:]
+    /// The questions' own height: the list is that tall, up to `maxListHeight`, and scrolls past it. A scroll view on
+    /// its own has no height of its own in this stack and was squeezed to a line, hiding every choice.
+    @State private var listHeight: CGFloat = 0
+    static let maxListHeight: CGFloat = 320
+
+    private var answered: Int { request.questions.filter { QuestionRequest.isAnswered($0, selections: selections, notes: notes) }.count }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("A question from Crok", systemImage: "bubble.left.and.bubble.right").font(.system(size: 15, weight: .semibold))
+            Label(L10n.t("question_card_title", "A question from Crok"), systemImage: "bubble.left.and.bubble.right").font(.system(size: 15, weight: .semibold))
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     ForEach(request.questions) { question in
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(question.question).font(.system(size: 14, weight: .medium))
-                            ForEach(question.options, id: \.self) { option in
-                                Button {
-                                    if question.multiSelect {
-                                        if selections[question.question, default: []].contains(option) { selections[question.question]?.remove(option) }
-                                        else { selections[question.question, default: []].insert(option) }
-                                    } else { selections[question.question] = [option] }
-                                } label: {
-                                    Label(option, systemImage: selections[question.question, default: []].contains(option) ? "checkmark.circle.fill" : "circle").font(.system(size: 13))
-                                }.buttonStyle(.plain)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(question.question).font(.system(size: 14, weight: .medium)).fixedSize(horizontal: false, vertical: true)
+                            if question.multiSelect {
+                                Text(L10n.t("question_pick_many", "Choose any that apply")).font(.system(size: 11)).foregroundStyle(Theme.muted)
                             }
-                            DesktopTextField("Or write a response…", text: Binding(get: { notes[question.question] ?? "" }, set: { notes[question.question] = $0 }), symbol: "text.bubble")
+                            ForEach(question.options, id: \.self) { option in optionRow(option, of: question) }
+                            DesktopTextField(L10n.t("question_other_placeholder", "Or write your own answer…"),
+                                             text: Binding(get: { notes[question.question] ?? "" }, set: { notes[question.question] = $0 }), symbol: "text.bubble")
+                                .padding(.top, 2)
                         }
                     }
-                }.frame(maxWidth: .infinity, alignment: .leading)
-            }.frame(maxHeight: 220)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { listHeight = $0 }
+            }
+            .frame(height: listHeight > 0 ? min(listHeight, Self.maxListHeight) : Self.maxListHeight)
             HStack {
                 Spacer()
-                Button("Skip") { store.answer(request, answers: [:], cancelled: true) }.buttonStyle(.plain)
-                Button("Continue") {
+                Button(L10n.t("question_skip", "Skip")) { store.answer(request, answers: [:], cancelled: true) }.buttonStyle(.plain)
+                Button(answered < request.questions.count && answered > 0
+                       ? L10n.t("question_continue_partial", "Continue ({answered} of {total})", ["answered": "\(answered)", "total": "\(request.questions.count)"])
+                       : L10n.t("question_continue", "Continue")) {
                     var answers: [String: [String]] = [:]
                     for question in request.questions {
                         answers[question.question] = question.options.filter { selections[question.question, default: []].contains($0) }
                     }
                     store.answer(request, answers: answers, notes: notes)
-                }.buttonStyle(SubtleButtonStyle()).disabled(request.questions.contains { (selections[$0.question] ?? []).isEmpty && (notes[$0.question] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
+                }.buttonStyle(SubtleButtonStyle()).disabled(answered == 0)
             }.font(.system(size: 13))
-        }.padding(16).background(Theme.sidebar).clipShape(RoundedRectangle(cornerRadius: 12))
+        }
+        .padding(16).background(Theme.sidebar).clipShape(RoundedRectangle(cornerRadius: 12))
+        .layoutPriority(1)
+    }
+
+    private func optionRow(_ option: String, of question: AgentQuestion) -> some View {
+        let picked = selections[question.question, default: []].contains(option)
+        let symbol = question.multiSelect ? (picked ? "checkmark.square.fill" : "square") : (picked ? "checkmark.circle.fill" : "circle")
+        return Button {
+            if question.multiSelect {
+                if picked { selections[question.question]?.remove(option) } else { selections[question.question, default: []].insert(option) }
+            } else { selections[question.question] = picked ? [] : [option] }
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: symbol).foregroundStyle(picked ? Theme.accent : Theme.muted).font(.system(size: 13))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(option).font(.system(size: 13)).foregroundStyle(Theme.ink)
+                    if let detail = question.descriptions[option] {
+                        Text(detail).font(.system(size: 12)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, 4).padding(.horizontal, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(picked ? Theme.accent.opacity(0.10) : Color.clear, in: RoundedRectangle(cornerRadius: 7))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(picked ? .isSelected : [])
     }
 }
