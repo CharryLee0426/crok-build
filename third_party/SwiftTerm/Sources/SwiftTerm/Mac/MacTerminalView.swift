@@ -916,6 +916,18 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     
     var _nativeFg, _nativeBg: TTColor!
     var settingFg = false, settingBg = false
+    /// The colors reported to programs that ask (OSC 10 / OSC 11). A transparent background
+    /// reports the color that stands in for it, not black: a program that picks its colors from
+    /// the answer (a light or dark theme) must see the background the text is actually drawn on.
+    public func getColors (source: Terminal) -> (foreground: Color, background: Color)
+    {
+        guard _nativeFg != nil, _nativeBg != nil else {
+            return (source.foregroundColor, source.backgroundColor)
+        }
+        let background = Self.visibleColor(nativeBackgroundColor, against: nativeForegroundColor)
+        return (nativeForegroundColor.getTerminalColor (), background.getTerminalColor ())
+    }
+
     /**
      * This will set the native foreground color to the specified native color (UIColor or NSColor)
      * and will have this reflected into the underlying's terminal `foregroundColor` and
