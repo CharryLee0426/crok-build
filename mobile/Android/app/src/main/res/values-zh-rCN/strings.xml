@@ -75,6 +75,7 @@
     <!-- Session -->
     <string name="session_status_working">工作中…</string>
     <string name="session_status_waiting">正在 %1$s 上等待批准</string>
+    <string name="session_status_question">正在 %1$s 上等待你的回答</string>
     <string name="session_status_idle">空闲 · %1$s</string>
     <string name="session_status_offline">离线 · %1$s</string>
     <string name="session_history_loading">正在从 %1$s 加载…</string>
@@ -99,6 +100,9 @@
     <string name="composer_placeholder">给 %1$s 上的 crok 发消息…</string>
     <string name="composer_offline">%1$s 当前离线。在那台电脑上启动 crok 或 Crok Desktop 即可继续此会话。</string>
     <string name="permission_asks">%1$s 上的 Crok 请求：</string>
+    <string name="question_other_hint">其他回答…</string>
+    <string name="question_skip">跳过</string>
+    <string name="question_send_progress">发送（%1$d/%2$d）</string>
     <string name="composer_send">发送</string>
     <string name="composer_stop">停止</string>
     <string name="prompt_not_sent">未发送：%1$s</string>

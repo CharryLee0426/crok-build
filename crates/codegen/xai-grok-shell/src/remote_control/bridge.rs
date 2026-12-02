@@ -20,10 +20,11 @@ use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 
 use super::attachments;
+use super::questions;
 use super::transcript::{NewAttachment, Signal, Transcript, Uploaded, shorten};
 use super::{
-    HostApp, Observed, Observer, PERMISSION_RESOLVED_METHOD, PermissionAsk, REMOTE_PROMPT_METHOD,
-    REMOTE_STATUS_METHOD,
+    HostApp, Observed, Observer, PERMISSION_RESOLVED_METHOD, PermissionAsk, QuestionAsk,
+    REMOTE_PROMPT_METHOD, REMOTE_STATUS_METHOD,
 };
 use crate::agent::MvpAgent;
 
@@ -181,7 +182,7 @@ fn catalog_changes(
     (changed, removed)
 }
 
-/// A permission request offered to every device; the first answer wins.
+/// A permission request or the agent's questions, offered to every device; the first answer wins.
 struct PendingPermission {
     id: String,
     tool_call_id: String,
@@ -437,6 +438,85 @@ fn selected(option_id: &str) -> acp::RequestPermissionResponse {
     permission_response(json!({ "outcome": "selected", "optionId": option_id }))
 }
 
+/// An answer to the agent's questions, as the ext method returns it.
+fn question_ext_response(
+    response: xai_grok_tools::implementations::grok_build::ask_user_question::AskUserQuestionExtResponse,
+) -> acp::ExtResponse {
+    serde_json::value::to_raw_value(&response)
+        .map(|raw| acp::ExtResponse::new(raw.into()))
+        .unwrap_or_else(|_| {
+            acp::ExtResponse::new(
+                serde_json::value::to_raw_value(&json!({ "outcome": "cancelled" }))
+                    .expect("a cancelled answer")
+                    .into(),
+            )
+        })
+}
+
+fn question_response(
+    response: xai_grok_tools::implementations::grok_build::ask_user_question::AskUserQuestionExtResponse,
+) -> xai_acp_lib::AcpResult<acp::ExtResponse> {
+    Ok(question_ext_response(response))
+}
+
+/// Waits for the first answer to a request offered to the front end (`front_end`, when it shows the session) and on
+/// the relay (`remote`, the text of a device's `commands:answer`), and gives it to the agent through `reply`. When
+/// neither can answer any more, the agent hears `nobody()`; when the agent gave up waiting, nothing is sent. Returns
+/// whether the answer came from another device.
+async fn first_answer<T>(
+    reply: oneshot::Sender<xai_acp_lib::AcpResult<T>>,
+    front_end: Option<oneshot::Receiver<xai_acp_lib::AcpResult<T>>>,
+    remote: oneshot::Receiver<String>,
+    from_remote: impl FnOnce(String) -> T,
+    nobody: impl FnOnce() -> T,
+) -> bool {
+    let mut reply = reply;
+    let mut front_end = front_end;
+    let mut remote = Some(remote);
+    enum Heard<T> {
+        FrontEnd(Option<xai_acp_lib::AcpResult<T>>),
+        Remote(Option<String>),
+        Gone,
+    }
+    let (answer, by_remote) = loop {
+        let heard = {
+            let from_front_end = async {
+                match front_end.as_mut() {
+                    Some(front_end) => front_end.await.ok(),
+                    None => std::future::pending().await,
+                }
+            };
+            let from_relay = async {
+                match remote.as_mut() {
+                    Some(remote) => remote.await.ok(),
+                    None => std::future::pending().await,
+                }
+            };
+            tokio::select! {
+                answer = from_front_end => Heard::FrontEnd(answer),
+                text = from_relay => Heard::Remote(text),
+                _ = reply.closed() => Heard::Gone,
+            }
+        };
+        match heard {
+            Heard::FrontEnd(Some(answer)) => break (Some(answer), false),
+            // The front end let go without answering: only another device can.
+            Heard::FrontEnd(None) => front_end = None,
+            Heard::Remote(Some(text)) => break (Some(Ok(from_remote(text))), true),
+            // Signed out: only the front end can answer now.
+            Heard::Remote(None) => remote = None,
+            Heard::Gone => break (None, false),
+        }
+        if front_end.is_none() && remote.is_none() {
+            break (Some(Ok(nobody())), false);
+        }
+    };
+    if let Some(answer) = answer {
+        let _ = reply.send(answer);
+    }
+    by_remote
+}
+
 /// What a permission request asks, for the relay: the tool call's title, kind and command or path, and the choices.
 fn pending_interaction(request: &acp::RequestPermissionRequest, number: u64) -> PendingInteraction {
     let value = serde_json::to_value(request).unwrap_or(Value::Null);
@@ -504,6 +584,7 @@ fn pending_interaction(request: &acp::RequestPermissionRequest, number: u64) -> 
         detail: detail.map(|d| shorten(&d, PENDING_DETAIL_MAX)),
         tool_kind: call.get("kind").and_then(Value::as_str).map(str::to_owned),
         options,
+        questions: None,
         at: now_ms(),
     }
 }
@@ -1362,6 +1443,7 @@ impl Bridge {
             }
             Observed::Outgoing { method, params } => self.on_outgoing(&method, &params),
             Observed::Permission(ask) => self.on_permission(*ask),
+            Observed::Question(ask) => self.on_question(*ask),
         }
     }
 
@@ -1405,50 +1487,77 @@ impl Bridge {
         });
         let tx = self.internal_tx.clone();
         tokio::task::spawn_local(async move {
-            let mut reply = reply;
-            let mut front_end = front_end;
-            let mut remote = Some(remote_rx);
-            enum Heard {
-                FrontEnd(Option<xai_acp_lib::AcpResult<acp::RequestPermissionResponse>>),
-                Remote(Option<String>),
-                Gone,
-            }
-            let (answer, by_remote) = loop {
-                let heard = {
-                    let from_front_end = async {
-                        match front_end.as_mut() {
-                            Some(front_end) => front_end.await.ok(),
-                            None => std::future::pending().await,
-                        }
-                    };
-                    let from_remote = async {
-                        match remote.as_mut() {
-                            Some(remote) => remote.await.ok(),
-                            None => std::future::pending().await,
-                        }
-                    };
-                    tokio::select! {
-                        answer = from_front_end => Heard::FrontEnd(answer),
-                        option = from_remote => Heard::Remote(option),
-                        _ = reply.closed() => Heard::Gone,
-                    }
+            let by_remote = first_answer(
+                reply,
+                front_end,
+                remote_rx,
+                |option| selected(&option),
+                cancelled,
+            )
+            .await;
+            let _ = tx.send(Internal::PermissionSettled {
+                session_id,
+                id,
+                by_remote,
+            });
+        });
+    }
+
+    /// The agent's questions in a mirrored or adopted session: offered on the relay to every device (a pending request
+    /// of kind `question`), while the front end (for a session it shows) asks on the computer too. The first answer
+    /// goes to the agent; a session nobody can answer for here or elsewhere hears that the person skipped.
+    fn on_question(&mut self, ask: QuestionAsk) {
+        let QuestionAsk {
+            session_id,
+            params,
+            reply,
+            front_end,
+        } = ask;
+        let registered = self.mirrors.get(&session_id).is_some_and(|m| m.registered);
+        self.interactions += 1;
+        let request = questions::question_request(&params, self.interactions);
+        let (true, true, Some(request)) = (self.active(), registered, request) else {
+            tokio::task::spawn_local(async move {
+                let answer = match front_end {
+                    Some(front_end) => front_end
+                        .await
+                        .unwrap_or_else(|_| question_response(questions::skipped())),
+                    None => question_response(questions::skipped()),
                 };
-                match heard {
-                    Heard::FrontEnd(Some(answer)) => break (Some(answer), false),
-                    // The front end let go without answering: only another device can.
-                    Heard::FrontEnd(None) => front_end = None,
-                    Heard::Remote(Some(option)) => break (Some(Ok(selected(&option))), true),
-                    // Signed out: only the front end can answer now.
-                    Heard::Remote(None) => remote = None,
-                    Heard::Gone => break (None, false),
-                }
-                if front_end.is_none() && remote.is_none() {
-                    break (Some(Ok(cancelled())), false);
-                }
-            };
-            if let Some(answer) = answer {
                 let _ = reply.send(answer);
-            }
+            });
+            return;
+        };
+        let questions::QuestionRequest {
+            tool_call_id,
+            pending,
+            asked,
+        } = request;
+        let id = pending.id.clone();
+        let (remote_tx, remote_rx) = oneshot::channel::<String>();
+        if let Some(mirror) = self.mirrors.get_mut(&session_id) {
+            mirror.permission = Some(PendingPermission {
+                id: id.clone(),
+                tool_call_id,
+                remote: Some(remote_tx),
+                visible: front_end.is_some(),
+            });
+            mirror.set_status(SessionStatus::Waiting);
+        }
+        self.send(ToRelay::SetPending {
+            session_id: session_id.clone(),
+            pending: Some(pending),
+        });
+        let tx = self.internal_tx.clone();
+        tokio::task::spawn_local(async move {
+            let by_remote = first_answer(
+                reply,
+                front_end,
+                remote_rx,
+                |text| question_ext_response(questions::response_for_relay_answer(&text, &asked)),
+                || question_ext_response(questions::skipped()),
+            )
+            .await;
             let _ = tx.send(Internal::PermissionSettled {
                 session_id,
                 id,
@@ -3000,6 +3109,123 @@ impl Bridge {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One request offered to the front end and on the relay: `(reply, its receiver, front end sender, relay sender)`.
+    #[allow(clippy::type_complexity)]
+    fn offered() -> (
+        oneshot::Sender<xai_acp_lib::AcpResult<String>>,
+        oneshot::Receiver<xai_acp_lib::AcpResult<String>>,
+        oneshot::Sender<xai_acp_lib::AcpResult<String>>,
+        oneshot::Receiver<xai_acp_lib::AcpResult<String>>,
+        oneshot::Sender<String>,
+        oneshot::Receiver<String>,
+    ) {
+        let (reply, agent) = oneshot::channel();
+        let (front_tx, front_rx) = oneshot::channel();
+        let (remote_tx, remote_rx) = oneshot::channel();
+        (reply, agent, front_tx, front_rx, remote_tx, remote_rx)
+    }
+
+    fn answered(agent: oneshot::Receiver<xai_acp_lib::AcpResult<String>>) -> String {
+        agent
+            .blocking_recv()
+            .ok()
+            .and_then(Result::ok)
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn the_first_answer_wins_whoever_gives_it() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let remote = |text: String| format!("relay:{text}");
+        let nobody = || "skipped".to_string();
+
+        // The computer's own card answers.
+        let (reply, agent, front_tx, front_rx, _remote_tx, remote_rx) = offered();
+        front_tx.send(Ok("here".into())).unwrap();
+        let by_remote = runtime.block_on(first_answer(
+            reply,
+            Some(front_rx),
+            remote_rx,
+            remote,
+            nobody,
+        ));
+        assert!(!by_remote);
+        assert_eq!(answered(agent), "here");
+
+        // A phone answers; the computer's card is still open.
+        let (reply, agent, _front_tx, front_rx, remote_tx, remote_rx) = offered();
+        remote_tx.send("blue".into()).unwrap();
+        let by_remote = runtime.block_on(first_answer(
+            reply,
+            Some(front_rx),
+            remote_rx,
+            remote,
+            nobody,
+        ));
+        assert!(by_remote);
+        assert_eq!(answered(agent), "relay:blue");
+
+        // The front end let go without answering (an adopted session has none): the relay still can.
+        let (reply, agent, front_tx, front_rx, remote_tx, remote_rx) = offered();
+        drop(front_tx);
+        remote_tx.send("large".into()).unwrap();
+        assert!(runtime.block_on(first_answer(
+            reply,
+            Some(front_rx),
+            remote_rx,
+            remote,
+            nobody
+        )));
+        assert_eq!(answered(agent), "relay:large");
+
+        // Nobody is left to answer (signed out, card gone): the agent hears the fallback.
+        let (reply, agent, front_tx, front_rx, remote_tx, remote_rx) = offered();
+        drop(front_tx);
+        drop(remote_tx);
+        assert!(!runtime.block_on(first_answer(
+            reply,
+            Some(front_rx),
+            remote_rx,
+            remote,
+            nobody
+        )));
+        assert_eq!(answered(agent), "skipped");
+
+        // The agent stopped waiting (timeout, cancelled turn): nothing is sent and nothing hangs.
+        let (reply, agent, _front_tx, front_rx, _remote_tx, remote_rx) = offered();
+        drop(agent);
+        assert!(!runtime.block_on(first_answer(
+            reply,
+            Some(front_rx),
+            remote_rx,
+            remote,
+            nobody
+        )));
+    }
+
+    #[test]
+    fn a_question_answer_from_the_relay_reaches_the_agent_as_an_ext_response() {
+        let request = questions::question_request(
+            &json!({ "toolCallId": "c1", "questions": [{ "question": "Which color?", "options": [{ "label": "Blue" }] }] }),
+            1,
+        )
+        .unwrap();
+        let text = json!({ "answers": [{ "question": "Which color?", "selected": ["Blue"] }] })
+            .to_string();
+        let response =
+            question_ext_response(questions::response_for_relay_answer(&text, &request.asked));
+        let value: Value = serde_json::from_str(response.0.get()).unwrap();
+        assert_eq!(
+            value,
+            json!({ "outcome": "accepted", "answers": { "Which color?": ["Blue"] } })
+        );
+        let skipped: Value =
+            serde_json::from_str(question_ext_response(questions::skipped()).0.get()).unwrap();
+        assert_eq!(skipped, json!({ "outcome": "cancelled" }));
+    }
 
     #[test]
     fn usage_keeps_the_computers_session_average_speed() {

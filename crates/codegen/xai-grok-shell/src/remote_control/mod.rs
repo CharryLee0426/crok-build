@@ -18,8 +18,8 @@
 //!
 //! Three kinds of session pass through here:
 //!
-//! - the front end's own sessions, mirrored to the relay; their permission requests can be answered on the computer
-//!   or from any other device, whichever comes first;
+//! - the front end's own sessions, mirrored to the relay; their permission requests and questions can be answered on
+//!   the computer or from any other device, whichever comes first;
 //! - sessions the bridge opened itself to run a prompt sent from elsewhere for a session no crok was running
 //!   ("adopted"): the front end never hears of them, and the bridge answers their requests through the relay;
 //! - sessions of the person's other computers (`relay:<id>`), which [`viewer`] serves to the front end in place of the
@@ -29,6 +29,7 @@ mod attachments;
 mod bridge;
 mod catalog;
 mod git;
+mod questions;
 pub(crate) mod transcript;
 pub(crate) mod viewer;
 
@@ -66,6 +67,15 @@ pub(crate) struct PermissionAsk {
     pub(crate) front_end: Option<oneshot::Receiver<AcpResult<acp::RequestPermissionResponse>>>,
 }
 
+/// The agent's questions (`x.ai/ask_user_question`), decided like a permission request: offered on the relay to every
+/// device while the front end (for a session it shows) asks on the computer too; the first answer goes to the agent.
+pub(crate) struct QuestionAsk {
+    pub(crate) session_id: String,
+    pub(crate) params: Value,
+    pub(crate) reply: oneshot::Sender<AcpResult<acp::ExtResponse>>,
+    pub(crate) front_end: Option<oneshot::Receiver<AcpResult<acp::ExtResponse>>>,
+}
+
 /// What the bridge sees of the agent and its front end.
 pub(crate) enum Observed {
     /// A notification the agent sent its front end (session updates, roster changes).
@@ -94,6 +104,7 @@ pub(crate) enum Observed {
         session_id: String,
     },
     Permission(Box<PermissionAsk>),
+    Question(Box<QuestionAsk>),
 }
 
 struct ObserverInner {
@@ -354,13 +365,48 @@ fn route(observer: &Observer, message: AcpClientMessage) -> Option<AcpClientMess
             None
         }
         AcpClientMessage::ExtMethod(args)
+            if questions::is_question_method(&args.request.method) =>
+        {
+            let Some(session_id) = params_session(&args.request.params) else {
+                return Some(AcpClientMessage::ExtMethod(args));
+            };
+            let hidden = observer.is_hidden(&session_id);
+            let shared = observer.live() && observer.is_shared(&session_id);
+            if !hidden && !shared {
+                return Some(AcpClientMessage::ExtMethod(args));
+            }
+            let params =
+                serde_json::from_str::<Value>(args.request.params.get()).unwrap_or(Value::Null);
+            if hidden {
+                // Nobody looks at the session here: only the person's other devices can answer.
+                observer.send(Observed::Question(Box::new(QuestionAsk {
+                    session_id,
+                    params,
+                    reply: args.response_tx,
+                    front_end: None,
+                })));
+                return None;
+            }
+            let (front_tx, front_rx) = oneshot::channel();
+            observer.send(Observed::Question(Box::new(QuestionAsk {
+                session_id,
+                params,
+                reply: args.response_tx,
+                front_end: Some(front_rx),
+            })));
+            Some(AcpClientMessage::ExtMethod(AcpArgs {
+                request: args.request,
+                response_tx: front_tx,
+            }))
+        }
+        AcpClientMessage::ExtMethod(args)
             if observer.any_hidden()
                 && params_session(&args.request.params).is_some_and(|s| observer.is_hidden(&s)) =>
         {
-            // A question or plan approval in a session nobody looks at here: refused, the turn carries on without it.
+            // A plan approval in a session nobody looks at here: refused, the turn carries on without it.
             let _ = args.response_tx.send(Err(acp::Error::new(
                 -32603,
-                "This session runs for a prompt sent from another device; it cannot ask questions here.".to_string(),
+                "This session runs for a prompt sent from another device; it cannot ask for that here.".to_string(),
             )));
             None
         }
@@ -791,6 +837,83 @@ mod tests {
         assert!(row_matches(&row, "login redirect"));
         assert!(row_matches(&row, "office webapp"));
         assert!(!row_matches(&row, "login billing"));
+    }
+
+    fn observer() -> (Observer, mpsc::UnboundedReceiver<Observed>) {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let observer = Observer(Rc::new(ObserverInner {
+            tx,
+            live: Cell::new(true),
+            hidden: RefCell::new(HashSet::new()),
+            shared: RefCell::new(HashSet::new()),
+            viewer: Viewer::new(),
+        }));
+        (observer, rx)
+    }
+
+    fn question(
+        session: &str,
+    ) -> (
+        AcpClientMessage,
+        oneshot::Receiver<AcpResult<acp::ExtResponse>>,
+    ) {
+        let (response_tx, response_rx) = oneshot::channel();
+        let raw = serde_json::value::to_raw_value(
+            &json!({ "sessionId": session, "toolCallId": "call_1", "questions": [] }),
+        )
+        .unwrap();
+        let request = acp::ExtRequest::new("_x.ai/ask_user_question", raw.into());
+        (
+            AcpClientMessage::ExtMethod(AcpArgs {
+                request,
+                response_tx,
+            }),
+            response_rx,
+        )
+    }
+
+    #[test]
+    fn questions_are_offered_on_the_relay_and_still_asked_here() {
+        let (observer, mut seen) = observer();
+        observer.set_shared("shared", true);
+        observer.hide("adopted");
+
+        // A session the computer shows and the relay mirrors: the front end asks, and so does the relay.
+        let (message, _agent) = question("shared");
+        let Some(AcpClientMessage::ExtMethod(forwarded)) = route(&observer, message) else {
+            panic!("the front end is asked");
+        };
+        let Ok(Observed::Question(ask)) = seen.try_recv() else {
+            panic!("the bridge is told");
+        };
+        assert_eq!(ask.session_id, "shared");
+        assert_eq!(ask.params["toolCallId"], "call_1");
+        let front_end = ask.front_end.expect("the front end's answer counts too");
+        let raw = serde_json::value::to_raw_value(&json!({ "outcome": "cancelled" })).unwrap();
+        forwarded
+            .response_tx
+            .send(Ok(acp::ExtResponse::new(raw.into())))
+            .unwrap();
+        assert!(
+            front_end.blocking_recv().is_ok(),
+            "its answer goes to the bridge"
+        );
+
+        // A session only the bridge runs (started from a phone): offered on the relay only, no longer refused.
+        let (message, _agent) = question("adopted");
+        assert!(route(&observer, message).is_none());
+        let Ok(Observed::Question(ask)) = seen.try_recv() else {
+            panic!("the bridge is told");
+        };
+        assert!(ask.front_end.is_none());
+
+        // A session the relay does not mirror: untouched.
+        let (message, _agent) = question("local");
+        assert!(matches!(
+            route(&observer, message),
+            Some(AcpClientMessage::ExtMethod(_))
+        ));
+        assert!(seen.try_recv().is_err());
     }
 
     #[test]

@@ -237,7 +237,7 @@ extension TerminalView {
 
     var effectiveNativeForegroundColor: TTColor {
 #if os(macOS)
-        terminal.reverseColors ? nativeBackgroundColor : nativeForegroundColor
+        terminal.reverseColors ? Self.visibleColor(nativeBackgroundColor, against: nativeForegroundColor) : nativeForegroundColor
 #else
         guard terminal.reverseColors else { return nativeForegroundColor }
         if nativeBackgroundColor.cgColor.alpha > 0 {
@@ -246,8 +246,37 @@ extension TerminalView {
         if let savedBackground = reverseColorsSavedLayerBackground {
             return TTColor(cgColor: savedBackground)
         }
-        return nativeBackgroundColor
+        return Self.visibleColor(nativeBackgroundColor, against: nativeForegroundColor)
 #endif
+    }
+
+    /// The color to paint where the default background must show as a color of its own: text in
+    /// reverse video, the character under a block cursor, a color report. A background with any
+    /// opacity keeps its color. A fully transparent one (a host that lets its window show through)
+    /// has none: `.clear` is transparent *black*, so making it opaque painted black text on the
+    /// near-black block of a dark foreground, and pasted text in zsh (which highlights a paste in
+    /// reverse video) could not be read. It stands in with black or white instead, whichever
+    /// contrasts with `foreground`, the color it is drawn on.
+    static func visibleColor(_ background: TTColor, against foreground: TTColor) -> TTColor {
+        if background.cgColor.alpha > 0.01 {
+            return background
+        }
+        return isLight(foreground) ? TTColor.black : TTColor.white
+    }
+
+    /// Whether a color looks closer to white than to black.
+    static func isLight(_ color: TTColor) -> Bool {
+        guard let srgb = CGColorSpace(name: CGColorSpace.sRGB),
+              let converted = color.cgColor.converted(to: srgb, intent: .defaultIntent, options: nil),
+              let components = converted.components, components.count >= 3 else {
+            return false
+        }
+        func linear(_ c: CGFloat) -> CGFloat {
+            c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+        }
+        let luminance = 0.2126 * linear(components[0]) + 0.7152 * linear(components[1]) + 0.0722 * linear(components[2])
+        // 0.18 is the luminance midway between black and white to the eye (L* = 50).
+        return luminance > 0.18
     }
 
     var effectiveNativeBackgroundColor: TTColor {
@@ -260,7 +289,7 @@ extension TerminalView {
 
     var effectiveCaretTextColor: TTColor {
         cursorTextColorIsDefault
-            ? effectiveNativeBackgroundColor
+            ? Self.visibleColor(effectiveNativeBackgroundColor, against: effectiveCaretColor)
             : (caretTextColor ?? effectiveNativeForegroundColor)
     }
 
@@ -505,11 +534,12 @@ extension TerminalView {
             //
             // The swapped colors are forced opaque, the way Terminal.app draws reverse video
             // over a translucent background: the highlight is the one thing that must stay
-            // readable at any `backgroundOpacity`.
+            // readable at any `backgroundOpacity`. A background with no opacity at all has no
+            // color to force, so `visibleColor` stands in for it.
             if isFg {
-                return effectiveNativeBackgroundColor.withAlphaComponent(1)
+                return Self.visibleColor(effectiveNativeBackgroundColor, against: effectiveNativeForegroundColor).withAlphaComponent(1)
             } else {
-                return effectiveNativeForegroundColor.withAlphaComponent(1)
+                return Self.visibleColor(effectiveNativeForegroundColor, against: effectiveNativeBackgroundColor).withAlphaComponent(1)
             }
         case .ansi256(let ansi):
             var midx: Int

@@ -106,18 +106,40 @@ export const pendingOption = v.object({
   kind: v.string(),
 });
 
+/** One choice of a pending question: its label is what an answer names. */
+export const questionOption = v.object({
+  label: v.string(),
+  description: v.optional(v.string()),
+});
+
+/** One question of a pending `question` request: one pick, or several when `multiSelect`. */
+export const pendingQuestion = v.object({
+  question: v.string(),
+  multiSelect: v.boolean(),
+  options: v.array(questionOption),
+});
+
 /**
- * What the session waits for: a permission request (run this command, edit that file) any of the person's devices may
- * answer. `id` names this request; an answer for another id is ignored.
+ * What the session waits for: a permission request (run this command, edit that file), or the agent's questions
+ * (`kind: "question"`, with `questions`; its only option is `skip`, for clients that predate questions), any of the
+ * person's devices may answer. `id` names this request; an answer for another id is ignored.
  */
 export const pendingInteraction = v.object({
   id: v.string(),
-  kind: v.literal("permission"),
+  kind: v.union(v.literal("permission"), v.literal("question")),
   title: v.string(),
   detail: v.optional(v.string()),
   toolKind: v.optional(v.string()),
   options: v.array(pendingOption),
+  questions: v.optional(v.array(pendingQuestion)),
   at: v.number(),
+});
+
+/** A device's answer to one question of a pending `question` request (`commands:answer`). */
+export const questionAnswer = v.object({
+  question: v.string(),
+  selected: v.array(v.string()),
+  text: v.optional(v.string()),
 });
 
 /**
@@ -362,7 +384,10 @@ export default defineSchema({
     sessionDocId: v.id("sessions"),
     type: commandType,
     text: v.optional(v.string()),
-    /** For `answer`: the pending request it answers (`text` holds the chosen option). */
+    /**
+     * For `answer`: the pending request it answers (`text` holds the chosen option; for a question, the answers as
+     * JSON `{"answers": [{question, selected, text?}]}`, or `"skip"`).
+     */
     interactionId: v.optional(v.string()),
     /** For `config`: the setting it changes (`text` holds the value). */
     configId: v.optional(configId),

@@ -330,9 +330,9 @@ function LiveSession({ id }: { id: SessionId }) {
     uploader,
     actions: {
       send: (text, attachments) => send(text, attachments),
-      answer: (interactionId, optionId) => {
+      answer: (interactionId, optionId, answers) => {
         setAnswering(interactionId);
-        answerRequest({ sessionDocId: id, interactionId, optionId }).catch((error) => {
+        answerRequest({ sessionDocId: id, interactionId, optionId, ...(answers ? { answers } : {}) }).catch((error) => {
           setAnswering(null);
           toast.show(errorText(error), "error");
         });

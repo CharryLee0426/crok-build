@@ -88,6 +88,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.chenli.crok.mobile.R
 import dev.chenli.crok.mobile.data.AttachNotice
 import dev.chenli.crok.mobile.data.PendingInteraction
+import dev.chenli.crok.mobile.logic.QuestionAnswer
+import dev.chenli.crok.mobile.logic.QuestionAnswers
 import dev.chenli.crok.mobile.logic.AttachmentRules
 import dev.chenli.crok.mobile.data.PlanEntry
 import dev.chenli.crok.mobile.engine.ConnectionState
@@ -125,8 +127,10 @@ data class SessionActions(
     val onDraft: (String) -> Unit = {},
     val onSend: () -> Unit = {},
     val onStop: () -> Unit = {},
-    /** Answers the pending permission request (`interactionId`, `optionId`). */
+    /** Answers the pending permission request (`interactionId`, `optionId`), or skips the agent's questions. */
     val onAnswer: (String, String) -> Unit = { _, _ -> },
+    /** Answers the agent's pending questions (`interactionId`, one answer per question with a pick or words). */
+    val onAnswerQuestions: (String, List<QuestionAnswer>) -> Unit = { _, _ -> },
     val onLoadMore: () -> Unit = {},
     val onReload: () -> Unit = {},
     /** A row of the command list. */
@@ -194,6 +198,7 @@ fun SessionScreen(
             onSend = viewModel::send,
             onStop = viewModel::stop,
             onAnswer = viewModel::answer,
+            onAnswerQuestions = viewModel::answerQuestions,
             onLoadMore = viewModel::loadMore,
             onReload = viewModel::reload,
             onPickCommand = viewModel::pickCommand,
@@ -579,7 +584,10 @@ private fun SessionHeader(state: SessionUiState) {
             else -> when (state.phase) {
                 SessionPhase.Working -> WorkingDots(stringResource(R.string.session_status_working).trimEnd('…', '.'), colors.accent, fontSize = subtitleSize)
                 SessionPhase.Waiting -> Text(
-                    stringResource(R.string.session_status_waiting, state.deviceName),
+                    stringResource(
+                        if (state.pending?.isQuestion == true) R.string.session_status_question else R.string.session_status_waiting,
+                        state.deviceName,
+                    ),
                     fontSize = subtitleSize,
                     color = colors.warning,
                     maxLines = 1,
@@ -693,9 +701,9 @@ private fun ScrollToBottomButton(count: Int, onClick: () -> Unit) {
 /**
  * The composer, floating on glass over the transcript: the Menu button (Telegram's bot menu: a blue pill, "Menu" while
  * the field is empty, just the icon while typing), the field, and Send — or Stop while a turn runs (Telegram's
- * streaming-stop button). Above it the pending permission request, and the command list when the Menu button or a
- * leading `/` opened it, or else the setup row (the model and thinking pills). Blocked only while the computer is
- * offline (a session nobody runs opens for a prompt).
+ * streaming-stop button). Above it the pending permission request or the agent's questions, and the command list when
+ * the Menu button or a leading `/` opened it, or else the setup row (the model and thinking pills). Blocked only while
+ * the computer is offline (a session nobody runs opens for a prompt).
  */
 @Composable
 private fun Composer(
@@ -733,7 +741,19 @@ private fun Composer(
             }
             return@Column
         }
-        state.pending?.let { PermissionCard(it, state.deviceName, state.answering, actions.onAnswer) }
+        state.pending?.let { pending ->
+            if (pending.isQuestion) {
+                QuestionCard(
+                    pending,
+                    state.deviceName,
+                    state.answering,
+                    onAnswer = actions.onAnswerQuestions,
+                    onSkip = { id -> actions.onAnswer(id, QuestionAnswers.SKIP) },
+                )
+            } else {
+                PermissionCard(pending, state.deviceName, state.answering, actions.onAnswer)
+            }
+        }
         val suggestions = if (state.hasMenu) {
             ComposerCommands.suggestions(draft, menuOpen, state.localCommands, state.sessionCommands)
         } else {

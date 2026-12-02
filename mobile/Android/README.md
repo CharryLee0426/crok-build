@@ -113,6 +113,13 @@ sets and every client shares.
   <computer> asks:", the request, its detail in a scrollable monospaced box, and one button per option (allowing ones
   filled). Tapping one calls `commands:answer`; the buttons stay disabled until the request leaves the session, and
   `EXPIRED` (another device answered first) is ignored quietly.
+- The agent's questions (`pending.kind == "question"`, relay/DESIGN.md §2 "Questions from any device") show as a
+  question card instead (`ui/session/QuestionCard.kt`): each question with radio rows (one pick) or checkbox rows
+  (`multiSelect`), a choice's description muted under its label, and an "Other answer…" field; then **Skip**
+  (`optionId: "skip"`) and **Send** (`optionId: "answer"` with `answers` for every question with a pick or words).
+  Send is enabled once any question is answered and reads "Send (1 of 2)" while some are left. The questions scroll
+  inside the card past about 45% of the room above the keyboard, so the buttons and the composer stay in sight. The
+  header reads "waiting for your answer". The rules live in `logic/QuestionAnswers.kt`.
 
 ## New sessions and composer commands
 
@@ -258,6 +265,9 @@ connected (`StayingConnectedTest`,
 the 20 s watchdog, `UNAUTHENTICATED` and its back-off, `REVOKED`, a mutation moved to the new client, the title states)
 on virtual time.
 `ReorderDragTest` drags Reorder mode's handles with touch input under Robolectric.
+`QuestionAnswersTest` covers parsing a question `pending` (and a permission one), picks, the `answers` payload and the
+Send rules; `QuestionCardTest` taps the question card (picks + words → Send, Skip, a new request starting empty) and
+checks that eight questions scroll inside a card of at most half the screen with its buttons and the composer shown.
 `TranscriptBottomTest` opens the showcase session on a phone-sized window (its reply is taller than the screen): it opens
 on the reply's end, a short scroll up inside the reply brings the scroll-to-bottom button and the button goes back to the
 end, new items are followed from the end and counted (the reader left in place) from inside the reply.

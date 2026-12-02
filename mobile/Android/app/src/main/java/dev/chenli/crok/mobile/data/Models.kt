@@ -208,21 +208,47 @@ data class PendingOption(
     val allows: Boolean get() = kind.startsWith("allow")
 }
 
+/** One choice of a [PendingQuestion]; [label] is what an answer's `selected` names. */
+@Serializable
+data class PendingQuestionOption(
+    val label: String = "",
+    val description: String? = null,
+)
+
+/** One of the agent's questions (`ask_user_question`): pick one of [options], or several when [multiSelect]. */
+@Serializable
+data class PendingQuestion(
+    val question: String = "",
+    val multiSelect: Boolean = false,
+    val options: List<PendingQuestionOption> = emptyList(),
+)
+
 /**
- * A permission request the session waits on (run this command, edit that file). Any of the person's devices may answer
- * it with one of [options] (`commands:answer`); the first answer wins, and the session's `pending` goes back to null
- * once the computer took one.
+ * A request the session waits on: a permission request ([kind] `permission`: run this command, edit that file), or the
+ * agent's questions ([kind] `question`, with [questions]). Any of the person's devices may answer it with one of
+ * [options], or a question with `optionId: "answer"` and its answers (`commands:answer`); the first answer wins, and the
+ * session's `pending` goes back to null once the computer took one.
  */
 @Serializable
 data class PendingInteraction(
     val id: String,
-    val kind: String = "permission",
+    val kind: String = PendingKind.PERMISSION,
     val title: String = "",
     val detail: String? = null,
     val toolKind: String? = null,
     val options: List<PendingOption> = emptyList(),
+    /** The agent's questions; null for a permission request. */
+    val questions: List<PendingQuestion>? = null,
     val at: WireLong = 0,
-)
+) {
+    /** The agent's questions with something to show: answered with the question card rather than [options]. */
+    val isQuestion: Boolean get() = kind == PendingKind.QUESTION && !questions.isNullOrEmpty()
+}
+
+object PendingKind {
+    const val PERMISSION = "permission"
+    const val QUESTION = "question"
+}
 
 /** `sessions:get`: everything the session header and the info sheet show. */
 @Serializable
@@ -253,7 +279,7 @@ data class SessionDetail(
     val projectPath: String = "",
     val projectName: String = "",
     val historyState: String? = null,
-    /** A permission request the session waits on, or null. */
+    /** A permission request or the agent's questions the session waits on, or null. */
     val pending: PendingInteraction? = null,
     /** Made by `sessions:create` and not open on its computer yet. */
     val starting: Boolean = false,

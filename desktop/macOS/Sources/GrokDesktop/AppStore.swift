@@ -1076,11 +1076,9 @@ final class AppStore: ObservableObject {
                 detail: params["planContent"] as? String ?? "Crok has finished planning and is ready to make changes.",
                 options: [PermissionOption(id: "plan:cancelled", name: "Keep planning", kind: "reject_once"), PermissionOption(id: "plan:approved", name: "Approve plan", kind: "allow_once")]))
         } else if method == "x.ai/ask_user_question" {
-            let questions = (params["questions"] as? [[String: Any]] ?? []).compactMap { value -> AgentQuestion? in
-                guard let question = value["question"] as? String else { return nil }
-                return AgentQuestion(question: question, options: (value["options"] as? [[String: Any]] ?? []).compactMap { $0["label"] as? String }, multiSelect: value["multiSelect"] as? Bool ?? false)
-            }
-            runs[id, default: RunState()].questions.append(QuestionRequest(requestID: requestID, questions: questions))
+            let questions = (params["questions"] as? [[String: Any]] ?? []).compactMap(AgentQuestion.init(params:))
+            runs[id, default: RunState()].questions.append(QuestionRequest(requestID: requestID, questions: questions,
+                                                                           toolCallID: params["toolCallId"] as? String))
         } else {
             try? client.respondError(id: requestID, code: -32601, message: "Unsupported client method: \(method)")
         }

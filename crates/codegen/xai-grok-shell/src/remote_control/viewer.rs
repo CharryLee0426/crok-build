@@ -7,8 +7,8 @@
 //! - loading reads the transcript from the relay and replays it as ordinary `session/update`s (`_meta.isReplay`);
 //! - a prompt becomes `commands:sendPrompt`; the turn streams back from the relay's copy of the transcript and the
 //!   prompt returns when the computer running the session says the turn is over;
-//! - Stop is `commands:stop`; a permission request waiting on the session is asked here like a local one and the
-//!   choice goes back as `commands:answer` (whichever device answers first wins);
+//! - Stop is `commands:stop`; a permission request or question waiting on the session is asked here like a local one
+//!   and the choice goes back as `commands:answer` (whichever device answers first wins);
 //! - turns started elsewhere (typed on that computer, sent from a phone) show up the way a phone's prompt shows up in
 //!   a local session: a user message, `x.ai/remote/prompt`, then `x.ai/session/prompt_complete`.
 //!
@@ -1356,7 +1356,11 @@ impl Viewer {
             );
         }
         if let Some((id, pending)) = ask {
-            self.ask_permission(doc, id, pending);
+            if str_of(&pending, "kind") == Some("question") {
+                self.ask_question(doc, id, pending);
+            } else {
+                self.ask_permission(doc, id, pending);
+            }
         }
         self.settle(doc);
     }
@@ -1437,6 +1441,48 @@ impl Viewer {
                     )
                     .await;
             }
+        });
+    }
+
+    /// Asks the front end the questions the session waits on, as the agent asks its own (`x.ai/ask_user_question`); the
+    /// answer, or a skip, goes back to the relay. A request answered elsewhere first is withdrawn from the front end
+    /// (`x.ai/remote/permission_resolved`), and whatever it then says is not sent.
+    fn ask_question(self: &Rc<Self>, doc: &str, id: String, pending: Value) {
+        let Some(gateway) = self.gateway() else {
+            return;
+        };
+        let Some(acp_id) = self.views.borrow().get(doc).map(|v| v.acp_id.clone()) else {
+            return;
+        };
+        let params = super::questions::front_end_request(&acp_id, &tool_call_id(&id), &pending);
+        let Ok(raw) = serde_json::value::to_raw_value(&params) else {
+            return;
+        };
+        let request = acp::ExtRequest::new(super::questions::QUESTION_METHOD, raw.into());
+        let viewer = Rc::clone(self);
+        let doc = doc.to_string();
+        tokio::task::spawn_local(async move {
+            let Ok(response) = gateway.ext_method(request).await else {
+                return;
+            };
+            let response = serde_json::from_str::<Value>(response.0.get()).unwrap_or(Value::Null);
+            let still = viewer
+                .views
+                .borrow()
+                .get(&doc)
+                .is_some_and(|v| v.asked.as_deref() == Some(id.as_str()));
+            if !still {
+                return;
+            }
+            let (option, answers) =
+                super::questions::relay_answer_for_response(&response, &pending);
+            let mut args = json!({ "sessionDocId": doc, "interactionId": id, "optionId": option });
+            if let Some(answers) = answers {
+                set(&mut args, "answers", answers);
+            }
+            let _ = viewer
+                .call(CallKind::Mutation, "commands:answer", args)
+                .await;
         });
     }
 

@@ -179,6 +179,28 @@ interactionId, optionId})`; the first answer counts (an answer for a request tha
 For a session the computer shows, the computer asks too, and whichever answer comes first goes to the agent; the other
 side drops its prompt (`x.ai/remote/permission_resolved {sessionId, toolCallId}` tells the TUI and Crok Desktop).
 
+### Questions from any device
+
+The agent's questions (`ask_user_question`: one or more questions, each with a few choices, single or multiple
+choice, and room for the person's own words) are pending requests too: `kind: "question"`, with `questions:
+[{question, multiSelect, options: [{label, description?}]}]` (at most 8 questions of at most 12 choices). `title` is
+the first question (or "N questions from Crok"), `detail` lists every question with its choices, and `options` is the
+single `{optionId: "skip", name: "Skip", kind: "reject_once"}`, so a client that predates questions still shows what
+is asked and can let the agent go on. A current client shows each question with its choices (one pick, or several for
+`multiSelect`) and a text field for an answer in the person's own words, then **Skip** and **Send**:
+
+- `commands:answer({sessionDocId, interactionId, optionId: "answer", answers: [{question, selected: [label],
+  text?}]})` answers. Every answer names one of the request's questions; `selected` holds labels of its choices (at
+  most one unless `multiSelect`); `text` is the person's own words (at most 4,000 characters). An answer with neither
+  is left out; a question left out counts as unanswered; at least one question must be answered (`INVALID`
+  otherwise).
+- `commands:answer({sessionDocId, interactionId, optionId: "skip"})` skips (the agent hears the person declined).
+
+The first answer from any device counts, as for permissions; the computer's own question card goes away
+(`x.ai/remote/permission_resolved` names the question's tool call). The command's `text` carries the answer as JSON
+(`{"answers": […]}`, or `"skip"`). The agent hears it as if answered on the computer: the chosen labels, and the
+person's words as their notes (a question answered in words only is "Other" plus the words).
+
 ### New sessions from any device
 
 Any device starts a session in any project of any computer that runs crok: `sessions:create({deviceId, path, text?,
@@ -337,7 +359,7 @@ callback.
 |---|---|---|
 | `sessions:groups` (query) | — | `[{key, deviceId, deviceName, deviceOnline, deviceLastSeenAt, path, name, placed, lastActivityAt, sessions: [row]}]` (`deviceLastSeenAt` only while offline) — the main list: non-archived sessions grouped by project, both levels in list order (above) |
 | `sessions:list` (query) | `archived?: boolean` | `[row]` flat, pinned first, then newest (the Archived tab) |
-| `sessions:get` (query) | `sessionDocId` | `{…row fields, effort, gitBranch, devicePlatform, createdAt, plan:[{content,status}], usage: null\|{inputTokens, outputTokens, cachedTokens, reasoningTokens, costUsd, contextTokens, contextWindow, outputTokensPerSecond}, eventSeq, pending: null\|{id, kind, title, detail?, toolKind?, options:[{optionId, name, kind}], at}, models: null\|[{id, name, description?, efforts:[{id, name, value?, description?}], defaultEffort?}]}` — `models` only for lists of at most 200 (older clients); current clients read `devices:models` |
+| `sessions:get` (query) | `sessionDocId` | `{…row fields, effort, gitBranch, devicePlatform, createdAt, plan:[{content,status}], usage: null\|{inputTokens, outputTokens, cachedTokens, reasoningTokens, costUsd, contextTokens, contextWindow, outputTokensPerSecond}, eventSeq, pending: null\|{id, kind: "permission"\|"question", title, detail?, toolKind?, options:[{optionId, name, kind}], questions?: [{question, multiSelect, options:[{label, description?}]}], at}, models: null\|[{id, name, description?, efforts:[{id, name, value?, description?}], defaultEffort?}]}` — `models` only for lists of at most 200 (older clients); current clients read `devices:models` |
 | `sessions:create` (mutation) | `deviceId, path, text?, model?, effort?, clientId` (UUID), `attachments?` | `{sessionDocId, commandId}` — a new session in `path` on that computer, with its model/thinking level from `devices:models` (§2, "New sessions from any device"); same `clientId` → same session; `attachments` as for `commands:sendPrompt` (the first prompt may be photos and files alone); `OFFLINE`, `INVALID`, `NOT_FOUND` (not one of your computers), `FORBIDDEN` (a phone) |
 | `sessions:commands` (query) | `sessionDocId` | `{commands:[{name, description, hint?}], source: "session"\|"computer"\|"none"}` — the agent's slash commands, without the leading `/` |
 | `sessions:reorderProjects` (mutation) | `keys: string[]` | `null` — some project keys in their new order (all, or one computer's) |
@@ -401,7 +423,7 @@ Convex re-sends a query's whole answer whenever anything it read changes, so the
 nothing changes is never re-run; only the live end is, as items arrive or stream.
 
 Session `status`: `idle`, `running` (a turn is in progress: show Stop), `waiting` (the agent asked a question or a
-permission; `pending` holds a permission request any device can answer), `error`. `online: false` = no crok process
+permission; `pending` holds the request any device can answer), `error`. `online: false` = no crok process
 runs it now; it still takes prompts while `deviceOnline` (its computer opens it). Clients gate the composer on
 `deviceOnline`.
 
@@ -413,7 +435,7 @@ runs it now; it still takes prompts while `deviceOnline` (its computer opens it)
 | `commands:stop` (mutation) | `sessionDocId` | `{commandId}` (done at once for a session nobody runs) |
 | `commands:requestInfo` (mutation) | `sessionDocId` | `{commandId}`; the answer arrives in `commands:get(...).result` (at once, `stored: true`, for a session nobody runs) |
 | `commands:git` (mutation) | `sessionDocId, request` (JSON) | `{commandId}`; any crok on the computer that knows `git` runs `{op: "graph"\|"branches"\|"files"\|"diff"\|"workspace"\|"workspace_diff"\|"signature"\|"switch"\|"create", …}` in the session's folder and puts its answer in `result` (`INVALID` until crok there is updated; `OFFLINE`) |
-| `commands:answer` (mutation) | `sessionDocId, interactionId, optionId` | `{commandId}`; throws `EXPIRED` when that request is no longer pending |
+| `commands:answer` (mutation) | `sessionDocId, interactionId, optionId, answers?: [{question, selected: [label], text?}]` | `{commandId}`; a permission takes one of its `options`; a question takes `"answer"` with `answers`, or `"skip"` (§2, "Questions from any device"); throws `EXPIRED` when that request is no longer pending, `INVALID` for an answer that does not fit the request |
 | `commands:setConfig` (mutation) | `sessionDocId, configId: "model"\|"reasoning_effort", value` | `{commandId}`; `result` = `{model, effort}` once done; `INVALID` for a value not in `models`; `OFFLINE` |
 | `commands:get` (query) | `commandId` | the command row or `null` |
 | `commands:forSession` (query) | `sessionDocId` | recent prompts `[{_id, type, clientId, text, status, error, fromLabel, fromDeviceId, mine, attachments, createdAt, updatedAt}]` (`type` `prompt`, or `create` for the first prompt of a new session); `mine` = sent by this caller; `attachments` as on an event (with `url`/`thumbUrl`), `[]` when none |
@@ -643,8 +665,8 @@ runs.
 
 A prompt for a session nobody runs (`adopt: true`, §2) is claimed by whichever crok of the computer gets there first.
 That bridge loads the session into its own agent (`load_session` with `_meta.noReplay`) and keeps it from its front
-end: the tee drops the session's notifications, refuses its questions and plan approvals, and hands its permission
-requests to the bridge, which offers them on the relay only. Once loaded, the mirror registers (with the usual
+end: the tee drops the session's notifications, refuses its plan approvals, and hands its permission requests and
+questions to the bridge, which offers them on the relay only. Once loaded, the mirror registers (with the usual
 backfill, which leaves out the prompt that is starting) and the prompt runs. The bridge closes an adopted session after
 ten minutes without a turn or a viewer, at once while signed out, and when another crok of the computer took the
 session over (it is gone from the inbox's `hosted`), so two processes do not write one session. If the person opens
@@ -667,8 +689,9 @@ own:
   `x.ai/session/prompt_complete`, as a phone's prompt does in a local session.
 - `session/prompt` is `commands:sendPrompt`; it returns when the command is done and the session is idle (after a
   short settle, so the last transcript update lands first). `session/cancel` is `commands:stop`.
-- The session's `pending` request becomes an ordinary `session/request_permission` to the front end; its choice goes
-  back as `commands:answer`.
+- The session's `pending` request becomes an ordinary `session/request_permission` to the front end (a question: an
+  `x.ai/ask_user_question` request, as a local question is asked); its choice goes back as `commands:answer`, and a
+  request answered elsewhere is withdrawn with `x.ai/remote/permission_resolved`.
 - `x.ai/remote/sessions` (`{watch: true}` keeps `x.ai/remote/sessions_changed` coming for ten minutes) lists the other
   computers' sessions (`sessions:groups` without this computer), and `here: {deviceId, sessions}`: this computer's
   sessions that another device started (rows with `startedFrom`, once open on this computer: `{sessionId` (crok's
@@ -802,6 +825,11 @@ sessions, the permission card).
   there) and is blocked only while it is offline.
 - A pending permission request shows as a card above the composer: "Crok on <computer> asks:", the request, its
   detail, and a button per choice (allow ones prominent); a tap answers it (`commands:answer`).
+- A pending question shows as a card above the composer too: "Crok on <computer> asks:", then each question with its
+  choices (one pick, or several for `multiSelect`; a choice's description under its label) and an "Other answer…"
+  text field, then **Skip** and **Send**. Send is enabled once any question has a pick or words, and reads "Send (1 of
+  2)" while some are left. The card scrolls inside itself when it is taller than about half the screen, so the
+  composer and the card's buttons stay in sight.
 - **Reorder projects**: drag a section header (web: pointer drag with a handle; iOS: Edit mode's move handles; Android:
   drag handle in Reorder mode), or a header menu's **Move up** / **Move down**, then `sessions:reorderProjects` with
   the keys visible in the current tab in their new order. **Reorder sessions** the same way within a section
@@ -1118,8 +1146,8 @@ command `npx convex deploy --cmd 'npm run build'`, then point crok and the apps 
 
 ## 9. Future work
 
-- Answer questions and plan approvals from other devices (permission requests already can be; an adopted session
-  refuses questions for now).
+- Answer plan approvals from other devices (permission requests and questions already can be; an adopted session
+  refuses plan approvals for now).
 - Push notifications for "turn finished" and "needs approval" (APNs / FCM via a Convex action; per-session threads and
   Approve / Deny actions, as Telegram's notification service does).
 - End-to-end encryption of transcripts with a key shared between the user's devices.

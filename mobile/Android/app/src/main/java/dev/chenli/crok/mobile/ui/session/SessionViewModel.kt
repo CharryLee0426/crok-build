@@ -15,6 +15,8 @@ import dev.chenli.crok.mobile.data.DraftStore
 import dev.chenli.crok.mobile.data.HistoryState
 import dev.chenli.crok.mobile.data.ModelChoice
 import dev.chenli.crok.mobile.data.PendingInteraction
+import dev.chenli.crok.mobile.logic.QuestionAnswer
+import dev.chenli.crok.mobile.logic.QuestionAnswers
 import dev.chenli.crok.mobile.data.PlanEntry
 import dev.chenli.crok.mobile.data.PromptCommand
 import dev.chenli.crok.mobile.data.RelayErrorCode
@@ -147,7 +149,10 @@ data class SessionUiState(
     val error: String? = null,
     /** The relay no longer has this session. */
     val gone: Boolean = false,
-    /** A permission request the session waits on while a crok runs it: a card with its choices above the composer. */
+    /**
+     * A permission request or the agent's questions the session waits on while a crok runs it: a card above the
+     * composer with its choices (or the questions, their choices and fields for the person's own words).
+     */
     val pending: PendingInteraction? = null,
     /** This phone answered [pending] and waits for the computer to take the answer. */
     val answering: Boolean = false,
@@ -800,16 +805,28 @@ class SessionViewModel(
     }
 
     /**
-     * Answers the pending permission request with one of its options, as if clicked on the computer. The card's buttons
-     * stay disabled until the request leaves the session. `EXPIRED` (someone answered first) is not worth a message.
+     * Answers the pending request with one of its options (a permission request's choice, or a question's skip), as if
+     * clicked on the computer. The card's buttons stay disabled until the request leaves the session. `EXPIRED`
+     * (someone answered first) is not worth a message.
      */
-    fun answer(interactionId: String, optionId: String) {
+    fun answer(interactionId: String, optionId: String) = sendAnswer(interactionId, optionId, null)
+
+    /**
+     * Answers the agent's pending questions ([answers]: one per question with a pick or words), as if answered on the
+     * computer. Skipping them goes through [answer] with [QuestionAnswers.SKIP].
+     */
+    fun answerQuestions(interactionId: String, answers: List<QuestionAnswer>) {
+        if (answers.isEmpty()) return
+        sendAnswer(interactionId, QuestionAnswers.ANSWER, answers)
+    }
+
+    private fun sendAnswer(interactionId: String, optionId: String, answers: List<QuestionAnswer>?) {
         val id = docId.value ?: return
         if (answering.value == interactionId) return
         answering.value = interactionId
         viewModelScope.launch {
             try {
-                engine.commands.answer(id, interactionId, optionId)
+                engine.commands.answer(id, interactionId, optionId, answers)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

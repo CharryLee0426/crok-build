@@ -1,4 +1,4 @@
-import type { FunctionReturnType } from "convex/server";
+import type { FunctionArgs, FunctionReturnType } from "convex/server";
 import type { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { AttachmentView, OutgoingAttachment } from "./attachments";
@@ -12,6 +12,11 @@ export type TranscriptEvent = FunctionReturnType<typeof api.sessions.events>["pa
 export type PromptCommand = FunctionReturnType<typeof api.commands.forSession>[number];
 export type DeviceRow = FunctionReturnType<typeof api.devices.list>[number];
 export type PendingLogin = NonNullable<FunctionReturnType<typeof api.deviceAuth.pendingLogin>>;
+/** What the session waits on (`sessions:get(...).pending`): a permission request or the agent's questions. */
+export type PendingRequest = NonNullable<SessionDetail["pending"]>;
+export type PendingQuestion = NonNullable<PendingRequest["questions"]>[number];
+/** One question's answer for `commands:answer` (`optionId: "answer"`): picked labels and/or the person's own words. */
+export type QuestionAnswer = NonNullable<FunctionArgs<typeof api.commands.answer>["answers"]>[number];
 
 /** What the session's computer can run (`sessions:get(...).models`), each model with its thinking levels. */
 export type ModelChoice = NonNullable<SessionDetail["models"]>[number];

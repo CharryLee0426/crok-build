@@ -330,12 +330,31 @@ pub struct PendingOption {
     pub kind: String,
 }
 
-/// A permission request waiting for an answer from any of the person's devices (`bridge:setPending`).
+/// One choice of a pending question; an answer names it by its label.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingQuestionOption {
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+/// One question of a pending `question` request: one pick, or several when `multi_select`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingQuestion {
+    pub question: String,
+    pub multi_select: bool,
+    pub options: Vec<PendingQuestionOption>,
+}
+
+/// A request waiting for an answer from any of the person's devices (`bridge:setPending`): a permission request, or
+/// the agent's questions (`relay/DESIGN.md` §2, "Questions from any device").
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PendingInteraction {
     pub id: String,
-    /// Always `permission` for now.
+    /// `permission` or `question`.
     pub kind: String,
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -343,6 +362,9 @@ pub struct PendingInteraction {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_kind: Option<String>,
     pub options: Vec<PendingOption>,
+    /// For `question`: what is asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub questions: Option<Vec<PendingQuestion>>,
     /// Unix milliseconds.
     pub at: f64,
 }

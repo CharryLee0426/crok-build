@@ -58,8 +58,8 @@ pub(super) fn handle_permission_request(
     needs_redraw && is_active
 }
 
-/// `x.ai/remote/permission_resolved {sessionId, toolCallId}`: another device answered a permission request this view
-/// still shows (remote control); its prompt goes away as if answered here.
+/// `x.ai/remote/permission_resolved {sessionId, toolCallId}`: another device answered a permission request or the
+/// agent's questions this view still shows (remote control); its card goes away as if answered here.
 pub(super) fn handle_permission_resolved(notif: &acp::ExtNotification, app: &mut AppView) -> bool {
     let Ok(params) = serde_json::from_str::<serde_json::Value>(notif.params.get()) else {
         return false;
@@ -83,6 +83,15 @@ pub(super) fn handle_permission_resolved(notif: &acp::ExtNotification, app: &mut
         state.request.request.session_id == sid
             && state.request.request.tool_call.tool_call_id.0.as_ref() == tool_call_id
     }) else {
+        // The agent's questions: the card closes, its answer channel dropped (the agent already has the answer).
+        let question = agent
+            .question_view
+            .as_ref()
+            .is_some_and(|qv| qv.local_kind.is_none() && qv.tool_call_id == tool_call_id);
+        if question && agent.dismiss_resolved_interaction(tool_call_id) {
+            agent.show_toast(tl("Answered on another device"));
+            return is_active;
+        }
         return false;
     };
     if let Some(state) = agent.permission_queue.remove(index) {

@@ -10,6 +10,7 @@ import type {
   ModelChoice,
   PendingLogin,
   PendingPrompt,
+  PendingRequest,
   ProjectGroup,
   PromptCommand,
   SessionDetail,
@@ -344,6 +345,45 @@ export function fakeArchived(now: number): SessionRow[] {
 
 export function fakeComputers(): Pick<DeviceRow, "_id" | "name" | "online">[] {
   return Object.entries(COMPUTERS).map(([id, c]) => ({ _id: id as DeviceRow["_id"], name: c.name, online: c.online }));
+}
+
+/**
+ * The agent's two questions (`ask_user_question`) as the relay carries them: one pick, then several, choices with
+ * descriptions. `title`, `detail` and the lone `skip` option are what clients that predate questions show.
+ */
+export function fakeQuestionRequest(now: number): PendingRequest {
+  const questions = [
+    {
+      question: "Which cache should the session store use?",
+      multiSelect: false,
+      options: [
+        { label: "Redis", description: "Shared across instances; needs the redis service in docker-compose." },
+        { label: "In-memory LRU", description: "No new dependency, but each instance keeps its own copy." },
+        { label: "No cache", description: "Read the session from Postgres on every request." },
+      ],
+    },
+    {
+      question: "Which checks should I run before opening the pull request?",
+      multiSelect: true,
+      options: [
+        { label: "Unit tests", description: "npm test, about 40 seconds." },
+        { label: "Auth suite ×20", description: "The flaky login race; about 6 minutes." },
+        { label: "Lint and typecheck" },
+        { label: "End-to-end (Playwright)", description: "Needs the dev server; about 4 minutes." },
+      ],
+    },
+  ];
+  return {
+    id: "call_ask_3#1",
+    kind: "question",
+    title: "2 questions from Crok",
+    detail: questions
+      .map((q) => `${q.question}\n${q.options.map((o) => `  • ${o.label}`).join("\n")}`)
+      .join("\n\n"),
+    options: [{ optionId: "skip", name: "Skip", kind: "reject_once" }],
+    questions,
+    at: now,
+  };
 }
 
 export function fakeSession(now: number, overrides: Partial<SessionDetail> = {}): SessionDetail {

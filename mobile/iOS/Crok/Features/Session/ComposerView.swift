@@ -1,12 +1,14 @@
 import SwiftUI
 
 /// The input panel: the Menu button and its command list (Telegram's bot menu), a multi-line field with Send, and Stop
-/// while a turn runs (Telegram's streaming stop), under the card of a permission request the session waits on and the
-/// model and thinking-level pills. It takes prompts whenever the session's computer is online (a crok there opens a
+/// while a turn runs (Telegram's streaming stop), under the card of a permission request or of the agent's questions the
+/// session waits on, and the model and thinking-level pills. It takes prompts whenever the session's computer is online (a crok there opens a
 /// session nobody runs); it is read-only only while the computer is offline.
 struct ComposerView: View {
     @Bindable var model: SessionViewModel
     var focused: FocusState<Bool>.Binding
+    /// The session screen's height, which caps the question card at about half of it.
+    var availableHeight: CGFloat = 0
     let onSend: () -> Void
 
     var body: some View {
@@ -21,11 +23,23 @@ struct ComposerView: View {
                 ComposerBar {
                     VStack(spacing: 8) {
                         if let request = model.pendingRequest {
-                            PermissionCard(
-                                request: request, computerName: model.computerName, answering: model.isAnsweringRequest,
-                                onAnswer: { option in Task { await model.answer(option, to: request) } }
-                            )
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                            if let questions = request.answerableQuestions {
+                                QuestionCard(
+                                    request: request, questions: questions, computerName: model.computerName,
+                                    answering: model.isAnsweringRequest, availableHeight: availableHeight,
+                                    draft: questionDraft(for: request),
+                                    onSkip: { Task { await model.skipQuestions(request) } },
+                                    onSend: { Task { await model.answerQuestions(request) } }
+                                )
+                                .transition(.move(edge: .bottom).combined(with: .opacity))
+                            } else {
+                                PermissionCard(
+                                    request: request, computerName: model.computerName,
+                                    answering: model.isAnsweringRequest,
+                                    onAnswer: { option in Task { await model.answer(option, to: request) } }
+                                )
+                                .transition(.move(edge: .bottom).combined(with: .opacity))
+                            }
                         }
                         if !model.commandMenuItems.isEmpty {
                             CommandListPanel(items: model.commandMenuItems) { item in
@@ -88,6 +102,15 @@ struct ComposerView: View {
         } message: { failure in
             Text(verbatim: failure.message)
         }
+    }
+
+    /// The card's picks and words: the model's draft when it belongs to this request, else a new one.
+    private func questionDraft(for request: PendingInteraction) -> Binding<QuestionDraft> {
+        Binding(
+            get: {
+                model.questionDraft.requestId == request.id ? model.questionDraft : QuestionDraft(requestId: request.id)
+            },
+            set: { model.questionDraft = $0 })
     }
 
     private var offlineNotice: some View {
@@ -272,20 +295,9 @@ struct PermissionCard: View {
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.waiting.opacity(0.12), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .modifier(CardGlass())
+        .modifier(PendingCardGlass())
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("permissionCard")
-    }
-
-    /// Over a glass composer the card needs its own surface to stay legible.
-    private struct CardGlass: ViewModifier {
-        func body(content: Content) -> some View {
-            if hasLiquidGlass {
-                content.glassSurface(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            } else {
-                content
-            }
-        }
     }
 
     private func optionButtons(fill: Bool) -> some View {

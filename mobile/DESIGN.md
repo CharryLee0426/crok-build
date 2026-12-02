@@ -120,6 +120,24 @@ image viewer and opening files follow relay/DESIGN.md §5 "Photos and files in p
 Media bubbles take the session theme's outgoing bubble colour around file rows and the bubble's corner radius on
 images.
 
+**Pending requests** sit above the setup row in the composer bar, in the same card (radius 16, padding 12, the waiting
+orange at 12 % over its own glass surface; header "Crok on <computer> asks:" in the waiting colour with a small
+spinner while this phone's answer is on its way, every control disabled until the computer takes it). A permission
+request shows its title, its detail (monospaced, scrolling past about five lines) and a capsule per choice, allowing
+ones accent-filled. **The question card** (added 2026-11-20, relay/DESIGN.md §2 "Questions from any device"): each
+question semibold with "Choose one" / "Choose any" under it in caption, then its choices as rows at least 44 pt/dp
+high (radius 10, the theme's card fill `Theme.card` / `colors.card`, a hairline; a picked row takes an accent
+border and an accent tint at 10 %) with a radio glyph (one pick; iOS `circle` / `largecircle.fill.circle`) or a checkbox (`multiSelect`; `square` /
+`checkmark.square.fill`) and the choice's description muted under its label; tapping the pick again clears it. Under
+the choices an "Other answer…" field (1–4 lines) for the person's own words; picks and words may go together.
+Footer: **Skip** (plain capsule, left) and **Send** (accent capsule, right): enabled once any question has a pick or
+words that are not blank, "Send (1 of 2)" while some are left; it sends every question with either. The questions
+scroll inside the card once the card would be taller than about half of the session screen's height between the top
+bar and the keyboard or home indicator (never under about two choices), so the header, Skip and Send and the
+composer stay on screen, keyboard up or down. The picks and words belong to the pending request's id and start over
+for a new one. A question request whose `questions` this build cannot read shows as a permission card (its title,
+its detail and Skip).
+
 ### Thinking and tool calls
 
 After Crok Desktop's reasoning and tool rows (`desktop/macOS/…/TranscriptRowViews.swift`, `ThinkingEffects.swift`), but

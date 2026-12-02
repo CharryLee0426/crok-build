@@ -18,7 +18,10 @@ import type { MessageKey } from "@/lib/i18n";
 import type {
   ModelChoice,
   PendingPrompt,
+  PendingQuestion,
+  PendingRequest,
   PromptCommand,
+  QuestionAnswer,
   SessionDetail,
   SessionInfoResult,
   SlashCommand,
@@ -37,6 +40,7 @@ import {
   CopyIcon,
   MenuIcon,
   PinIcon,
+  QuestionIcon,
   SendIcon,
   SpinnerIcon,
   StopIcon,
@@ -102,8 +106,11 @@ export type SessionModel = {
     /** A prompt, with the photos and files from the composer's strip (already uploaded). */
     send: (text: string, attachments?: OutgoingAttachment[]) => void;
     stop: () => void;
-    /** Answers the session's pending permission request (`commands:answer`). */
-    answer: (interactionId: string, optionId: string) => void;
+    /**
+     * Answers the session's pending request (`commands:answer`): a permission with one of its options; questions with
+     * `"answer"` and `answers`, or `"skip"`.
+     */
+    answer: (interactionId: string, optionId: string, answers?: QuestionAnswer[]) => void;
     retry: (prompt: PendingPrompt) => void;
     discard: (prompt: PendingPrompt) => void;
     requestInfo: () => void;
@@ -293,7 +300,15 @@ export function SessionView({
             <BotCardView card={card} session={cardSession} onChoose={(value) => actions.chooseInCard(card.id, value)} />
           )}
         />
-        {session.pending && session.online ? (
+        {session.pending && session.online && session.pending.kind === "question" ? (
+          <QuestionCard
+            key={session.pending.id}
+            pending={session.pending}
+            computer={session.deviceName}
+            answering={model.answering === session.pending.id}
+            onAnswer={actions.answer}
+          />
+        ) : session.pending && session.online ? (
           <PermissionCard
             pending={session.pending}
             computer={session.deviceName}
@@ -381,7 +396,8 @@ function SessionHeader({
       </span>
     );
   } else if (session.status === "waiting") {
-    status = <span className="text-warning">{t("status_waiting", { computer: session.deviceName })}</span>;
+    const key = session.pending?.kind === "question" ? "status_waiting_answer" : "status_waiting";
+    status = <span className="text-warning">{t(key, { computer: session.deviceName })}</span>;
   } else if (session.status === "error") {
     status = <span className="text-danger">{t("status_error")}</span>;
   } else {
@@ -500,7 +516,7 @@ export function PermissionCard({
   answering,
   onAnswer,
 }: {
-  pending: NonNullable<SessionDetail["pending"]>;
+  pending: PendingRequest;
   computer: string;
   answering: boolean;
   onAnswer: (interactionId: string, optionId: string) => void;
@@ -539,6 +555,170 @@ export function PermissionCard({
         </div>
       </div>
     </div>
+  );
+}
+
+/** One question's state in a `QuestionCard`: the picked labels (in the choices' order) and the person's own words. */
+type QuestionDraft = { selected: string[]; text: string };
+
+function answered(draft: QuestionDraft): boolean {
+  return draft.selected.length > 0 || draft.text.trim().length > 0;
+}
+
+/**
+ * The agent's questions the session waits on (relay/DESIGN.md §2, "Questions from any device"): each with its choices
+ * (radio buttons, or checkboxes for `multiSelect`) and a field for an answer in the person's own words, then Skip and
+ * Send. Send needs one answered question and says how many are while some are left. The questions scroll inside the
+ * card past about half the screen, so the buttons and the composer stay in sight. Keyed by the request's id, so a new
+ * request starts blank.
+ */
+export function QuestionCard({
+  pending,
+  computer,
+  answering,
+  onAnswer,
+}: {
+  pending: PendingRequest;
+  computer: string;
+  answering: boolean;
+  onAnswer: (interactionId: string, optionId: string, answers?: QuestionAnswer[]) => void;
+}) {
+  const { t } = useI18n();
+  const questions = pending.questions ?? [];
+  const [drafts, setDrafts] = useState<QuestionDraft[]>(() => questions.map(() => ({ selected: [], text: "" })));
+  const count = questions.filter((_, i) => drafts[i] && answered(drafts[i])).length;
+  const canSend = count > 0 && !answering;
+  const update = (index: number, change: (draft: QuestionDraft) => QuestionDraft) =>
+    setDrafts((list) => list.map((draft, i) => (i === index ? change(draft) : draft)));
+  const send = () => {
+    if (!canSend) return;
+    const answers: QuestionAnswer[] = [];
+    questions.forEach((q, i) => {
+      const draft = drafts[i];
+      if (!draft || !answered(draft)) return;
+      const text = draft.text.trim();
+      answers.push(text ? { question: q.question, selected: draft.selected, text } : { question: q.question, selected: draft.selected });
+    });
+    onAnswer(pending.id, "answer", answers);
+  };
+  return (
+    <div className="relative shrink-0 px-3 pt-2 sm:px-4" role="region" aria-label={pending.title}>
+      <form
+        className="mx-auto flex max-w-3xl flex-col rounded-2xl border border-line bg-surface shadow-sm"
+        onSubmit={(event) => {
+          event.preventDefault();
+          send();
+        }}
+      >
+        <div className="flex items-start gap-2 px-3 pb-1 pt-3 text-[13px] text-accent-text">
+          <QuestionIcon size={16} className="mt-px shrink-0" />
+          <span className="font-medium">{t("permission_asks", { computer })}</span>
+        </div>
+        <div className="scroll-quiet max-h-[40dvh] overflow-y-auto overscroll-contain px-3 pb-1">
+          {questions.map((question, index) => (
+            <QuestionField
+              key={index}
+              question={question}
+              draft={drafts[index] ?? { selected: [], text: "" }}
+              disabled={answering}
+              onChange={(change) => update(index, change)}
+            />
+          ))}
+        </div>
+        <div className="flex items-center justify-end gap-2 border-t border-line px-3 py-2.5">
+          {answering ? <SpinnerIcon size={16} className="mr-auto text-muted" /> : null}
+          <button
+            type="button"
+            disabled={answering}
+            onClick={() => onAnswer(pending.id, "skip")}
+            className="rounded-full border border-line bg-surface px-3.5 py-1.5 text-[13px] text-fg hover:bg-hover disabled:opacity-50"
+          >
+            {t("question_skip")}
+          </button>
+          <button
+            type="submit"
+            disabled={!canSend}
+            className="rounded-full bg-accent px-3.5 py-1.5 text-[13px] font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-50"
+          >
+            {count > 0 && count < questions.length
+              ? t("question_send_partial", { answered: count, total: questions.length })
+              : t("send")}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+/** One question of a `QuestionCard`: the question, its choices, and the "Other answer…" field. */
+function QuestionField({
+  question,
+  draft,
+  disabled,
+  onChange,
+}: {
+  question: PendingQuestion;
+  draft: QuestionDraft;
+  disabled: boolean;
+  onChange: (change: (draft: QuestionDraft) => QuestionDraft) => void;
+}) {
+  const { t } = useI18n();
+  const id = useId();
+  const multi = question.multiSelect;
+  // Picks keep the choices' order. One choice: a second click on the picked one clears it.
+  const toggle = (label: string) =>
+    onChange((d) => {
+      const on = d.selected.includes(label);
+      if (!multi) return { ...d, selected: on ? [] : [label] };
+      const next = on ? d.selected.filter((l) => l !== label) : [...d.selected, label];
+      return { ...d, selected: question.options.map((o) => o.label).filter((l) => next.includes(l)) };
+    });
+  return (
+    <fieldset className="mt-3 min-w-0 first:mt-1" disabled={disabled}>
+      <legend className="w-full break-words text-[14px] font-semibold text-fg">{question.question}</legend>
+      {multi ? <p className="mt-0.5 text-[12px] text-muted">{t("question_multi")}</p> : null}
+      <div className="mt-1.5 flex flex-col gap-0.5">
+        {question.options.map((option, i) => {
+          const checked = draft.selected.includes(option.label);
+          return (
+            <label
+              key={`${i}:${option.label}`}
+              className={`flex cursor-pointer items-start gap-2.5 rounded-xl px-2.5 py-1.5 ${
+                checked ? "bg-accent-soft" : "hover:bg-hover"
+              }`}
+            >
+              <input
+                type={multi ? "checkbox" : "radio"}
+                name={multi ? undefined : id}
+                value={option.label}
+                checked={checked}
+                onChange={() => {}}
+                onClick={() => toggle(option.label)}
+                className="mt-[3px] size-4 shrink-0 cursor-pointer accent-accent"
+              />
+              <span className="min-w-0">
+                <span className="block break-words text-[14px] text-fg">{option.label}</span>
+                {option.description ? (
+                  <span className="block break-words text-[12.5px] leading-snug text-muted">{option.description}</span>
+                ) : null}
+              </span>
+            </label>
+          );
+        })}
+      </div>
+      <input
+        type="text"
+        value={draft.text}
+        maxLength={4000}
+        onChange={(event) => {
+          const text = event.target.value;
+          onChange((d) => ({ ...d, text }));
+        }}
+        placeholder={t("question_other")}
+        aria-label={t("question_other_label", { question: question.question })}
+        className="mt-1.5 w-full rounded-xl border border-line bg-canvas px-3 py-2 text-[14px] text-fg placeholder:text-faint focus:border-accent focus:outline-none"
+      />
+    </fieldset>
   );
 }
 

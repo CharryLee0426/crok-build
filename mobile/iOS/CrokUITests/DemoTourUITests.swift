@@ -444,6 +444,65 @@ final class DemoTourUITests: XCTestCase {
         snap("05d-session-permission-answered")
     }
 
+    /// A session waiting on the agent's questions (`-CrokDemoQuestion YES`): one pick and several picks with
+    /// descriptions, words of the person's own, Send counting the answered questions, the card scrolling inside itself
+    /// while the composer stays in sight (also with the keyboard up), then the answer going to the computer.
+    func testQuestionRequest() {
+        questionTour(appearance: "light", answer: true)
+    }
+
+    func testQuestionRequestDark() {
+        questionTour(appearance: "dark", answer: false)
+    }
+
+    private func questionTour(appearance: String, answer: Bool) {
+        let suffix = appearance == "dark" ? "-dark" : ""
+        let app = launch(["-CrokDemoQuestion", "YES"], appearance: appearance)
+        waitForList(app)
+        app.openSession("Bump the relay's dependencies", in: "crok-build")
+        let card = element(app, "questionCard")
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        XCTAssertFalse(element(app, "permissionCard").exists)
+        let send = element(app, "questionSend")
+        let skip = element(app, "questionSkip")
+        let field = element(app, "composerField")
+        XCTAssertTrue(send.exists && skip.exists && field.exists)
+        XCTAssertFalse(send.isEnabled, "nothing answered yet")
+        let list = element(app, "questionList")
+        XCTAssertLessThanOrEqual(list.frame.height, app.frame.height * 0.5, "about half the screen at most")
+        XCTAssertGreaterThan(list.frame.height, 100)
+        XCTAssertLessThan(skip.frame.maxY, field.frame.minY, "the buttons stay above the composer")
+        XCTAssertLessThanOrEqual(field.frame.maxY, app.frame.maxY, "the composer stays on screen")
+        snap("05e-session-question\(suffix)")
+
+        element(app, "questionOption-0-1").tap()
+        XCTAssertTrue(send.isEnabled)
+        XCTAssertTrue(send.label.contains("1"), send.label)
+        snap("05f-session-question-one-picked\(suffix)")
+
+        // The second question, further down the list: several picks and words.
+        let second = element(app, "questionOption-1-0")
+        if !second.isHittable { list.swipeUp() }
+        second.tap()
+        element(app, "questionOption-1-1").tap()
+        let words = element(app, "questionText-1")
+        if !words.isHittable { list.swipeUp() }
+        words.tap()
+        words.typeText("and lint")
+        XCTAssertEqual(send.label, "Send")
+        XCTAssertTrue(send.isHittable, "Send stays in sight with the keyboard up")
+        XCTAssertTrue(field.isHittable, "so does the composer")
+        XCTAssertLessThanOrEqual(field.frame.maxY, app.frame.maxY)
+        snap("05g-session-question-keyboard\(suffix)")
+        guard answer else { return }
+
+        send.tap()
+        XCTAssertTrue(card.waitForNonExistence(timeout: 5), "the computer took the answer")
+        let reply = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Patch releases only")).firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 10), "the agent heard the answer")
+        snap("05h-session-question-answered")
+    }
+
     /// New sessions (relay/DESIGN.md §5 "New sessions"): a project's compose button, the list's project picker, the
     /// new-session screen turning into the session, and `/new <prompt>` inside a session.
     func testNewSessions() {

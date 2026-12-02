@@ -7,7 +7,9 @@ test can stop the turn while it runs. A prompt containing "run the marker comman
 A prompt containing "busy N" works like a long agent turn: N rounds of streamed text and a quick tool call (reading
 `steps/step-<round>.txt` in the project, else an `echo`; no permission needed), then the answer. A prompt containing "sleepy" calls `sleep 30`, so a test can stop the turn inside a tool call. A prompt containing
 "describe the attachments" answers with what the request carried: `images=N` (image parts in user messages) and
-`marker=yes` when a file's text `ATTACHMENT-MARKER-42` reached it.
+`marker=yes` when a file's text `ATTACHMENT-MARKER-42` reached it. A prompt containing "ask me" calls
+`ask_user_question` with two questions (one choice of color, any number of sizes), then answers
+"Answer: <the tool result>" once it is back.
 """
 import json
 import re
@@ -107,6 +109,34 @@ def attachment_summary(body):
     return f"images={images} marker={'yes' if 'ATTACHMENT-MARKER-42' in text else 'no'}"
 
 
+QUESTIONS = {
+    "questions": [
+        {"question": "Which color do you like?", "options": [
+            {"label": "Red (Recommended)", "description": "Warm"},
+            {"label": "Blue", "description": "Cool"},
+        ]},
+        {"question": "Which sizes?", "multi_select": True, "options": [
+            {"label": "Small", "description": "S"},
+            {"label": "Large", "description": "L"},
+        ]},
+    ]
+}
+
+
+def latest_query(body):
+    """The person's words of the turn: the last user message with `<user_query>` (crok's reminders come as user
+    messages too, after it), else the last user message."""
+    for message in reversed(body.get("messages") or []):
+        if message.get("role") == "user" and "<user_query>" in message_text(message):
+            return message_text(message)
+    return last_user_text(body)
+
+
+def last_tool_text(body):
+    messages = body.get("messages") or []
+    return message_text(messages[-1]) if messages and messages[-1].get("role") == "tool" else ""
+
+
 def last_role(body):
     messages = body.get("messages") or []
     return messages[-1].get("role") if messages else None
@@ -193,6 +223,13 @@ class Handler(BaseHTTPRequestHandler):
                 delay = 0.01
         elif "sleepy" in lowered and last_role(body) != "tool":
             call = terminal_call(body, "sleep 30")
+        elif "ask me" in latest_query(body).lower():
+            if last_role(body) != "tool":
+                call, tool = QUESTIONS, "ask_user_question"
+            else:
+                answer = f"Answer: {last_tool_text(body)}"
+                pieces = [answer[i : i + 40] for i in range(0, len(answer), 40)]
+                delay = 0.01
         if call is not None:
             try:
                 for piece in lead:

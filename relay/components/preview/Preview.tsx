@@ -58,6 +58,7 @@ import {
   fakeLogin,
   fakePending,
   fakePhotoUrl,
+  fakeQuestionRequest,
   fakeSession,
   fakeStartingCommands,
   fakeStartingSession,
@@ -89,6 +90,7 @@ export const SCREENS = [
   "session-offline",
   "session-waiting",
   "session-permission",
+  "session-question",
   "session-catalog",
   "session-catalog-offline",
   "session-commands",
@@ -239,6 +241,7 @@ function SessionScreenPreview({
   /** Prompts "sent" here: their optimistic bubbles stay. */
   const [sent, setSent] = useState<PendingPrompt[]>([]);
   const [config, setConfig] = useState<ConfigChange | null>(initialConfig);
+  const [answering, setAnswering] = useState<string | null>(null);
   const cardSession = { ...session, models: models ?? null };
   const cards = useBotCards({
     session: cardSession,
@@ -289,7 +292,7 @@ function SessionScreenPreview({
     cards: cards.cards,
     info,
     stopping: false,
-    answering: null,
+    answering,
     now,
     uploader: fakeUploader,
     draftAttachments,
@@ -300,7 +303,15 @@ function SessionScreenPreview({
           { key: `sent_${Date.now()}`, text, createdAt: Date.now(), tick: "sending", attachments },
         ]),
       stop: noop,
-      answer: noop,
+      // The fake computer takes the answer after a moment and goes on (the card goes).
+      answer: (interactionId, optionId, answers) => {
+        (window as unknown as { __crokLastAnswer?: unknown }).__crokLastAnswer = { interactionId, optionId, answers };
+        setAnswering(interactionId);
+        window.setTimeout(() => {
+          setSession((s) => ({ ...s, pending: null, status: "running" }));
+          setAnswering(null);
+        }, 1400);
+      },
       retry: noop,
       discard: noop,
       requestInfo: noop,
@@ -518,6 +529,10 @@ function Screen({
             },
           })}
         />
+      );
+    case "session-question":
+      return (
+        <SessionScreenPreview session={fakeSession(now, { status: "waiting", plan: [], pending: fakeQuestionRequest(now) })} />
       );
     case "session-catalog":
       return <SessionScreenPreview session={fakeCatalogSession(now, true)} events={[]} />;

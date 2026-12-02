@@ -137,6 +137,11 @@ extension DemoWorld {
                 PendingOption(optionId: "reject-once", name: "Deny", kind: "reject_once"),
             ],
             at: t - 1 * minute)
+        // `-CrokDemoQuestion YES`: the agent asks two questions there instead (one pick, several picks), for the
+        // question card's screenshots and UI tests.
+        if UserDefaults.standard.bool(forKey: "CrokDemoQuestion") {
+            DemoWorld.askQuestions(&deps, at: t - 1 * minute)
+        }
 
         // 3. Idle, last word from the phone.
         var relay = Session(

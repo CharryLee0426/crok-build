@@ -263,7 +263,8 @@ struct PendingOption: Codable, Identifiable, Hashable, Sendable {
     var label: String { name.isEmpty ? optionId : name }
 }
 
-/// What a session waits for (`sessions:get` → `pending`): a permission request (run this command, edit that file).
+/// What a session waits for (`sessions:get` → `pending`): a permission request (run this command, edit that file), or
+/// the agent's questions (`kind == "question"`, with `questions`; its `options` is just Skip, for older clients).
 /// `id` names this request; the first answer from any device wins, and the field goes back to null once the computer
 /// took an answer. Decoded leniently, so a field this build does not expect never hides the session.
 struct PendingInteraction: Codable, Identifiable, Hashable, Sendable {
@@ -273,11 +274,13 @@ struct PendingInteraction: Codable, Identifiable, Hashable, Sendable {
     var detail: String?
     var toolKind: String?
     var options: [PendingOption]
+    /// The agent's questions (`kind == "question"`); nil for a permission request.
+    var questions: [PendingQuestion]?
     var at: Double
 
     init(
         id: String, kind: String = "permission", title: String, detail: String? = nil, toolKind: String? = nil,
-        options: [PendingOption], at: Double
+        options: [PendingOption], questions: [PendingQuestion]? = nil, at: Double
     ) {
         self.id = id
         self.kind = kind
@@ -285,7 +288,15 @@ struct PendingInteraction: Codable, Identifiable, Hashable, Sendable {
         self.detail = detail
         self.toolKind = toolKind
         self.options = options
+        self.questions = questions
         self.at = at
+    }
+
+    /// Questions this build can show as a question card (else the card of a permission request shows the title,
+    /// the detail and Skip).
+    var answerableQuestions: [PendingQuestion]? {
+        guard kind == "question", let questions, !questions.isEmpty else { return nil }
+        return questions
     }
 
     init(from decoder: Decoder) throws {
@@ -296,6 +307,7 @@ struct PendingInteraction: Codable, Identifiable, Hashable, Sendable {
         detail = try? c.decodeIfPresent(String.self, forKey: .detail)
         toolKind = try? c.decodeIfPresent(String.self, forKey: .toolKind)
         options = (try? c.decodeIfPresent([PendingOption].self, forKey: .options)) ?? []
+        questions = try? c.decodeIfPresent([PendingQuestion].self, forKey: .questions)
         at = (try? c.decodeIfPresent(Double.self, forKey: .at)) ?? 0
     }
 }

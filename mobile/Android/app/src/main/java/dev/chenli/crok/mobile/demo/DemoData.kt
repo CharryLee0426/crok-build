@@ -11,7 +11,11 @@ import dev.chenli.crok.mobile.data.Me
 import dev.chenli.crok.mobile.data.MeDevice
 import dev.chenli.crok.mobile.data.ModelChoice
 import dev.chenli.crok.mobile.data.PendingInteraction
+import dev.chenli.crok.mobile.data.PendingKind
 import dev.chenli.crok.mobile.data.PendingOption
+import dev.chenli.crok.mobile.data.PendingQuestion
+import dev.chenli.crok.mobile.data.PendingQuestionOption
+import dev.chenli.crok.mobile.logic.QuestionAnswers
 import dev.chenli.crok.mobile.data.PlanEntry
 import dev.chenli.crok.mobile.data.PlanProgress
 import dev.chenli.crok.mobile.data.PromptCommand
@@ -118,6 +122,9 @@ object DemoData {
     /** A reply using every Markdown feature the apps render (relay/scripts/markdown-showcase.md). */
     const val SHOWCASE_SESSION = "demo-s7"
     const val WAITING_REQUEST = "demo-request-1"
+
+    /** [questionRequest]'s id. */
+    const val QUESTION_REQUEST = "demo-question-1"
 
     /** Listed from the MacBook's disk, never opened on the relay: opening it loads the history from the computer. */
     const val CATALOG_SESSION = "demo-s8"
@@ -557,6 +564,41 @@ object DemoData {
             PendingOption("reject", "Reject", "reject_once"),
         ),
         at = now - 4 * MIN + 2_000,
+    )
+
+    /**
+     * The agent's questions (`ask_user_question`) as the relay carries them: one pick, then several, with descriptions,
+     * and the single Skip option an older client would show. No demo session waits on it; screenshots and tests put it on
+     * [WAITING_SESSION].
+     */
+    fun questionRequest(now: Long) = PendingInteraction(
+        id = QUESTION_REQUEST,
+        kind = PendingKind.QUESTION,
+        title = "2 questions from Crok",
+        detail = "Which theme should the settings page start with?\n• Follow the system\n• Light\n• Dark\n" +
+            "Which pages should get the new theme too?\n• Home\n• Docs\n• Blog",
+        options = listOf(PendingOption(QuestionAnswers.SKIP, "Skip", "reject_once")),
+        questions = listOf(
+            PendingQuestion(
+                question = "Which theme should the settings page start with?",
+                multiSelect = false,
+                options = listOf(
+                    PendingQuestionOption("Follow the system", "Light or dark, as the device is set"),
+                    PendingQuestionOption("Light"),
+                    PendingQuestionOption("Dark", "Easier on the eyes at night"),
+                ),
+            ),
+            PendingQuestion(
+                question = "Which pages should get the new theme too?",
+                multiSelect = true,
+                options = listOf(
+                    PendingQuestionOption("Home", "The landing page and its hero image"),
+                    PendingQuestionOption("Docs", "Every page under /docs"),
+                    PendingQuestionOption("Blog"),
+                ),
+            ),
+        ),
+        at = now - 2 * MIN,
     )
 
     /**
