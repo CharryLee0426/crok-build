@@ -422,11 +422,40 @@ pub(crate) fn restore_wake_summary_locked(
     result
 }
 
+/// Test-only count of patch rewrites per summary file, so a test can assert what a burst of appends cost.
+#[cfg(test)]
+pub(crate) mod patch_counter {
+    use std::collections::HashMap;
+    use std::path::{Path, PathBuf};
+    use std::sync::{Mutex, PoisonError};
+
+    static COUNTS: Mutex<Option<HashMap<PathBuf, usize>>> = Mutex::new(None);
+
+    pub(super) fn record(summary_path: &Path) {
+        let mut counts = COUNTS.lock().unwrap_or_else(PoisonError::into_inner);
+        *counts
+            .get_or_insert_with(HashMap::new)
+            .entry(summary_path.to_path_buf())
+            .or_default() += 1;
+    }
+
+    pub(crate) fn count(summary_path: &Path) -> usize {
+        COUNTS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .and_then(|counts| counts.get(summary_path).copied())
+            .unwrap_or(0)
+    }
+}
+
 pub(crate) fn apply_patch_locked(
     summary_path: &Path,
     lock_path: &Path,
     patch: &SummaryPatch,
 ) -> io::Result<bool> {
+    #[cfg(test)]
+    patch_counter::record(summary_path);
     let lock = open_lock_file(lock_path)?;
     lock.lock_exclusive()?;
     let result = read_modify_write(summary_path, patch);
