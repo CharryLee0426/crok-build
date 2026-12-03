@@ -106,7 +106,11 @@ if [[ "$functions" == 1 ]]; then
             printf '%s=%s\n' "$name" "$value"
         fi
     done
-    if ! convex env list --names-only --deployment "$deployment" | grep -qx DEVICE_JWKS_DATA_URI; then
+    # A listing that fails (signed out, no network) must stop here: taken for "no key", it would replace the key the
+    # deployment has, and every device's current JWT would stop verifying.
+    env_names="$(convex env list --names-only --deployment "$deployment")" \
+        || fail "cannot list the variables of $deployment (npx convex login?)"
+    if ! grep -qx DEVICE_JWKS_DATA_URI <<<"$env_names"; then
         printf 'no device signing key yet: making one\n'
         (cd "$src" && node scripts/generate-keys.mjs --out "$work/device-keys.env" >/dev/null)
         convex env set --from-file "$work/device-keys.env" --force --deployment "$deployment" >/dev/null

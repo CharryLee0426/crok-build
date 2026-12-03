@@ -24,6 +24,8 @@ import type { ConfigChange, InfoState, SessionModel } from "./SessionView";
 
 const WATCH_EVERY_MS = 60_000;
 const INFO_TIMEOUT_MS = 15_000;
+/** A model or thinking-level change a crok took but did not finish in this long (it may open the session first) failed. */
+const CONFIG_TIMEOUT_MS = 60_000;
 
 /** `/sessions/[id]`: one session, live. A foreign, removed or malformed id lands on "Session not found". */
 export function SessionScreen({ id }: { id: string }) {
@@ -57,7 +59,11 @@ export function SessionScreen({ id }: { id: string }) {
   );
 }
 
-/** Follows one `commands:setConfig` command and reports once the computer applied it or it failed. */
+/**
+ * Follows one `commands:setConfig` command and reports once the computer applied it or it failed. A command a crok
+ * claimed and then never finished (it quit meanwhile) is reported failed after CONFIG_TIMEOUT_MS: the relay itself
+ * only fails commands nobody picked up.
+ */
 function ConfigWatcher({
   commandId,
   onSettled,
@@ -73,6 +79,13 @@ function ConfigWatcher({
     // onSettled is a fresh closure each render; the status is what matters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [status, error]);
+  useEffect(() => {
+    if (status !== "delivered") return;
+    const timer = window.setTimeout(() => onSettled("failed"), CONFIG_TIMEOUT_MS);
+    return () => window.clearTimeout(timer);
+    // As above: the status is what matters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [status]);
   return null;
 }
 

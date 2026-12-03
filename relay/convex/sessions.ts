@@ -8,6 +8,7 @@ import type { Viewer } from "./lib/auth";
 import { claimAttachments, withUrls } from "./files";
 import { fail, requireSession, requireViewer, viewerLabel } from "./lib/auth";
 import { refreshPending } from "./lib/catalog";
+import { historyUnderWay } from "./lib/history";
 import {
   MAX_LIST,
   buildGroups,
@@ -433,7 +434,8 @@ export const markRead = mutation({
 
 /**
  * A session no crok runs, opened without its transcript: ask a crok running on its computer to read it from disk.
- * Nothing happens while the computer is offline; the next `watch` (every 60 s) tries again.
+ * Nothing happens while the computer is offline; the next `watch` (every 60 s) tries again. A request a crok claimed
+ * and never finished (it quit meanwhile) is failed here and asked again (`historyUnderWay`).
  */
 async function requestHistory(ctx: MutationCtx, viewer: Viewer, session: Doc<"sessions">) {
   if (session.online || session.historyState === undefined || session.historyState === "ready") return;
@@ -444,9 +446,21 @@ async function requestHistory(ctx: MutationCtx, viewer: Viewer, session: Doc<"se
     .withIndex("by_session", (q) => q.eq("sessionDocId", session._id))
     .order("desc")
     .take(20);
-  const asked = recent.some((c) => c.type === "history" && (c.status === "pending" || c.status === "delivered"));
+  const now = Date.now();
+  let asked = false;
+  for (const command of recent) {
+    if (command.type !== "history") continue;
+    if (historyUnderWay(command, now)) {
+      asked = true;
+    } else if (command.status === "delivered") {
+      await ctx.db.patch(command._id, {
+        status: "failed",
+        error: "The computer did not finish reading this. Is crok still running there?",
+        updatedAt: now,
+      });
+    }
+  }
   if (!asked) {
-    const now = Date.now();
     await ctx.db.insert("commands", {
       userId: viewer.user._id,
       deviceId: session.deviceId,

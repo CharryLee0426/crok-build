@@ -153,6 +153,7 @@ npm run keys -- --apply
 npx convex env set CLERK_JWT_ISSUER_DOMAIN https://placeholder.clerk.accounts.dev   # any value for the scripts
 npm run test:e2e                                # the relay alone: sign-in, mirroring, commands, revocation
 node scripts/commands-e2e.mjs                   # new sessions from any device, model / thinking level, slash commands
+node scripts/functions-check.mjs                # no backend needed: lost transcript requests, what a listing's end drops
 CROK_E2E_ROUNDS=3000 node scripts/transcript-e2e.mjs   # a 3,000-turn session over sessions:transcript, with costs
 CROK_BIN=…/xai-grok-pager CROK_HOME=/tmp/crok-e2e E2E_PROJECT=~/crok-e2e-project node scripts/bridge-e2e.mjs   # project outside the temp folder
 ```
@@ -228,4 +229,4 @@ private text swapped for demo text. On a deployment: `npx convex run o11y:check 
 
 Convex's free plan (0.5 GB storage, 1 GB/month bandwidth) is plenty for one person. Transcript items are capped at
 32 000 characters (the computer keeps the full text), and the relay drops a session's transcript 30 days after its
-last activity (the session stays listed; opening it reads the transcript from the computer again). Streaming is fine-grained only while someone has the session open.
+last activity (the session stays listed; opening it reads the transcript from the computer again; a pinned session keeps its transcript). Streaming is fine-grained only while someone has the session open.

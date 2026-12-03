@@ -4,7 +4,7 @@ import type { MutationCtx } from "./_generated/server";
 import { mutation, query } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { fail, requireHost, requireViewer } from "./lib/auth";
-import { refreshWanted } from "./lib/catalog";
+import { droppable, refreshWanted, unlisted } from "./lib/catalog";
 import { ensureProject, inferProjectPath } from "./lib/projects";
 import { claimEventAttachments, withUrls } from "./files";
 import { appendNotice, isStarting, opensWithSetup, supports, takesAttachments } from "./lib/starting";
@@ -38,7 +38,10 @@ const CATALOG_INTERVAL_MS = 10 * 60 * 1000;
 const CATALOG_RESYNC_MS = 30 * 60 * 1000;
 /** A crok asks every CATALOG_INTERVAL_MS, counted from a moment before its last upload ended. */
 const CATALOG_SLACK_MS = 60 * 1000;
-/** Sessions deleted on a computer that one catalog update drops at most. */
+/**
+ * Sessions deleted on a computer that one catalog update, or the end of one upload, drops at most: each drop schedules
+ * the deletion of a transcript, and one mutation may schedule 1,000 functions.
+ */
 const MAX_CATALOG_REMOVED = 500;
 /** A catalog upload that has not finished in this long is abandoned; another process may start one. */
 const CATALOG_STALE_MS = 2 * 60 * 1000;
@@ -182,11 +185,12 @@ export async function markHostOffline(ctx: MutationCtx, host: Doc<"hosts">) {
   if (host.online) await ctx.db.patch(host._id, { online: false });
   await setHostSessionsOnline(ctx, host._id, false);
   await setCatalogHolderGone(ctx, host, true);
-  const others = await ctx.db
+  // Two are enough to find one that is not this host; a computer keeps a row for every crok that ever ran there.
+  const online = await ctx.db
     .query("hosts")
-    .withIndex("by_device", (q) => q.eq("deviceId", host.deviceId))
-    .collect();
-  const anyOnline = others.some((h) => h._id !== host._id && h.online);
+    .withIndex("by_device_online", (q) => q.eq("deviceId", host.deviceId).eq("online", true))
+    .take(2);
+  const anyOnline = online.some((h) => h._id !== host._id);
   const device = await ctx.db.get(host.deviceId);
   if (device && device.online !== anyOnline) await ctx.db.patch(device._id, { online: anyOnline });
 }
@@ -571,15 +575,14 @@ export const inbox = query({
       if (!session || session.hostId !== hostId) continue;
       views.push({ sessionDocId: view.sessionDocId, sessionId: session.sessionId, until: view.until });
     }
-    // The sessions this host runs as far as the relay knows: one another crok here took over is gone from it.
+    // The sessions this host runs as far as the relay knows: one another crok here took over is gone from it. By the
+    // index, so the sessions this host only listed from disk (its rows too, offline) do not crowd the running ones out.
     const hosted = (
       await ctx.db
         .query("sessions")
-        .withIndex("by_host", (q) => q.eq("hostId", hostId))
+        .withIndex("by_host_online", (q) => q.eq("hostId", hostId).eq("online", true))
         .take(500)
-    )
-      .filter((s) => s.online)
-      .map((s) => s.sessionId);
+    ).map((s) => s.sessionId);
     // Nobody keeps this computer's list of sessions current, or someone pressed Refresh since the last listing began:
     // the first crok here to ask lists the sessions now (`beginCatalog`).
     const catalog = await ctx.db
@@ -944,14 +947,6 @@ async function dropSession(ctx: MutationCtx, session: Doc<"sessions">) {
   });
 }
 
-/**
- * Whether the relay may drop a session its computer no longer lists: not while a crok runs it, nor a new session made
- * from another device (not on the computer's disk until it opens).
- */
-function droppable(session: Doc<"sessions">): boolean {
-  return !session.online && !isStarting(session);
-}
-
 /** Up to 100 sessions from the computer's disk (`applyCatalog`). */
 export const catalogBatch = mutation({
   args: { hostId: v.id("hosts"), syncId: v.string(), sessions: v.array(catalogEntry) },
@@ -965,28 +960,21 @@ export const catalogBatch = mutation({
 
 /**
  * Ends a catalog upload. `sessionIds` is every session the computer listed: offline copies of this computer's sessions
- * missing from it were deleted there, so the relay drops them too, with projects left empty.
+ * missing from it were deleted there, so the relay drops them too, with projects left empty. At most
+ * MAX_CATALOG_REMOVED go in one upload; what is left stays listed until the computer's next one (within
+ * CATALOG_RESYNC_MS, and at once after a Refresh).
  */
 export const finishCatalog = mutation({
   args: { hostId: v.id("hosts"), syncId: v.string(), sessionIds: v.array(v.string()) },
   handler: async (ctx, { hostId, syncId, sessionIds }) => {
     const { viewer } = await requireHost(ctx, hostId);
     const sync = await requireCatalog(ctx, viewer.device._id, hostId, syncId);
-    const listed = new Set(sessionIds);
     const sessions = await ctx.db
       .query("sessions")
       .withIndex("by_device", (q) => q.eq("deviceId", viewer.device._id))
       .collect();
-    const used = new Set<string>();
-    let removed = 0;
-    for (const session of sessions) {
-      if (!droppable(session) || listed.has(session.sessionId)) {
-        used.add(session.projectPath || session.cwd);
-        continue;
-      }
-      await dropSession(ctx, session);
-      removed += 1;
-    }
+    const { gone, used } = unlisted(sessions, new Set(sessionIds), MAX_CATALOG_REMOVED);
+    for (const session of gone) await dropSession(ctx, session);
     const projects = await ctx.db
       .query("projects")
       .withIndex("by_device_path", (q) => q.eq("deviceId", viewer.device._id))
@@ -995,7 +983,7 @@ export const finishCatalog = mutation({
       if (!used.has(project.path)) await ctx.db.delete(project._id);
     }
     await ctx.db.patch(sync._id, { finishedAt: Date.now() });
-    return { removed };
+    return { removed: gone.length };
   },
 });
 
