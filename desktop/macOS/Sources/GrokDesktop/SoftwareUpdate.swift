@@ -100,68 +100,16 @@ struct SoftwareUpdateHelper {
             },
             stream: { arguments, onLine, onExit in
                 guard let executable else { throw DesktopError.message("The bundled Crok runtime is missing.") }
-                let process = Process()
-                process.executableURL = URL(fileURLWithPath: executable)
-                process.arguments = arguments
-                var env = ProcessInfo.processInfo.environment
-                env.merge(environment) { $1 }
-                process.environment = env
-                let output = Pipe(), errors = Pipe()
-                process.standardOutput = output
-                process.standardError = errors
-                process.standardInput = FileHandle.nullDevice
-                let buffer = LineBuffer()
-                output.fileHandleForReading.readabilityHandler = { handle in
-                    for line in buffer.append(handle.availableData) { onLine(line) }
-                }
-                let collectedErrors = LineBuffer()
-                errors.fileHandleForReading.readabilityHandler = { handle in _ = collectedErrors.append(handle.availableData) }
-                process.terminationHandler = { process in
-                    output.fileHandleForReading.readabilityHandler = nil
-                    errors.fileHandleForReading.readabilityHandler = nil
-                    for line in buffer.flush() { onLine(line) }
-                    onExit(process.terminationStatus, collectedErrors.text)
-                }
-                try process.run()
-                return { if process.isRunning { process.terminate() } }
+                // The shared reader delivers every line before the exit, so the helper's last word (the
+                // reason an update failed) is never lost to a process that ended first.
+                return try RemoteCLIRunner.streamProcess(executable, arguments: arguments, environment: environment,
+                                                         onLine: { onLine($0) }, onExit: { onExit($0, $1) })
             }
         )
     }
 
     /// `crok upgrade` is the fork's updater; grok's own must stay off, as everywhere the app runs crok.
     private static let environment = ["CROK_DISABLE_AUTOUPDATER": "1"]
-
-    /// Splits a byte stream into lines, across chunks.
-    private final class LineBuffer: @unchecked Sendable {
-        private let lock = NSLock()
-        private var pending = Data()
-        private var all = Data()
-
-        func append(_ data: Data) -> [String] {
-            lock.lock(); defer { lock.unlock() }
-            all.append(data)
-            pending.append(data)
-            var lines: [String] = []
-            while let newline = pending.firstIndex(of: 0x0A) {
-                lines.append(String(decoding: pending[pending.startIndex..<newline], as: UTF8.self))
-                pending.removeSubrange(pending.startIndex...newline)
-            }
-            return lines
-        }
-
-        func flush() -> [String] {
-            lock.lock(); defer { lock.unlock() }
-            guard !pending.isEmpty else { return [] }
-            let line = String(decoding: pending, as: UTF8.self)
-            pending.removeAll()
-            return [line]
-        }
-
-        var text: String {
-            lock.lock(); defer { lock.unlock() }
-            return String(decoding: all, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-    }
 }
 
 @MainActor
@@ -196,6 +144,9 @@ final class SoftwareUpdateModel: ObservableObject {
 
     private let helper: SoftwareUpdateHelper
     private var stopInstall: (() -> Void)?
+    /// Counts installs started or cancelled, so a helper that was cancelled cannot report into the
+    /// state that followed: it still prints its last line and exits with a status after the cancel.
+    private var installRun = 0
     private(set) var lastCheck: SoftwareUpdateEvent.Check?
 
     init(helper: SoftwareUpdateHelper = .bundled(), currentVersion: String = DesktopVersion.current) {
@@ -255,12 +206,14 @@ final class SoftwareUpdateModel: ObservableObject {
     func install() {
         guard canInstall else { return }
         phase = .downloading(nil)
+        installRun += 1
+        let run = installRun
         let arguments = ["upgrade", "--json", "--wait-for-pid", String(ProcessInfo.processInfo.processIdentifier), "--relaunch"]
         do {
             stopInstall = try helper.stream(arguments, { line in
-                Task { @MainActor in self.handle(line) }
+                Task { @MainActor in if self.installRun == run { self.handle(line) } }
             }, { status, errors in
-                Task { @MainActor in self.installExited(status: status, errors: errors) }
+                Task { @MainActor in if self.installRun == run { self.installExited(status: status, errors: errors) } }
             })
         } catch {
             phase = .failed(error.localizedDescription)
@@ -270,6 +223,7 @@ final class SoftwareUpdateModel: ObservableObject {
 
     /// Stops a download or a staged install; the helper removes what it staged.
     func cancel() {
+        installRun += 1
         stopInstall?()
         stopInstall = nil
         quitConfirmed = false

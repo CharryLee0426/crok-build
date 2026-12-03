@@ -120,6 +120,11 @@ final class ACPClient {
                 guard let self, self.connection?.id == connectionID else { return }
                 self.connection?.exitStatus = process.terminationStatus
                 self.finishIfDrained(connectionID)
+                // A process the harness started can outlive it holding these pipes, which then never
+                // reach their end. The exit is reported anyway, so no request waits on a dead harness.
+                DispatchQueue.main.asyncAfter(deadline: .now() + Self.drainGrace) { [weak self] in
+                    self?.finishIfDrained(connectionID, waitingForPipes: false)
+                }
             }
         }
         connection = newConnection
@@ -412,9 +417,12 @@ final class ACPClient {
         }
     }
 
-    private func finishIfDrained(_ connectionID: UUID) {
-        guard let connection, connection.id == connectionID,
-              connection.stdoutFinished, connection.stderrFinished, let status = connection.exitStatus else { return }
+    /// How long an exited harness's output is waited for before the exit is reported without it.
+    nonisolated static let drainGrace: TimeInterval = 2
+
+    private func finishIfDrained(_ connectionID: UUID, waitingForPipes: Bool = true) {
+        guard let connection, connection.id == connectionID, let status = connection.exitStatus,
+              !waitingForPipes || (connection.stdoutFinished && connection.stderrFinished) else { return }
         let stderr = String(decoding: connection.stderrTail, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         let suffix = stderr.isEmpty ? "" : "\n\(stderr)"
         disconnect(connectionID, reason: "The Crok harness exited with status \(status).\(suffix)")

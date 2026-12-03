@@ -214,4 +214,45 @@ final class LongTaskPerformanceTests: XCTestCase {
         store.flush()
         XCTAssertEqual(AppStore(stateFile: stateFile, binaryPath: "/usr/bin/false").task(id)?.messages.count, 31)
     }
+
+    /// A rating changes nothing else about a reply written long before, and is saved all the same.
+    func testARatingOnAWrittenReplyIsSaved() throws {
+        let (store, id) = store(with: Self.transcript(rounds: 4))
+        store.flush()
+        let index = try XCTUnwrap(store.state.conversations.firstIndex { $0.id == id })
+        let reply = try XCTUnwrap(store.state.conversations[index].messages.firstIndex { $0.kind == .assistant })
+        store.state.conversations[index].messages[reply].rating = 1
+        store.flush()
+        XCTAssertEqual(AppStore(stateFile: stateFile, binaryPath: "/usr/bin/false").task(id)?.messages[reply].rating, 1)
+    }
+
+    /// A state file that cannot be decoded is kept, with its transcripts. Starting empty instead
+    /// would overwrite it on the next save and delete the transcripts on the launch after.
+    func testAnUnreadableHistoryIsSetAsideWithItsTranscripts() throws {
+        let (store, id) = store(with: Self.transcript(rounds: 2))
+        store.flush()
+        let damaged = Data("{".utf8)
+        try damaged.write(to: stateFile)
+
+        let reopened = AppStore(stateFile: stateFile, binaryPath: "/usr/bin/false")
+        XCTAssertTrue(reopened.state.conversations.isEmpty)
+        XCTAssertEqual(reopened.banner?.contains("state.json.unreadable-"), true)
+        reopened.flush()
+        // The launch after reads the new, empty history: nothing of the old one belongs to it.
+        XCTAssertNil(AppStore(stateFile: stateFile, binaryPath: "/usr/bin/false").banner)
+
+        let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        let copy = try XCTUnwrap(names.first { $0.hasPrefix("state.json.unreadable-") })
+        XCTAssertEqual(try Data(contentsOf: directory.appendingPathComponent(copy)), damaged)
+        let transcripts = try XCTUnwrap(names.first { $0.hasPrefix("state-transcripts.unreadable-") })
+        let kept = directory.appendingPathComponent(transcripts).appendingPathComponent(id.uuidString + ".jsonl")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: kept.path))
+        XCTAssertTrue(AppStore.hasUnreadableHistory(beside: stateFile))
+    }
+
+    func testNoSavedHistoryIsAFirstLaunchNotAnError() throws {
+        guard case .success(nil) = AppStore.readState(stateFile) else { return XCTFail("a missing state file is not an error") }
+        XCTAssertNil(AppStore(stateFile: stateFile, binaryPath: "/usr/bin/false").banner)
+        XCTAssertFalse(AppStore.hasUnreadableHistory(beside: stateFile))
+    }
 }
