@@ -1,10 +1,12 @@
 #!/bin/bash
 # The checks that need no build: the fork's shell scripts (shellcheck), its Python (compiles, and
-# the scripts' own unit tests) and generated files that must match their sources. `make check` and
-# the CI job "Checks" both run this. Usage: .github/scripts/checks.sh (from anywhere in the checkout)
+# the scripts' own unit tests), generated files that must match their sources, and the formatting
+# of the Rust sources. `make check` and the CI job "Checks" both run this.
+# Usage: .github/scripts/checks.sh (from anywhere in the checkout)
 #
-# It needs shellcheck, python3 (3.9 or later) and git. Upstream's code (crates/, third_party/) is
-# left out: it is not this fork's to restyle.
+# It needs shellcheck, python3 (3.9 or later), git and the pinned Rust toolchain's cargo and
+# rustfmt. Upstream's shell and Python (crates/, third_party/) are left out: they are not this
+# fork's to restyle. Upstream's Rust is formatted already, so the format check covers every crate.
 set -uo pipefail
 
 cd "$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)" || exit 1
@@ -63,6 +65,20 @@ step "eval runner tests" python3 evals/test_run.py
 step "observability stack tests" python3 observability/agento11y/test_stack.py
 
 step "desktop tutorial matches the terminal's pages" python3 desktop/macOS/scripts/gen-tutorial.py --check
+
+# rustfmt reads the sources only (no build, no network), and rust-toolchain.toml pins its version,
+# so the answer is the same everywhere. The pinned toolchain's cargo is asked for through rustup, as
+# the Makefile does: a cargo found first on PATH (Homebrew's, say) can be another version, which
+# formats differently.
+rust_format() {
+    local cargo
+    if cargo="$(rustup which cargo 2> /dev/null)" && [[ -n "$cargo" ]]; then
+        PATH="$(dirname "$cargo"):$PATH" "$cargo" fmt --all -- --check
+    else
+        cargo fmt --all -- --check
+    fi
+}
+step "Rust formatting (cargo fmt --all)" rust_format
 
 printf '\n'
 if ((${#failed[@]})); then

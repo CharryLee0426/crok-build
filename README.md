@@ -313,7 +313,7 @@ need no build:
 | iOS | `macos-26` | `xcodebuild build` of `mobile/iOS` for iOS devices, unsigned, with the newest Xcode 26 |
 | Android | `ubuntu-latest` | `./gradlew :app:assembleDebug` in `mobile/Android` |
 | Release notes | `ubuntu-latest` | `release/notes/check.sh --unreleased`: a `VERSION` with no release yet needs its notes in `release/notes/v<version>/` |
-| Checks | `ubuntu-latest` | `make check` (shellcheck over the fork's scripts, its Python, the eval runner's and observability tool's unit tests, the desktop tutorial against the terminal's pages), then the relay's type checks and offline check scripts |
+| Checks | `ubuntu-latest` | `make check` (shellcheck over the fork's scripts, its Python, the eval runner's and observability tool's unit tests, the desktop tutorial against the terminal's pages, `cargo fmt --check`), then the relay's type checks and offline check scripts |
 
 The last job, **All builds**, passes only when every job above succeeded. The
 "Protect main" ruleset requires it with no bypass, so a pull request cannot merge

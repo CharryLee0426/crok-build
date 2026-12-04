@@ -173,9 +173,16 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Scripts, generated files and the scripts' own tests
+      - name: Install the pinned Rust toolchain
+        # For the format check alone: with no name, rustup installs the toolchain rust-toolchain.toml pins.
+        run: |
+          rustup toolchain install
+          cargo fmt --version
+
+      - name: Scripts, generated files, formatting and the scripts' own tests
         # shellcheck over the fork's shell scripts, its Python, the eval runner's and the observability
-        # tool's unit tests, and the desktop tutorial against the terminal's pages. `make check` locally.
+        # tool's unit tests, the desktop tutorial against the terminal's pages, and `cargo fmt --check`
+        # over the Rust sources. `make check` locally.
         run: .github/scripts/checks.sh
 
       - name: Relay types and offline checks
