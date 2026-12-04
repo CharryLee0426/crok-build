@@ -143,6 +143,42 @@ final class MathParserTests: XCTestCase {
         XCTAssertEqual(al.extraRowSpace[0] ?? 0, 0.4, accuracy: 0.001)
     }
 
+    /// A character typed as itself has one class, though the commands for it disagree: `⋅` is
+    /// `\cdot` (an operator) and `\cdotp` (punctuation). The table is built from a dictionary,
+    /// whose order differs from launch to launch, so each such character is given its class.
+    func testTypedCharactersHaveOneClassWhateverTheirCommandsSay() {
+        var classes: [UInt32: Set<String>] = [:]
+        for (_, symbol) in TeXSymbolTable.symbols where symbol.type != .ord { classes[symbol.scalar, default: []].insert("\(symbol.type)") }
+        let contested = classes.filter { $0.value.count > 1 }.keys.sorted()
+        XCTAssertEqual(contested, [0x7C, 0x2016, 0x22B2, 0x22B3, 0x22B4, 0x22B5, 0x22C5], "a new one needs a class of its own in characterClasses")
+        XCTAssertEqual(contested.map { TeXSymbolTable.characterClasses[$0] }, [.ord, .ord, .rel, .rel, .rel, .rel, .bin])
+    }
+
+    /// Only a length belongs to `\\`, and only a placement to `\begin{aligned}`: any other bracket
+    /// opens the row, as a commutator does.
+    func testRowsMayOpenWithABracket() throws {
+        for environment in ["aligned", "gathered", "split"] {
+            let source = "\\begin{\(environment)}\n[A,B] &= C \\\\\n[A,C] &= 0 \\\\ [2pt]\n[B,C] &= 1 \\end{\(environment)}"
+            guard case .array(let rows) = try XCTUnwrap(parse(source).list.first?.atom).nucleus else { return XCTFail(environment) }
+            XCTAssertEqual(rows.rows.count, 3, environment)
+            for row in rows.rows { XCTAssertEqual(symbol(row.first?.first?.atom), 0x5B, environment) }
+            XCTAssertEqual(rows.extraRowSpace[1] ?? 0, 0.2, accuracy: 0.001, "a length is still the row's space")
+        }
+        guard case .array(let top) = try XCTUnwrap(parse("[A,B] = C \\\\ [A,C] = 0").list.first?.atom).nucleus else { return XCTFail() }
+        XCTAssertEqual(top.rows.map { symbol($0.first?.first?.atom) }, [0x5B, 0x5B])
+
+        // A placement is still read as one, and not shown.
+        for source in ["\\begin{aligned}[t] a &= b \\end{aligned}", "\\begin{gathered} [ b ] a \\end{gathered}"] {
+            guard case .array(let placed) = try XCTUnwrap(parse(source).list.first?.atom).nucleus else { return XCTFail(source) }
+            XCTAssertEqual(symbol(placed.rows.first?.first?.first?.atom), 0x1D44E, source)
+        }
+
+        guard case .text(let segments) = try XCTUnwrap(parse("\\text{see \\\\ [1] and \\\\[2pt] more}").list.first?.atom).nucleus,
+              case .run(let text, _)? = segments.first else { return XCTFail() }
+        XCTAssertTrue(text.contains("[1]"), text)
+        XCTAssertFalse(text.contains("2pt"), text)
+    }
+
     func testTopLevelLinesBecomeAlignedOrGathered() throws {
         guard case .array(let aligned) = try XCTUnwrap(parse("a &= b \\\\ &= c").list.first?.atom).nucleus else { return XCTFail() }
         XCTAssertEqual(aligned.kind, .aligned)

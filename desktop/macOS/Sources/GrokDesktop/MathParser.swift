@@ -50,20 +50,43 @@ final class MathParser {
     /// exhausting the stack, since rendering runs on the main thread.
     static let maxDepth = 48
 
-    private init(_ scalars: [Unicode.Scalar], display: Bool, macros: [String: Macro]) {
+    /// What parsing one formula has cost so far, counted across the parsers of its fragments and
+    /// never given back: a retry after a failed attempt, or a fragment's own parser, does not
+    /// start again from nothing.
+    private final class Work {
+        var steps = 0
+    }
+
+    private let work: Work
+    /// The lists, arguments, text runs and macro calls one formula may hold. Depth alone leaves
+    /// room for 2^48 of them, parsed on the main thread. A 40 × 20 matrix takes 2,401, and a
+    /// 100 × 50 one with a subscript and a superscript in every cell 25,001.
+    static let maxSteps = 100_000
+    /// How long macros may make a formula, in scalars: thirty macros that each double their
+    /// argument would otherwise write out a gigabyte.
+    static let maxExpandedLength = 200_000
+
+    private init(_ scalars: [Unicode.Scalar], display: Bool, macros: [String: Macro], work: Work) {
         self.s = scalars
         self.displayMode = display
         self.macros = macros
+        self.work = work
     }
 
     static func parse(_ source: String, display: Bool = true) throws -> MathFormula {
-        let parser = MathParser(Array(source.unicodeScalars), display: display, macros: [:])
+        let parser = MathParser(Array(source.unicodeScalars), display: display, macros: [:], work: Work())
         let list = try parser.parseTopLevel()
         return MathFormula(list: list, tag: parser.tag)
     }
 
     private func fail(_ message: String) -> MathParseError {
         MathParseError(description: "\(message) at offset \(pos)")
+    }
+
+    /// Counts one more list, argument, text run or macro call towards the formula's limit.
+    private func step() throws {
+        work.steps += 1
+        guard work.steps <= MathParser.maxSteps else { throw fail("formula too complex") }
     }
 
     // MARK: - Scanning
@@ -206,7 +229,7 @@ final class MathParser {
 
     /// Parses a math fragment extracted from the source (optional arguments, `$…$`).
     private func subParse(_ scalars: [Unicode.Scalar], style: MathFontStyle) throws -> MathList {
-        let child = MathParser(scalars, display: false, macros: macros)
+        let child = MathParser(scalars, display: false, macros: macros, work: work)
         child.depth = depth + 1
         guard child.depth <= MathParser.maxDepth else { throw fail("nesting too deep") }
         let (list, stop) = try child.parseExpression(style, allowAlignment: false)
@@ -282,12 +305,26 @@ final class MathParser {
         return MathParser.dimension(text + unit)
     }
 
+    /// The length in `\\[4pt]`. A bracket that holds no length is left where it is: it opens the
+    /// next row, as the commutator does in `\\ [A,B] &= C`.
     private func readOptionalDimension() -> CGFloat? {
-        guard let raw = readOptionalRaw(), let dim = MathParser.dimension(string(raw)) else { return nil }
+        let save = pos
+        guard let raw = readOptionalRaw(), let dim = MathParser.dimension(string(raw)) else {
+            pos = save
+            return nil
+        }
         switch dim {
         case .em(let v): return v
         case .mu(let v): return v / 18
         }
+    }
+
+    /// Skips the `[t]`, `[b]` or `[c]` that places an `aligned` or `gathered` block. Any other
+    /// bracket is the start of the block's first row.
+    private func skipOptionalPlacement() {
+        let save = pos
+        guard let raw = readOptionalRaw() else { return }
+        if !["t", "b", "c"].contains(string(raw).trimmingCharacters(in: .whitespaces)) { pos = save }
     }
 
     // MARK: - Macros
@@ -303,7 +340,7 @@ final class MathParser {
             if let raw = readOptionalRaw() { count = Int(string(raw).trimmingCharacters(in: .whitespaces)) ?? 0 }
             if let raw = readOptionalRaw() { optional = raw }
             let body = try readRawArgument()
-            macros[String(target.dropFirst())] = Macro(parameterCount: min(count, 9), optionalDefault: optional, body: body)
+            macros[String(target.dropFirst())] = Macro(parameterCount: max(0, min(count, 9)), optionalDefault: optional, body: body)
         case "def", "gdef", "edef", "xdef":
             skipSpaces()
             guard peek() == "\\" else { throw fail("bad \\def") }
@@ -336,6 +373,7 @@ final class MathParser {
     private func expand(_ macro: Macro, callStart: Int) throws {
         expansionBudget -= 1
         guard expansionBudget > 0 else { throw fail("macro expansion limit") }
+        try step()
         var args: [[Unicode.Scalar]] = []
         var remaining = macro.parameterCount
         if let def = macro.optionalDefault, remaining > 0 {
@@ -349,6 +387,7 @@ final class MathParser {
         while i < body.count {
             if body[i] == "#", i + 1 < body.count, let n = Int(String(body[i + 1])), n >= 1, n <= args.count {
                 out.append(contentsOf: args[n - 1])
+                guard s.count + out.count <= MathParser.maxExpandedLength else { throw fail("macro expansion too long") }
                 i += 2
             } else {
                 out.append(body[i])
@@ -399,6 +438,7 @@ final class MathParser {
         depth += 1
         defer { depth -= 1 }
         guard depth <= MathParser.maxDepth else { throw fail("nesting too deep") }
+        try step()
         var list = MathList()
         var style = initialStyle
         var infix: (numerator: MathList, command: String, thickness: CGFloat?)?
@@ -487,6 +527,7 @@ final class MathParser {
         depth += 1
         defer { depth -= 1 }
         guard depth <= MathParser.maxDepth else { throw fail("nesting too deep") }
+        try step()
         while true {
             skipSpaces()
             guard let c = peek() else { throw fail("missing argument") }
@@ -1267,7 +1308,7 @@ final class MathParser {
              "eqnarray", "eqnarray*", "IEEEeqnarray", "IEEEeqnarray*":
             kind = .aligned
             isAligned = true
-            if name.hasPrefix("aligned") || name == "split" { _ = readOptionalRaw() }
+            if name.hasPrefix("aligned") || name == "split" { skipOptionalPlacement() }
             if name.hasPrefix("alignat") || name == "alignedat" || name.hasPrefix("IEEE") { _ = try readRawArgument() }
             if name.hasPrefix("eqnarray") {
                 kind = .array
@@ -1277,7 +1318,7 @@ final class MathParser {
         case "gathered", "gather", "gather*", "multline", "multline*", "equation", "equation*", "displaymath",
              "math", "center":
             kind = .gathered
-            if name == "gathered" { _ = readOptionalRaw() }
+            if name == "gathered" { skipOptionalPlacement() }
         default:
             throw fail("unknown environment \(name)")
         }
@@ -1476,6 +1517,7 @@ final class MathParser {
         depth += 1
         defer { depth -= 1 }
         guard depth <= MathParser.maxDepth else { throw fail("nesting too deep") }
+        try step()
 
         func flush() {
             if !run.isEmpty {
@@ -1572,7 +1614,7 @@ final class MathParser {
                     }
                 case "\\", "newline", "linebreak", "par", "noindent", "relax", "label", "hfill":
                     if name == "label" { _ = try readRawArgument() }
-                    if name == "\\" { _ = readOptionalRaw() }
+                    if name == "\\" { _ = readOptionalDimension() }
                     run += " "
                 case "color":
                     _ = readOptionalRaw()

@@ -134,5 +134,16 @@ final class SyntaxResolutionTests: XCTestCase {
         XCTAssertNil(detect("   \n  "))
         XCTAssertNil(detect("total 48\ndrwxr-xr-x  5 user  staff  160 Jan  1 12:00 dir"))
         XCTAssertNil(detect("[section]"))
+
+        // An array of plain values is JSON when it is the whole text.
+        for array in ["[1, 2, 3]", "[\"a\", \"b\\\"c\"]\n", "[]", "[[1, 2], [3]]", "[true, null]", "[-1.5e3]", "[\n  {\"a\": 1},\n  {\"a\"",
+                      "[" + (0..<5_000).map(String.init).joined(separator: ", ") + "]"] {
+            XCTAssertEqual(detect(array), "json", String(array.prefix(40)))
+        }
+        // Build output, log lines and shell tests open with a bracket too.
+        for output in ["[1/5] Compiling Foo.swift\n[2/5] Compiling Bar.swift", "[ 25%] Building C object main.o", "[2024-05-01 10:00:00] ERROR boom",
+                       "[ \"$1\" = \"x\" ] && echo ok", "[1] 12345", "[1, 2, 3] are the ids", "[\"unterminated, 1]"] {
+            XCTAssertNotEqual(detect(output), "json", output)
+        }
     }
 }

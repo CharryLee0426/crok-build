@@ -70,10 +70,62 @@ final class MathRobustnessTests: XCTestCase {
             "\\newcommand{\\x}{\\x x}\\x",
             "\\def\\a{\\b}\\def\\b{\\a}\\a",
             "\\begin{array}{*{50}{*{50}{c}}} x \\end{array}",
+            // A parameter count below zero means no parameters, not a range that ends before it starts.
+            "\\newcommand{\\a}[-1]{x}\\a",
+            "\\newcommand{\\a}[-3][d]{x}\\a",
         ]
         for source in bombs {
             _ = MathRenderer.render(source, fontSize: 12, color: .black, display: true)
         }
+    }
+
+    /// Work that doubles (or triples) with each level ends at the formula's limit. Rendering runs
+    /// on the main thread, so without one each of these froze the app.
+    func testExponentialWorkIsRefused() {
+        // Thirty macros that each pass their argument on twice: 2^30 copies of `x`.
+        let letters = Array("abcdefghijklmnopqrstuvwxyz").map(String.init)
+        let names: [String] = (0...30).map { (index: Int) -> String in "\\m" + letters[index / 26] + letters[index % 26] }
+        var doubling = ""
+        for index in 0..<30 { doubling += "\\def" + names[index] + "#1{" + names[index + 1] + "{#1#1}}" }
+        doubling += "\\def" + names[30] + "#1{#1}" + names[0] + "{x}"
+        let bombs = [
+            doubling,
+            // A typed radical sign tries its argument, and on failure reads it again as a group.
+            String(repeating: "√{", count: 30),
+            // Each optional argument is parsed by a parser of its own.
+            "\\def\\a{\\dv[\\a\\a\\a]{x}}\\a",
+        ]
+        for source in bombs {
+            let start = CFAbsoluteTimeGetCurrent()
+            XCTAssertThrowsError(try MathParser.parse(source), source)
+            // Seconds only in a debug build on a busy machine; without the limit, no end at all.
+            XCTAssertLessThan(CFAbsoluteTimeGetCurrent() - start, 3, String(source.prefix(40)))
+        }
+        // The limits are far above real formulas: a 100 × 50 matrix, and a macro used 500 times.
+        let row = (1...50).map { "a_{\($0)}^{2}" }.joined(separator: " & ")
+        let matrix = "\\begin{pmatrix}" + Array(repeating: row, count: 100).joined(separator: " \\\\ ") + "\\end{pmatrix}"
+        XCTAssertNoThrow(try MathParser.parse(matrix))
+        let norms = (1...500).map { "\\norm{x_{\($0)}}" }.joined(separator: " + ")
+        XCTAssertNoThrow(try MathParser.parse("\\newcommand{\\norm}[1]{\\left\\lVert #1 \\right\\rVert}" + norms))
+    }
+
+    /// `\left…\middle…\right` lays its body out twice. Nested, that was twice per level.
+    func testNestedMiddleDelimitersAreLaidOutInReasonableTime() {
+        var source = "x"
+        for _ in 0..<20 { source = "\\left( a \\middle| " + source + " \\right)" }
+        let start = CFAbsoluteTimeGetCurrent()
+        XCTAssertNotNil(MathRenderer.render(source, fontSize: 12, color: .black, display: true))
+        XCTAssertLessThan(CFAbsoluteTimeGetCurrent() - start, 1)
+    }
+
+    /// A formula no screen could show is left as its source: a picture a million points wide
+    /// would be laid out, and drawn, as one.
+    func testAFormulaTooLargeToDrawIsNotDrawn() {
+        for source in ["x\\hspace{100000em}y", "x\\hspace{99999999999999999999999999999999999999999999em}y"] {
+            XCTAssertNil(MathRenderer.render(source, fontSize: 12, color: .black, display: true), source)
+        }
+        let wide = MathRenderer.render("x\\hspace{40em}y", fontSize: 12, color: .black, display: true)
+        XCTAssertGreaterThan(wide?.width ?? 0, 480)
     }
 
     func testHugeButValidInputIsFast() {

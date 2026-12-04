@@ -47,6 +47,8 @@ struct SyntaxShellLexer {
     /// Inside `case … in`, words before `)` are patterns, not commands.
     var caseDepth = 0
     var casePattern = false
+    /// How many `((` are open on this line: inside them `<<` shifts, and starts no here-document.
+    var arithmeticDepth = 0
     /// Index where an assignment's value starts (`FOO="x" cmd` keeps command position).
     var assignmentValueStart = -1
     /// After `sudo`/`env`/`command`, leading options do not end command position.
@@ -71,6 +73,7 @@ struct SyntaxShellLexer {
                 i += 1
                 commandPosition = true
                 expect = .none
+                arithmeticDepth = 0
                 if !heredocs.isEmpty { readHeredocs(&i) }
                 continue
             }
@@ -164,16 +167,25 @@ struct SyntaxShellLexer {
                 emit(i, i + 2, .keyword)
                 i += 2
                 commandPosition = false
+                arithmeticDepth += 1
             } else {
                 i += 1
                 commandPosition = true
             }
         case 41:
+            if arithmeticDepth > 0, at(i + 1) == 41 { arithmeticDepth -= 1 }
             i += 1
             commandPosition = true
             casePattern = false
         case 60, 62:
             if c == 60 && at(i + 1) == 60 {
+                if arithmeticDepth > 0 {
+                    // `(( m = 1 << 3 ))` shifts: read as a here-document, `3` would be its tag
+                    // and every line after it the document.
+                    i += 2
+                    commandPosition = false
+                    return
+                }
                 if at(i + 2) == 60 {
                     i += 3
                     commandPosition = false
@@ -624,6 +636,8 @@ extension SyntaxLexer {
             lexShell(.bash)
             return
         }
+        // Here-document tags that no later line closes, so that each is looked for once.
+        var unclosed = Set<[UInt16]>()
         var i = lo
         while i < hi {
             let le = lineEnd(i)
@@ -636,16 +650,19 @@ extension SyntaxLexer {
             emit(symbol, symbol + 1, .keyword)
             var end = le
             while end < hi && end > pe && (s[end - 1] == 92 || (s[end - 1] == 13 && at(end - 2) == 92)) { end = lineEnd(end + 1) }
-            if let tag = heredocTag(pe, end) {
+            if let tag = heredocTag(pe, end), !unclosed.contains(tag) {
                 var q = end < hi ? end + 1 : hi
+                var closed = false
                 while q < hi {
                     let qe = lineEnd(q)
                     if trimEnd(skipBlanks(q), qe) - skipBlanks(q) == tag.count && has(skipBlanks(q), tag) {
                         end = qe
+                        closed = true
                         break
                     }
                     q = qe + 1
                 }
+                if !closed { unclosed.insert(tag) }
             }
             let powershell = has(i, "PS ") && s[symbol] == 62
             if depth < SyntaxLexer.maxDepth {
@@ -876,6 +893,9 @@ extension SyntaxLexer {
     // MARK: - Dockerfile
 
     func lexDockerfile() {
+        // Here-document tags that no later line closes: looking again from each instruction that
+        // opens one read the rest of the file every time.
+        var unclosed = Set<[UInt16]>()
         var i = lo
         while i < hi {
             let le = lineEnd(i)
@@ -902,11 +922,13 @@ extension SyntaxLexer {
             let instruction = string(k, e).uppercased()
             var a = skipBlanks(e)
             if instruction == "ONBUILD" || instruction == "HEALTHCHECK" {
-                while has(a, "--") {
+                // Options end with the instruction: one that opens the next line is not this
+                // instruction's, and stepping onto it would never step off again.
+                while a < end, has(a, "--") {
                     var q = a
                     while q < end && !SyntaxChar.isSpace(s[q]) { q += 1 }
                     dockerArguments(a, q, assignments: false)
-                    a = skipSpace(q)
+                    a = Swift.min(skipSpace(q), end)
                 }
                 var q = a
                 while q < end && SyntaxChar.isLetter(s[q]) { q += 1 }
@@ -917,25 +939,28 @@ extension SyntaxLexer {
             }
             switch instruction {
             case "RUN", "CMD", "ENTRYPOINT", "SHELL", "ONBUILD", "HEALTHCHECK":
-                while has(a, "--") {
+                while a < end, has(a, "--") {
                     var q = a
                     while q < end && !SyntaxChar.isSpace(s[q]) { q += 1 }
                     dockerArguments(a, q, assignments: false)
-                    a = skipSpace(q)
+                    a = Swift.min(skipSpace(q), end)
                 }
                 if at(a) == 91 {
                     sub(a, end).lexJSON(.json)
                 } else {
-                    if let tag = heredocTag(a, end) {
+                    if let tag = heredocTag(a, end), !unclosed.contains(tag) {
                         var q = end < hi ? end + 1 : hi
+                        var closed = false
                         while q < hi {
                             let qe = lineEnd(q)
                             if trimEnd(q, qe) - q == tag.count && has(q, tag) {
                                 end = qe
+                                closed = true
                                 break
                             }
                             q = qe + 1
                         }
+                        if !closed { unclosed.insert(tag) }
                     }
                     if depth < SyntaxLexer.maxDepth { sub(a, end).lexShell(.bash) }
                 }
@@ -1130,7 +1155,8 @@ extension SyntaxLexer {
         makeValue(k, le)
     }
 
-    func makeValue(_ a: Int, _ b: Int) {
+    /// `nesting` counts the function calls this value is inside.
+    func makeValue(_ a: Int, _ b: Int, nesting: Int = 0) {
         var j = a
         while j < b {
             let c = s[j]
@@ -1140,7 +1166,7 @@ extension SyntaxLexer {
                 continue
             }
             if c == 36 {
-                j = makeReference(j, b)
+                j = makeReference(j, b, nesting: nesting)
                 continue
             }
             if c == 34 || c == 39 {
@@ -1150,7 +1176,7 @@ extension SyntaxLexer {
                 while q < e {
                     if s[q] == 36 {
                         emit(seg, q, .string)
-                        q = makeReference(q, e)
+                        q = makeReference(q, e, nesting: nesting)
                         seg = q
                         continue
                     }
@@ -1165,17 +1191,21 @@ extension SyntaxLexer {
     }
 
     /// `$(VAR)`, `$(func args)`, `${VAR}`, `$@`, `$$`; returns the index after the reference.
-    func makeReference(_ j: Int, _ b: Int) -> Int {
+    func makeReference(_ j: Int, _ b: Int, nesting: Int = 0) -> Int {
         let n = at(j + 1)
         if n == 40 || n == 123 {
-            let close = Swift.min(matchingClose(j + 1, open: n, close: n == 40 ? 41 : 125, multiline: true), b)
+            // The reference ends with its value at the latest: looking further for its close is
+            // work thrown away, and a file of unclosed ones paid for it at every one.
+            let close = matchingClose(j + 1, open: n, close: n == 40 ? 41 : 125, multiline: true, limit: b)
             let ns = j + 2
             var ne = ns
             while ne < close && (SyntaxChar.isIdentPart(s[ne]) || s[ne] == 45) { ne += 1 }
-            if ne > ns && ne < close && SyntaxChar.isBlank(s[ne]) && SyntaxBatchWords.makeFunctions.lookup(s, ns, ne) != nil {
+            // Calls inside calls are followed only so deep: each level is a level of the stack.
+            if nesting < SyntaxLexer.maxMakeNesting && ne > ns && ne < close && SyntaxChar.isBlank(s[ne])
+                && SyntaxBatchWords.makeFunctions.lookup(s, ns, ne) != nil {
                 emit(j, ns, .variable)
                 emit(ns, ne, .function)
-                makeValue(ne, close - 1)
+                makeValue(ne, close - 1, nesting: nesting + 1)
                 emit(close - 1, close, .variable)
             } else {
                 emit(j, close, .variable)

@@ -54,6 +54,30 @@ final class SyntaxRobustnessTests: XCTestCase {
         }
     }
 
+    /// The shell-like languages over short lines of the words that open their constructs: random
+    /// characters almost never spell an instruction followed by its options, or a here-document.
+    func testFuzzOfKeywords() {
+        var rng = SplitMix(state: UInt64(ProcessInfo.processInfo.environment["SYNTAX_FUZZ_SEED"] ?? "") ?? 42)
+        let words = ["RUN", "HEALTHCHECK", "ONBUILD", "--x", "$(if ", "<<EOF", "EOF", "((", "))", "<<", "define", "\"", "x"].map { Array($0.utf16) }
+        let separators = ["", " ", " ", "\\\n"].map { Array($0.utf16) }
+        for id in ["dockerfile", "bash", "zsh", "console", "makefile"] {
+            guard let kind = SyntaxLanguageRegistry.lexerKind(forId: SyntaxTestSupport.language(id).id) else { continue }
+            let rounds = Int(ProcessInfo.processInfo.environment["SYNTAX_FUZZ_ROUNDS"] ?? "") ?? 500
+            for _ in 0..<rounds {
+                var units: [UInt16] = []
+                for _ in 0..<Int.random(in: 0..<40, using: &rng) {
+                    for _ in 0..<Int.random(in: 1...3, using: &rng) {
+                        units += words[Int.random(in: 0..<words.count, using: &rng)]
+                        units += separators[Int.random(in: 0..<separators.count, using: &rng)]
+                    }
+                    units.append(10)
+                }
+                let tokens = SyntaxHighlighter.tokens(units: units, kind: kind)
+                SyntaxTestSupport.assertWellFormed(tokens, length: units.count)
+            }
+        }
+    }
+
     /// Streaming: every prefix (cut at arbitrary points) must lex without crashing, and an
     /// unterminated string at the end must not swallow earlier lines.
     func testStreamingPrefixes() {
@@ -103,7 +127,12 @@ final class SyntaxRobustnessTests: XCTestCase {
             (String(repeating: "#\"", count: 10_000), "swift"), (String(repeating: "/*", count: 30_000), "c"),
             (String(repeating: "<div ", count: 10_000), "html"), (String(repeating: "{% ", count: 10_000), "jinja"),
             (String(repeating: "a *b ", count: 20_000), "markdown"), (String(repeating: "x = `", count: 10_000), "go"),
-            (String(repeating: "$ x\n", count: 20_000), "console"), (String(repeating: "@@ -1 +1 @@\n", count: 10_000), "diff")
+            (String(repeating: "$ x\n", count: 20_000), "console"), (String(repeating: "@@ -1 +1 @@\n", count: 10_000), "diff"),
+            // An instruction whose line ends in an option, with another option opening the next line.
+            ("RUN --a\n--b", "dockerfile"), ("HEALTHCHECK --x\n--y", "dockerfile"), ("ONBUILD --x\n--y\nRUN --z", "dockerfile"),
+            // Function calls that never close, and here-documents that never end, on every line.
+            ("X = " + String(repeating: "$(if ", count: 20_000), "makefile"), (String(repeating: "X = $(if $(if $(if a\n", count: 5_000), "makefile"),
+            (String(repeating: "RUN cat <<EOF\n", count: 20_000), "dockerfile"), (String(repeating: "$ cat <<EOF\n", count: 20_000), "console")
         ]
         for (code, id) in cases {
             let start = Date()

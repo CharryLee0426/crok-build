@@ -58,6 +58,9 @@ enum MathRenderer {
         return result
     }
 
+    /// The widest and the tallest formula drawn, in points: several screens of either.
+    static let maxSide: CGFloat = 20_000
+
     private static func renderUncached(_ latex: String, fontSize: CGFloat, color: CGColor, display: Bool,
                                        font: MathFont) -> RenderedMath? {
         guard let list = displayList(latex, fontSize: fontSize, color: color, display: display, font: font) else {
@@ -68,6 +71,9 @@ enum MathRenderer {
         let descent = max(0, -bounds.minY)
         let width = bounds.width
         guard width > 0, ascent + descent > 0 else { return nil }
+        // `\hspace{100000em}` is a formula a million points wide. Nothing shows one, and the text
+        // around it would be laid out about a picture of that size: its source is shown instead.
+        guard width <= maxSide, ascent + descent <= maxSide else { return nil }
         let image = NSImage(size: NSSize(width: width, height: ascent + descent), flipped: false) { _ in
             guard let context = NSGraphicsContext.current?.cgContext else { return false }
             context.saveGState()

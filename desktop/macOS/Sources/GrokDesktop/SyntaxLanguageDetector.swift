@@ -52,7 +52,7 @@ enum SyntaxLanguageDetector {
         if trimmed.hasPrefix("$ ") || trimmed.hasPrefix("% ") && trimmed.dropFirst(2).first?.isLetter == true { return lang("console") }
         if trimmed.hasPrefix(">>> ") { return lang("pycon") }
         if trimmed.hasPrefix("PS ") && trimmed.prefix(80).contains("> ") { return lang("console") }
-        if let json = detectJSON(trimmed) { return json }
+        if let json = detectJSON(trimmed, complete: sample.utf16.count == code.utf16.count) { return json }
 
         let lines = sample.split(separator: "\n", omittingEmptySubsequences: true).prefix(120).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         guard !lines.isEmpty else { return nil }
@@ -271,7 +271,8 @@ enum SyntaxLanguageDetector {
         return !value.trimmingCharacters(in: .whitespaces).isEmpty && !value.contains(";")
     }
 
-    static func detectJSON(_ trimmed: Substring) -> SyntaxLanguage? {
+    /// `complete` is false when `trimmed` is only the start of a long text, whose end cannot be judged.
+    static func detectJSON(_ trimmed: Substring, complete: Bool = true) -> SyntaxLanguage? {
         guard let first = trimmed.first, first == "{" || first == "[" else { return nil }
         let rest = trimmed.dropFirst().drop(while: { $0.isWhitespace })
         guard let second = rest.first else { return nil }
@@ -287,10 +288,28 @@ enum SyntaxLanguageDetector {
             let third = rest.dropFirst().drop(while: { $0.isWhitespace }).first
             if let third, third.isLetter { return nil } // TOML array table `[[x]]`
         }
-        if second == "{" || second == "\"" || second == "[" || second == "]" || second.isNumber || second == "-" || rest.hasPrefix("true") || rest.hasPrefix("false") || rest.hasPrefix("null") {
-            // Python lists of strings look like JSON too; that's fine.
-            return SyntaxLanguageRegistry.language(id: "json")
+        let json = SyntaxLanguageRegistry.language(id: "json")
+        if second == "{" { return json }
+        // Build output (`[1/5] Compiling`, `[ 25%] Building`), log lines (`[2024-05-01 10:00:00] ERROR`)
+        // and shell tests (`[ "$1" = "x" ] && echo ok`) open like an array too. An array is the
+        // whole text, and its first element is a whole value with `,` or `]` after it.
+        if complete, trimmed.last(where: { !$0.isWhitespace }) != "]" { return nil }
+        if second == "[" || second == "]" { return json }
+        let afterFirst: Substring
+        if second == "\"" {
+            var body = rest.dropFirst()
+            while let character = body.first, character != "\"" { body = body.dropFirst(character == "\\" ? 2 : 1) }
+            guard body.first == "\"" else { return nil }
+            afterFirst = body.dropFirst()
+        } else if let literal = ["true", "false", "null"].first(where: { rest.hasPrefix($0) }) {
+            afterFirst = rest.dropFirst(literal.count)
+        } else {
+            let number = rest.prefix(while: { $0.isASCII && ($0.isNumber || "+-.eE".contains($0)) })
+            guard Double(number) != nil else { return nil }
+            afterFirst = rest.dropFirst(number.count)
         }
-        return nil
+        // Python lists of strings look like JSON too; that's fine.
+        let next = afterFirst.drop(while: { $0.isWhitespace }).first
+        return next == "," || next == "]" ? json : nil
     }
 }

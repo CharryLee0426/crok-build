@@ -29,6 +29,9 @@ struct MathLayoutEnvironment {
     var color: CGColor
     /// Size for `\middle` delimiters during the second pass of `\left…\right`.
     var middleDelimiterSize: CGFloat?
+    /// An enclosing `\left…\right` is laying its body out only to learn its height, and will lay
+    /// it out again: pairs inside it need not size their own `\middle` delimiters yet.
+    var measuring = false
 
     func with(style: MathStyle) -> MathLayoutEnvironment {
         var copy = self
@@ -741,9 +744,16 @@ final class MathTypesetter {
     }
 
     func delimitedBox(_ d: MathDelimited, _ env: MathLayoutEnvironment) -> MathBox {
-        var inner = layoutList(d.body, env)
+        // A body with a `\middle` is laid out twice: once for the height its delimiters take, and
+        // again with the `\middle` that tall. Pairs inside the first pass are only measured, so
+        // nesting adds a pass per level where it used to double them (2^n layouts at n levels).
+        let sizesMiddle = containsMiddle(d.body) && !env.measuring
+        var first = env
+        first.middleDelimiterSize = nil
+        if sizesMiddle { first.measuring = true }
+        var inner = layoutList(d.body, first)
         let target = delimiterTarget(for: inner, env)
-        if containsMiddle(d.body) {
+        if sizesMiddle {
             var second = env
             second.middleDelimiterSize = target
             inner = layoutList(d.body, second)
