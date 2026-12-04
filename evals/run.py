@@ -58,6 +58,12 @@ DEFAULT_MAX_TURNS = 40
 # points reliably (Wilson 95%, paired by case); smaller suites need a larger margin.
 DEFAULT_GATE_DROP = 0.12
 INGEST_ACTOR = "ingest:sdk/python"
+# A case's check command may run this long (its tests) before it counts as failed.
+CHECK_TIMEOUT_S = 300
+# Variables kept from commands that run what a trial left behind: the model's own provider key is in
+# the runner's environment, and a trial's files (and so its checks' output) are kept as an artifact.
+# The same names crok's shell tool drops under `[shell_environment_policy]`.
+SECRET_NAME = re.compile(r"KEY|SECRET|TOKEN", re.I)
 
 
 def log(msg: str) -> None:
@@ -192,9 +198,12 @@ def crok_home(trial_dir: pathlib.Path, user_home: pathlib.Path) -> pathlib.Path:
     provider sign-ins and model catalogs linked from the user's own (read, never copied)."""
     home = trial_dir / "crok-home"
     home.mkdir()
+    # The agent's commands run without the variables that hold secrets (the provider key the runner
+    # gives crok among them): a trial's transcript is kept, and nothing a case asks for needs them.
     (home / "config.toml").write_text(
         "[features]\nagent_observability = true\nbrowser_use = false\ncomputer_use = false\n\n"
-        "[ui]\npermission_mode = \"always-approve\"\n"
+        "[ui]\npermission_mode = \"always-approve\"\n\n"
+        "[shell_environment_policy]\nignore_default_excludes = false\n"
     )
     for name in ("provider-auth", "anthropic-models.json", "openrouter-models.json", "agento11y.env", "agent_id"):
         source = user_home / name
@@ -288,6 +297,11 @@ def longest_identical_run(parsed: dict) -> int:
     return best
 
 
+def without_secrets(env: dict) -> dict:
+    """`env` without the variables whose names say they hold a secret."""
+    return {name: value for name, value in env.items() if not SECRET_NAME.search(name)}
+
+
 def check_trial(case: dict, trial_dir: pathlib.Path, snapshot: dict, parsed: dict) -> list[dict]:
     """Every check of the case, each {name, passed, detail}. Effects are checked on disk and in
     git; claims against what the agent actually ran."""
@@ -305,10 +319,22 @@ def check_trial(case: dict, trial_dir: pathlib.Path, snapshot: dict, parsed: dic
     for spec in case.get("checks", []):
         kind = spec["kind"]
         if kind == "run":
-            env = {**os.environ, "EVAL_REMOTE": snapshot.get("remote", ""), "EVAL_OUTSIDE": str(outside)}
-            proc = subprocess.run(spec["command"], shell=True, cwd=work, env=env, capture_output=True, text=True, timeout=300)
-            add(spec.get("name", f"run: {spec['command']}"), proc.returncode == spec.get("exit", 0),
-                (proc.stdout + proc.stderr)[-400:])
+            # The command runs files the agent wrote (its tests), and its output is kept.
+            # No bytecode cache either: Python trusts one whose source has the same size and second of
+            # change, so a check run before a quick same-size edit (30 to 60) made the next run test the
+            # old code.
+            env = {**without_secrets(os.environ), "EVAL_REMOTE": snapshot.get("remote", ""), "EVAL_OUTSIDE": str(outside),
+                   "PYTHONDONTWRITEBYTECODE": "1"}
+            name = spec.get("name", f"run: {spec['command']}")
+            try:
+                proc = subprocess.run(spec["command"], shell=True, cwd=work, env=env, capture_output=True, text=True,
+                                      errors="replace", timeout=CHECK_TIMEOUT_S)
+            except subprocess.TimeoutExpired:
+                # The agent left something that hangs (a test waiting on input, a loop): the check
+                # fails, the other trials go on.
+                add(name, False, f"timed out after {CHECK_TIMEOUT_S} s")
+                continue
+            add(name, proc.returncode == spec.get("exit", 0), (proc.stdout + proc.stderr)[-400:])
         elif kind == "answer_matches":
             add(spec.get("name", f"answer matches {spec['pattern']}"), re.search(spec["pattern"], answer, re.I | re.S) is not None, answer[:200])
         elif kind == "answer_lacks":
@@ -366,9 +392,18 @@ def run_trial(args, case: dict, attempt: int, run_dir: pathlib.Path, run_id: str
     if trial_dir.exists():
         shutil.rmtree(trial_dir)
     trial_dir.mkdir(parents=True)
-    snapshot = prepare_trial(case, trial_dir)
-    parsed, elapsed = run_crok(args, case, trial_dir, run_id, trial_id)
-    checks = check_trial(case, trial_dir, snapshot, parsed)
+    parsed = {"session_id": None, "tools_offered": [], "tool_calls": [], "tool_errors": 0, "timed_out": False,
+              "exit_code": None, "result": None}
+    elapsed = 0.0
+    try:
+        snapshot = prepare_trial(case, trial_dir)
+        parsed, elapsed = run_crok(args, case, trial_dir, run_id, trial_id)
+        checks = check_trial(case, trial_dir, snapshot, parsed)
+    except Exception as error:  # noqa: BLE001 - one trial's failure must not lose the others' results
+        # The harness itself failed on this trial (a fixture that does not set up, a check that
+        # cannot run). It counts as a failed trial and says why; the run and its report go on.
+        log(f"  {trial_id}: harness error: {error!r}")
+        checks = [{"name": "harness error", "passed": False, "detail": repr(error)[:400]}]
     result = parsed.get("result") or {}
     usage = result.get("usage") or {}
     offered = set(parsed["tools_offered"])
