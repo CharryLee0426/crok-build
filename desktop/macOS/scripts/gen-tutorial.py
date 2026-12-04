@@ -1,12 +1,20 @@
 #!/usr/bin/env python3
 """Regenerates Sources/GrokDesktop/TutorialContent.swift from the terminal's tutorial pages.
 
-Usage: scripts/gen-tutorial.py [path/to/crok-build]   (defaults to the repository around this package)
+Usage: scripts/gen-tutorial.py [--check] [path/to/crok-build]
+       (the path defaults to the repository around this package)
+
+--check writes nothing and fails when the file is not what the pages give now: a page was edited
+without regenerating. CI runs it.
 """
-import pathlib, sys
+import argparse, pathlib, sys
 
 PACKAGE = pathlib.Path(__file__).resolve().parent.parent
-REPO = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else PACKAGE.parent.parent
+parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+parser.add_argument("--check", action="store_true", help="fail when the generated file is out of date")
+parser.add_argument("repo", nargs="?", type=pathlib.Path, default=PACKAGE.parent.parent)
+args = parser.parse_args()
+REPO = args.repo
 PAGER = REPO / "crates/codegen/xai-grok-pager"
 OUT = PACKAGE / "Sources/GrokDesktop/TutorialContent.swift"
 
@@ -53,5 +61,12 @@ for file, title, blurb, deeper in TOPICS:
         "        ),",
     ]
 out += ["    ]", "}", ""]
-OUT.write_text("\n".join(out))
-print(f"wrote {OUT}")
+generated = "\n".join(out)
+if args.check:
+    if OUT.read_text() != generated:
+        sys.exit(f"{OUT.relative_to(PACKAGE)} is not what the tutorial pages give now; run "
+                 "desktop/macOS/scripts/gen-tutorial.py and commit the result")
+    print(f"{OUT.relative_to(PACKAGE)} matches the tutorial pages")
+else:
+    OUT.write_text(generated)
+    print(f"wrote {OUT}")
