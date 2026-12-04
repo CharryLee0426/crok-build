@@ -74,10 +74,8 @@ mod tests {
     use crate::scrollback::block::RenderBlock;
 
     fn view_with_prompts(count: usize) -> AgentView {
-        let mut view = crate::app::agent_view::test_agent_view(
-            Some("s1"),
-            std::path::PathBuf::from("/tmp"),
-        );
+        let mut view =
+            crate::app::agent_view::test_agent_view(Some("s1"), std::path::PathBuf::from("/tmp"));
         for index in 0..count {
             view.scrollback
                 .push_block(RenderBlock::user_prompt(format!("prompt {index}")));

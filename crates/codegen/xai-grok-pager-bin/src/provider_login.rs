@@ -524,7 +524,12 @@ mod tests {
         assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
         let [read, write] = fds;
         // SAFETY: both descriptors were just opened by `pipe` and are owned by nothing else.
-        unsafe { (OwnedFd::from_raw_fd(read), std::fs::File::from_raw_fd(write)) }
+        unsafe {
+            (
+                OwnedFd::from_raw_fd(read),
+                std::fs::File::from_raw_fd(write),
+            )
+        }
     }
 
     #[test]

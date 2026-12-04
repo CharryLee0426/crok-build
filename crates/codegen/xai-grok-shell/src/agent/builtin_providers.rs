@@ -374,8 +374,7 @@ pub(crate) fn take_refresh_owed() -> bool {
 /// one can still be named), so an old one costs the start nothing, where it used to cost a
 /// request of up to ten seconds on every start more than an hour after the last.
 pub(crate) async fn warm_catalog_at_start(cfg: &Config) {
-    if crate::util::config::resolve_remote_fetch_enabled()
-        && waits_for_fetch(catalog_at_start(cfg))
+    if crate::util::config::resolve_remote_fetch_enabled() && waits_for_fetch(catalog_at_start(cfg))
     {
         warm_catalog(cfg).await;
     }

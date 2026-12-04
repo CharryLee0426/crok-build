@@ -296,8 +296,7 @@ impl Mirror {
     /// The relay lost a write of the transcript: it has to be sent again from disk.
     fn events_lost(&mut self, now: Instant) {
         let since_last = self.last_resync.map(|at| now.duration_since(at));
-        self.resync_at
-            .get_or_insert(now + resync_delay(since_last));
+        self.resync_at.get_or_insert(now + resync_delay(since_last));
     }
 
     /// Whether to send the transcript again from disk now. Not while a turn runs: what is read from disk leaves the
@@ -3400,7 +3399,10 @@ mod tests {
     #[test]
     fn a_command_whose_claim_failed_can_be_claimed_again() {
         let mut bridge = bridge();
-        for (id, outcome) in [("lost", ClaimOutcome::Failed), ("taken", ClaimOutcome::Taken)] {
+        for (id, outcome) in [
+            ("lost", ClaimOutcome::Failed),
+            ("taken", ClaimOutcome::Taken),
+        ] {
             bridge.handled.insert(id.to_string());
             bridge.on_internal(Internal::Claimed {
                 command: command(id),
@@ -3470,7 +3472,10 @@ mod tests {
             resync_delay(Some(Duration::from_secs(10))),
             RESYNC_REST - Duration::from_secs(10)
         );
-        assert_eq!(resync_delay(Some(RESYNC_REST - Duration::from_millis(1))), RESEND_DELAY);
+        assert_eq!(
+            resync_delay(Some(RESYNC_REST - Duration::from_millis(1))),
+            RESEND_DELAY
+        );
         assert_eq!(resync_delay(Some(RESYNC_REST * 2)), RESEND_DELAY);
         // As `flush` leaves a mirror once it has started the read.
         let start = Instant::now();

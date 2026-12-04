@@ -29,9 +29,7 @@ pub mod transcriber;
 mod wav;
 
 pub use auth::{SharedVoiceAuth, StaticVoiceAuth, VoiceAuthError, VoiceAuthProvider};
-pub use config::{
-    DEFAULT_OPENROUTER_STT_MODEL, VoiceConfig, VoiceProvider, canonical_stt_model,
-};
+pub use config::{DEFAULT_OPENROUTER_STT_MODEL, VoiceConfig, VoiceProvider, canonical_stt_model};
 pub use error::VoiceError;
 pub use event::{TaggedVoiceEvent, VoiceEvent, VoiceRoute, VoiceSessionId};
 pub use language::{

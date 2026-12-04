@@ -511,7 +511,10 @@ mod tests {
         assert_eq!(node, dir.path().join("node-v99.0.0-test-arch/bin/node"));
         assert!(is_usable(&node), "unpacked executable");
         assert!(!old.exists(), "a download long unused goes");
-        assert!(in_use.exists(), "one another crok version may be running stays");
+        assert!(
+            in_use.exists(),
+            "one another crok version may be running stays"
+        );
         assert!(
             !dir.path().join(".node-AbCd12").exists(),
             "an interrupted unpack's staging folder goes"

@@ -361,7 +361,8 @@ mod tests {
     #[test]
     fn a_settings_file_that_cannot_be_read_sends_nothing() {
         let home = tempfile::tempdir().unwrap();
-        let builtin = "AGENTO11Y_ENDPOINT=https://builtin.example\nAGENTO11Y_AUTH_TOKEN=glc_builtin";
+        let builtin =
+            "AGENTO11Y_ENDPOINT=https://builtin.example\nAGENTO11Y_AUTH_TOKEN=glc_builtin";
         let inherited = env(&[("AGENTO11Y_ENDPOINT", "http://localhost:8080")]);
         // Not UTF-8: a comment in another encoding.
         std::fs::write(

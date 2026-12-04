@@ -75,7 +75,11 @@ pub fn parse_locale(s: &str) -> Option<Locale> {
         return None;
     }
     for (i, &b) in bytes.iter().enumerate() {
-        buf[i] = if b == b'_' { b'-' } else { b.to_ascii_lowercase() };
+        buf[i] = if b == b'_' {
+            b'-'
+        } else {
+            b.to_ascii_lowercase()
+        };
     }
     let norm = std::str::from_utf8(&buf[..bytes.len()]).ok()?;
 

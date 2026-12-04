@@ -131,9 +131,9 @@ fn parse_response(status: u16, body: &str, model: &str) -> Result<String, VoiceE
             "OpenRouter rejected the API key ({message}); run `crok login openrouter` or set OPENROUTER_API_KEY"
         ),
         402 => format!("OpenRouter: {message} (add credits to use transcription)"),
-        400 | 404 if message.contains(model) => format!(
-            "OpenRouter: {message}. Pick a transcription model in settings (Voice model)"
-        ),
+        400 | 404 if message.contains(model) => {
+            format!("OpenRouter: {message}. Pick a transcription model in settings (Voice model)")
+        }
         _ => format!("OpenRouter: {message}"),
     }))
 }

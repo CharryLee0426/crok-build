@@ -688,7 +688,10 @@ mod tests {
         };
         assert!(launch.is_intact());
         std::fs::remove_file(&script).unwrap();
-        assert!(!launch.is_intact(), "another crok version removed the script");
+        assert!(
+            !launch.is_intact(),
+            "another crok version removed the script"
+        );
         write_script(home.path()).unwrap();
         std::fs::remove_file(&runtime).unwrap();
         assert!(!launch.is_intact(), "the Node it found was uninstalled");

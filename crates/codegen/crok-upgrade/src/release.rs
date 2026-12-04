@@ -187,9 +187,13 @@ impl Manifest {
             if line.is_empty() || line.starts_with('#') {
                 continue;
             }
-            let (hash, name) = line
-                .split_once(char::is_whitespace)
-                .with_context(|| format!("{}:{}: not a checksum line", crate::MANIFEST_NAME, index + 1))?;
+            let (hash, name) = line.split_once(char::is_whitespace).with_context(|| {
+                format!(
+                    "{}:{}: not a checksum line",
+                    crate::MANIFEST_NAME,
+                    index + 1
+                )
+            })?;
             let name = name.trim().trim_start_matches('*');
             if hash.len() != 64 || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
                 bail!(
@@ -228,7 +232,12 @@ impl Manifest {
     /// Checks the signature made with `ssh-keygen -Y sign -n crok-release`.
     pub fn verify(&self, armored_signature: &str, keys: &TrustedKeys) -> Result<()> {
         keys.verify(&self.text, armored_signature, crate::SIGNATURE_NAMESPACE)
-            .with_context(|| format!("{} is not signed by a crok release key", crate::MANIFEST_NAME))
+            .with_context(|| {
+                format!(
+                    "{} is not signed by a crok release key",
+                    crate::MANIFEST_NAME
+                )
+            })
     }
 }
 
@@ -258,11 +267,18 @@ async fn fetch_small(client: &reqwest::Client, url: &str) -> Result<Vec<u8>> {
         bail!("{url} answered {status}");
     }
     let too_large = || anyhow::anyhow!("{url} is larger than a manifest can be");
-    if response.content_length().is_some_and(|length| length > MAX_SMALL_BYTES as u64) {
+    if response
+        .content_length()
+        .is_some_and(|length| length > MAX_SMALL_BYTES as u64)
+    {
         return Err(too_large());
     }
     let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.with_context(|| format!("downloading {url}"))? {
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .with_context(|| format!("downloading {url}"))?
+    {
         if bytes.len() + chunk.len() > MAX_SMALL_BYTES {
             return Err(too_large());
         }
@@ -307,7 +323,8 @@ pub async fn download(
 
 /// The lowercase hex SHA-256 of a file.
 pub fn sha256_file(path: &Path) -> Result<String> {
-    let mut file = std::fs::File::open(path).with_context(|| format!("opening {}", path.display()))?;
+    let mut file =
+        std::fs::File::open(path).with_context(|| format!("opening {}", path.display()))?;
     let mut hasher = sha2::Sha256::new();
     std::io::copy(&mut file, &mut hasher)?;
     Ok(format!("{:x}", hasher.finalize()))
@@ -360,7 +377,10 @@ mod tests {
         let client = client(std::time::Duration::from_secs(10), true).unwrap();
         for with_length in [true, false] {
             let (url, server) = serve_once(b"abc  crok.tar.gz\n".to_vec(), with_length);
-            assert_eq!(fetch_small(&client, &url).await.unwrap(), b"abc  crok.tar.gz\n");
+            assert_eq!(
+                fetch_small(&client, &url).await.unwrap(),
+                b"abc  crok.tar.gz\n"
+            );
             sent_by(server).await;
         }
     }
@@ -373,9 +393,15 @@ mod tests {
         for with_length in [true, false] {
             let (url, server) = serve_once(vec![b'a'; huge], with_length);
             let error = fetch_small(&client, &url).await.unwrap_err();
-            assert!(error.to_string().contains("larger than a manifest"), "{error}");
+            assert!(
+                error.to_string().contains("larger than a manifest"),
+                "{error}"
+            );
             let sent = sent_by(server).await;
-            assert!(sent < huge, "the client hung up after {sent} of {huge} bytes");
+            assert!(
+                sent < huge,
+                "the client hung up after {sent} of {huge} bytes"
+            );
         }
     }
 
@@ -385,8 +411,14 @@ mod tests {
             version_from_tag("desktop-v1.4.0"),
             Some(semver::Version::new(1, 4, 0))
         );
-        assert_eq!(version_from_tag("v1.5.0"), Some(semver::Version::new(1, 5, 0)));
-        assert_eq!(version_from_tag("1.5.1"), Some(semver::Version::new(1, 5, 1)));
+        assert_eq!(
+            version_from_tag("v1.5.0"),
+            Some(semver::Version::new(1, 5, 0))
+        );
+        assert_eq!(
+            version_from_tag("1.5.1"),
+            Some(semver::Version::new(1, 5, 1))
+        );
         assert_eq!(version_from_tag("nightly"), None);
     }
 

@@ -166,7 +166,8 @@ impl GenerationSink for Reporter {
             return;
         }
         if let Some(settings) = self.destination() {
-            self.writer.send(bridge::Record::Call(Box::new(call)), settings);
+            self.writer
+                .send(bridge::Record::Call(Box::new(call)), settings);
         }
     }
 

@@ -4834,7 +4834,10 @@ fn welcome_pending_l_never_starts_xai_login() {
     app.auth_state = AuthState::Pending { error: None };
     app.welcome_prompt_focused = false;
     let outcome = app.handle_input(&key_event(KeyCode::Char('l'), KeyModifiers::NONE));
-    assert!(!matches!(outcome, InputOutcome::Action(Action::Login)), "{outcome:?}");
+    assert!(
+        !matches!(outcome, InputOutcome::Action(Action::Login)),
+        "{outcome:?}"
+    );
 }
 #[test]
 fn welcome_pending_enter_never_starts_xai_login() {
@@ -4842,7 +4845,10 @@ fn welcome_pending_enter_never_starts_xai_login() {
     app.auth_state = AuthState::Pending { error: None };
     app.welcome_prompt_focused = false;
     let outcome = app.handle_input(&key_event(KeyCode::Enter, KeyModifiers::NONE));
-    assert!(!matches!(outcome, InputOutcome::Action(Action::Login)), "{outcome:?}");
+    assert!(
+        !matches!(outcome, InputOutcome::Action(Action::Login)),
+        "{outcome:?}"
+    );
 }
 #[test]
 fn welcome_pending_n_is_unchanged() {
@@ -8223,7 +8229,13 @@ fn openrouter_voice_is_not_tier_restricted() {
         "voice is not on the deny list"
     );
     assert!(app.tier_restricted_commands.iter().any(|c| c == "usage"));
-    assert!(app.welcome_prompt.slash_controller.registry().get("voice").is_some());
+    assert!(
+        app.welcome_prompt
+            .slash_controller
+            .registry()
+            .get("voice")
+            .is_some()
+    );
     // Switching to xAI re-applies the xAI tier gate
     app.voice_config.provider = xai_grok_voice::VoiceProvider::Xai;
     app.apply_tier_restrictions();
@@ -8261,6 +8273,9 @@ fn enter_while_recording_with_openrouter_stops_instead_of_sending() {
     app.voice_begin_recording(target, false);
     app.voice_set_interim("hello there".into());
     let outcome = app.handle_input(&enter);
-    assert!(!matches!(outcome, InputOutcome::Action(Action::VoiceToggle)));
+    assert!(!matches!(
+        outcome,
+        InputOutcome::Action(Action::VoiceToggle)
+    ));
     assert_eq!(app.voice_interim(), None);
 }

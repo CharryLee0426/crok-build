@@ -348,7 +348,10 @@ fn recycle_voice_pipeline(app: &mut AppView) {
 
 /// Mirror the STT provider into `app.current_ui` and `app.voice_config`. Also the rollback path.
 /// The provider decides the auth source and whether the xAI tier gate applies, so both are recomputed.
-pub(super) fn set_voice_stt_provider_inner(app: &mut AppView, provider: xai_grok_voice::VoiceProvider) {
+pub(super) fn set_voice_stt_provider_inner(
+    app: &mut AppView,
+    provider: xai_grok_voice::VoiceProvider,
+) {
     let changed = app.voice_config.provider != provider;
     app.current_ui.voice_stt_provider = Some(provider.as_str().to_string());
     app.voice_config.provider = provider;
@@ -376,8 +379,7 @@ pub(in crate::app::dispatch) fn set_voice_stt_provider(
         return vec![];
     };
     let prev = app.voice_config.provider;
-    if prev == provider && app.current_ui.voice_stt_provider.as_deref() == Some(provider.as_str())
-    {
+    if prev == provider && app.current_ui.voice_stt_provider.as_deref() == Some(provider.as_str()) {
         return vec![];
     }
     set_voice_stt_provider_inner(app, provider);
@@ -2214,9 +2216,10 @@ pub(in crate::app::dispatch) fn set_default_model(
     // slugs that must not become the global Build `default_model`.
     let mut effects: Vec<Effect> = Vec::new();
     // Another computer's session switches over there; its models are not this computer's to keep as the default.
-    let other_computer = session_id
-        .as_ref()
-        .is_some_and(|sid| sid.0.starts_with(xai_grok_shell::remote_control::RELAY_PREFIX));
+    let other_computer = session_id.as_ref().is_some_and(|sid| {
+        sid.0
+            .starts_with(xai_grok_shell::remote_control::RELAY_PREFIX)
+    });
     if !other_computer && !xai_grok_shell::agent::chat_modes::process_chat_mode_enabled() {
         let new_id_str = new_id.0.to_string();
         let prev_id_str = prev_id

@@ -613,10 +613,7 @@ async fn run(
             return;
         }
     };
-    let tokens = Arc::new(Tokens::new(
-        api,
-        config.credentials.refresh_token.clone(),
-    ));
+    let tokens = Arc::new(Tokens::new(api, config.credentials.refresh_token.clone()));
     let signed_out = |from_relay: &mpsc::UnboundedSender<FromRelay>| {
         let _ = credentials::remove();
         let _ = from_relay.send(FromRelay::SignedOut);
@@ -1502,10 +1499,11 @@ mod tests {
             tokio::task::yield_now().await;
         }
         assert!(states.try_send(WebSocketState::Connected).is_ok());
-        let online = tokio::time::timeout(Duration::from_secs(5), socket.wait_for(|online| *online))
-            .await
-            .expect("the state arrives")
-            .map(|online| *online);
+        let online =
+            tokio::time::timeout(Duration::from_secs(5), socket.wait_for(|online| *online))
+                .await
+                .expect("the state arrives")
+                .map(|online| *online);
         assert_eq!(online.ok(), Some(true));
     }
 

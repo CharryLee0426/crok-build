@@ -36,7 +36,8 @@ pub fn stage_binary(archive: &Path, target: &Path) -> Result<StagedBinary> {
     let dir = target
         .parent()
         .with_context(|| format!("{} has no parent folder", target.display()))?;
-    let file = std::fs::File::open(archive).with_context(|| format!("opening {}", archive.display()))?;
+    let file =
+        std::fs::File::open(archive).with_context(|| format!("opening {}", archive.display()))?;
     let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(file));
     let mut staged = None;
     for entry in tar.entries().context("reading the archive")? {
@@ -164,7 +165,13 @@ impl MountedImage {
         let path = dir.path().join("image");
         std::fs::create_dir(&path)?;
         let output = Command::new("/usr/bin/hdiutil")
-            .args(["attach", "-nobrowse", "-readonly", "-noautoopen", "-mountpoint"])
+            .args([
+                "attach",
+                "-nobrowse",
+                "-readonly",
+                "-noautoopen",
+                "-mountpoint",
+            ])
             .arg(&path)
             .arg(dmg)
             .output()
@@ -227,7 +234,10 @@ pub(crate) fn plist_value(bundle: &Path, key: &str) -> Option<String> {
 
 /// Processes running an executable from inside `bundle`, other than this one.
 pub fn running_pids(bundle: &Path) -> Vec<u32> {
-    let Ok(output) = Command::new("/bin/ps").args(["-axo", "pid=,comm="]).output() else {
+    let Ok(output) = Command::new("/bin/ps")
+        .args(["-axo", "pid=,comm="])
+        .output()
+    else {
         return Vec::new();
     };
     let needle = format!("{}/Contents/MacOS/", bundle.display());
@@ -255,7 +265,10 @@ pub async fn wait_for_exit(pid: u32, timeout: Option<Duration>) -> Result<()> {
         if let Some(timeout) = timeout
             && started.elapsed() > timeout
         {
-            bail!("process {pid} is still running after {} seconds", timeout.as_secs());
+            bail!(
+                "process {pid} is still running after {} seconds",
+                timeout.as_secs()
+            );
         }
         #[cfg(unix)]
         tokio::select! {
@@ -293,7 +306,9 @@ pub struct InstallResult {
 
 /// `$CROK_HOME/updates/last-install.json`, which Crok Desktop reads and removes when it opens.
 pub fn result_path() -> PathBuf {
-    xai_dirs::grok_home().join("updates").join("last-install.json")
+    xai_dirs::grok_home()
+        .join("updates")
+        .join("last-install.json")
 }
 
 /// Writes the result where the next launch finds it. Best effort.
@@ -301,7 +316,9 @@ pub fn record_result(result: &InstallResult) {
     let path = result_path();
     let Some(dir) = path.parent() else { return };
     let _ = std::fs::create_dir_all(dir);
-    let Ok(text) = serde_json::to_vec_pretty(result) else { return };
+    let Ok(text) = serde_json::to_vec_pretty(result) else {
+        return;
+    };
     if let Ok(mut file) = tempfile::NamedTempFile::new_in(dir) {
         use std::io::Write;
         if file.write_all(&text).is_ok() {
@@ -313,12 +330,15 @@ pub fn record_result(result: &InstallResult) {
 /// What an earlier install left beside the app: its staging folder when it was killed outright, and
 /// the replaced bundle ([`swap_app`]) when that could not be removed or the install ended first.
 fn sweep_stale_staging(parent: &Path) {
-    let Ok(entries) = std::fs::read_dir(parent) else { return };
+    let Ok(entries) = std::fs::read_dir(parent) else {
+        return;
+    };
     let day = Duration::from_secs(24 * 60 * 60);
     for entry in entries.filter_map(|entry| entry.ok()) {
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        let left_over = name.starts_with(STAGING_PREFIX) || (name.starts_with('.') && name.contains(REPLACED_MARK));
+        let left_over = name.starts_with(STAGING_PREFIX)
+            || (name.starts_with('.') && name.contains(REPLACED_MARK));
         let stale = left_over
             && entry
                 .metadata()
@@ -432,8 +452,7 @@ fn swap_app(staged: &StagedApp, bundle: &Path) -> Result<PathBuf> {
 
 /// Tells LaunchServices that the app changed. Best effort.
 fn register(bundle: &Path) {
-    const LSREGISTER: &str =
-        "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
+    const LSREGISTER: &str = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
     if cfg!(target_os = "macos") && bundle.join("Contents/Info.plist").is_file() {
         let _ = Command::new(LSREGISTER).arg("-f").arg(bundle).output();
     }
@@ -481,16 +500,24 @@ mod tests {
             header.set_size(script.len() as u64);
             header.set_mode(0o755);
             header.set_cksum();
-            builder.append_data(&mut header, "crok", &script[..]).unwrap();
+            builder
+                .append_data(&mut header, "crok", &script[..])
+                .unwrap();
             builder.into_inner().unwrap().finish().unwrap();
         }
-        stage_binary(&archive, &target).unwrap().install(&target).unwrap();
+        stage_binary(&archive, &target)
+            .unwrap()
+            .install(&target)
+            .unwrap();
         assert!(std::fs::read_to_string(&target).unwrap().contains("9.9.9"));
         assert!(
             std::fs::read_dir(dir.path())
                 .unwrap()
                 .filter_map(|entry| entry.ok())
-                .all(|entry| !entry.file_name().to_string_lossy().starts_with(".crok-upgrade-"))
+                .all(|entry| !entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(".crok-upgrade-"))
         );
     }
 
@@ -506,7 +533,9 @@ mod tests {
             header.set_size(1);
             header.set_mode(0o644);
             header.set_cksum();
-            builder.append_data(&mut header, "README", &b"x"[..]).unwrap();
+            builder
+                .append_data(&mut header, "README", &b"x"[..])
+                .unwrap();
             builder.into_inner().unwrap().finish().unwrap();
         }
         let target = dir.path().join("crok");
@@ -520,7 +549,10 @@ mod tests {
         let bundle = dir.join("Crok Desktop.app");
         std::fs::create_dir_all(bundle.join("Contents/MacOS")).unwrap();
         std::fs::write(bundle.join("Contents/MacOS/GrokDesktop"), b"old").unwrap();
-        let folder = tempfile::Builder::new().prefix(".crok-upgrade-").tempdir_in(dir).unwrap();
+        let folder = tempfile::Builder::new()
+            .prefix(".crok-upgrade-")
+            .tempdir_in(dir)
+            .unwrap();
         let app = folder.path().join("Crok Desktop.app");
         std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
         std::fs::write(app.join("Contents/MacOS/GrokDesktop"), b"new").unwrap();
@@ -548,7 +580,10 @@ mod tests {
         }
 
         assert_eq!(update_bundle(&staged, &bundle).unwrap(), Installed::InPlace);
-        assert_eq!(std::fs::read(bundle.join("Contents/MacOS/GrokDesktop")).unwrap(), b"new");
+        assert_eq!(
+            std::fs::read(bundle.join("Contents/MacOS/GrokDesktop")).unwrap(),
+            b"new"
+        );
         assert_eq!(std::fs::metadata(&bundle).unwrap().ino(), inode);
         if cfg!(target_os = "macos") {
             let output = Command::new("/usr/bin/xattr")
@@ -559,7 +594,10 @@ mod tests {
             assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "kept");
         }
         // The old contents wait in the staging folder until it is dropped.
-        assert_eq!(std::fs::read(staged.app.join("Contents/MacOS/GrokDesktop")).unwrap(), b"old");
+        assert_eq!(
+            std::fs::read(staged.app.join("Contents/MacOS/GrokDesktop")).unwrap(),
+            b"old"
+        );
         drop(staged);
         let left: Vec<_> = std::fs::read_dir(dir.path())
             .unwrap()
@@ -574,7 +612,10 @@ mod tests {
         let (bundle, staged) = bundle_and_staged(dir.path());
         std::fs::remove_dir_all(staged.app.join("Contents")).unwrap();
         assert!(update_bundle(&staged, &bundle).is_err());
-        assert_eq!(std::fs::read(bundle.join("Contents/MacOS/GrokDesktop")).unwrap(), b"old");
+        assert_eq!(
+            std::fs::read(bundle.join("Contents/MacOS/GrokDesktop")).unwrap(),
+            b"old"
+        );
     }
 
     #[test]
@@ -594,14 +635,19 @@ mod tests {
     #[tokio::test]
     async fn this_process_exists_and_a_dead_pid_does_not() {
         assert!(process_exists(std::process::id()));
-        wait_for_exit(u32::MAX - 7, Some(Duration::from_secs(1))).await.unwrap();
+        wait_for_exit(u32::MAX - 7, Some(Duration::from_secs(1)))
+            .await
+            .unwrap();
         wait_for_exit(u32::MAX - 7, None).await.unwrap();
     }
 
     #[tokio::test]
     async fn the_wait_ends_when_the_process_quits() {
         #[allow(clippy::disallowed_methods)] // a one-second sleep, reaped below
-        let mut child = std::process::Command::new("/bin/sleep").arg("1").spawn().unwrap();
+        let mut child = std::process::Command::new("/bin/sleep")
+            .arg("1")
+            .spawn()
+            .unwrap();
         let pid = child.id();
         let reaper = std::thread::spawn(move || child.wait());
         let started = Instant::now();
@@ -617,7 +663,13 @@ mod tests {
     #[tokio::test]
     async fn a_bundle_with_nothing_running_from_it_is_closed() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(wait_for_bundle_to_close(&dir.path().join("Crok Desktop.app"), Duration::from_millis(10)).await);
+        assert!(
+            wait_for_bundle_to_close(
+                &dir.path().join("Crok Desktop.app"),
+                Duration::from_millis(10)
+            )
+            .await
+        );
     }
 
     #[test]
@@ -636,7 +688,10 @@ mod tests {
         }
         let two_days_ago = std::time::SystemTime::now() - Duration::from_secs(2 * 24 * 60 * 60);
         for path in [&old, &other, &replaced, &kept_copy] {
-            std::fs::File::open(path).unwrap().set_modified(two_days_ago).unwrap();
+            std::fs::File::open(path)
+                .unwrap()
+                .set_modified(two_days_ago)
+                .unwrap();
         }
         sweep_stale_staging(dir.path());
         assert!(!old.exists());

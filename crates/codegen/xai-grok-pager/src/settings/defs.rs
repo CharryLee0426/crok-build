@@ -322,13 +322,11 @@ const VOICE_CAPTURE_MODE_CHOICES: &[EnumChoice] = &[
 ];
 
 // Voice STT provider choices. Canonicals match `xai_grok_voice::VoiceProvider::as_str`.
-const VOICE_STT_PROVIDER_CHOICES: &[EnumChoice] = &[
-    EnumChoice {
-        canonical: "openrouter",
-        display: "OpenRouter",
-        description: "OpenRouter transcription models (Voice model), billed to your OpenRouter key.",
-    },
-];
+const VOICE_STT_PROVIDER_CHOICES: &[EnumChoice] = &[EnumChoice {
+    canonical: "openrouter",
+    display: "OpenRouter",
+    description: "OpenRouter transcription models (Voice model), billed to your OpenRouter key.",
+}];
 
 // Voice STT language choices for the settings modal. Concrete codes must match `xai_grok_voice::STT_LANGUAGES`,
 // the official Grok STT catalog. `auto` is client-only; the voice crate resolves it to a concrete code before the
@@ -542,7 +540,17 @@ pub fn default_settings() -> Vec<SettingMeta> {
             owner: SettingOwner::Shell,
             label: "Interface language",
             description: "Language for the terminal UI. System follows your locale when supported.",
-            keywords: &["language", "locale", "i18n", "translation", "chinese", "japanese", "spanish", "french", "german"],
+            keywords: &[
+                "language",
+                "locale",
+                "i18n",
+                "translation",
+                "chinese",
+                "japanese",
+                "spanish",
+                "french",
+                "german",
+            ],
             kind: SettingKind::Enum {
                 default: "auto",
                 choices: UI_LANGUAGE_CHOICES,

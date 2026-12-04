@@ -426,13 +426,11 @@ async fn handle_rating(agent: &MvpAgent, args: &acp::ExtRequest) -> ExtResult {
     let rating = input.rating.clamp(-1, 1);
     let session_id = acp::SessionId::new(input.session_id.clone());
 
-    xai_grok_sampler::observe::record_turn_rating(
-        xai_grok_sampler::observe::TurnRating {
-            session_id: &input.session_id,
-            turn_index: input.turn_number,
-            rating,
-        },
-    );
+    xai_grok_sampler::observe::record_turn_rating(xai_grok_sampler::observe::TurnRating {
+        session_id: &input.session_id,
+        turn_index: input.turn_number,
+        rating,
+    });
 
     if let Some(session_handle) = agent.resident_handle(&session_id) {
         if rating > 0 {

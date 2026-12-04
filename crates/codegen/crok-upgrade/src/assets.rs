@@ -50,7 +50,9 @@ fn classify(exe: &Path) -> Target {
     // <bundle>.app/Contents/Resources/crok
     if exe.file_name().is_some_and(|name| name == "crok")
         && let Some(resources) = exe.parent()
-        && resources.file_name().is_some_and(|name| name == "Resources")
+        && resources
+            .file_name()
+            .is_some_and(|name| name == "Resources")
         && let Some(contents) = resources.parent()
         && contents.file_name().is_some_and(|name| name == "Contents")
         && let Some(bundle) = contents.parent()
@@ -79,7 +81,9 @@ pub fn check_target(target: &Target) -> Result<()> {
         );
     }
     if path.to_string_lossy().contains("/AppTranslocation/") {
-        bail!("Crok Desktop runs from a translocated copy. Move it to Applications and open it again.");
+        bail!(
+            "Crok Desktop runs from a translocated copy. Move it to Applications and open it again."
+        );
     }
     let parent = path
         .parent()
@@ -144,7 +148,8 @@ pub fn app_linked_sdk(bundle: &Path) -> Result<(u32, u32)> {
     let name = crate::install::plist_value(bundle, "CFBundleExecutable")
         .with_context(|| format!("{} names no executable", bundle.display()))?;
     let executable = bundle.join("Contents/MacOS").join(name);
-    linked_sdk(&executable).with_context(|| format!("reading the SDK version of {}", executable.display()))
+    linked_sdk(&executable)
+        .with_context(|| format!("reading the SDK version of {}", executable.display()))
 }
 
 const MH_MAGIC_64: u32 = 0xfeed_facf;
@@ -167,7 +172,11 @@ pub fn linked_sdk(executable: &Path) -> Result<(u32, u32)> {
 
 fn read_u32(bytes: &[u8], offset: usize, big_endian: bool) -> Option<u32> {
     let word: [u8; 4] = bytes.get(offset..offset.checked_add(4)?)?.try_into().ok()?;
-    Some(if big_endian { u32::from_be_bytes(word) } else { u32::from_le_bytes(word) })
+    Some(if big_endian {
+        u32::from_be_bytes(word)
+    } else {
+        u32::from_le_bytes(word)
+    })
 }
 
 fn read_u64_be(bytes: &[u8], offset: usize) -> Option<u64> {
@@ -181,17 +190,31 @@ fn mach_slice(bytes: &[u8]) -> Option<&[u8]> {
     if magic != FAT_MAGIC && magic != FAT_MAGIC_64 {
         return Some(bytes);
     }
-    let wanted = if cfg!(target_arch = "x86_64") { CPU_TYPE_X86_64 } else { CPU_TYPE_ARM64 };
+    let wanted = if cfg!(target_arch = "x86_64") {
+        CPU_TYPE_X86_64
+    } else {
+        CPU_TYPE_ARM64
+    };
     let count = read_u32(bytes, 4, true)? as usize;
-    let (entry_size, wide) = if magic == FAT_MAGIC_64 { (32, true) } else { (20, false) };
+    let (entry_size, wide) = if magic == FAT_MAGIC_64 {
+        (32, true)
+    } else {
+        (20, false)
+    };
     let mut slices = Vec::new();
     for index in 0..count.min(16) {
         let entry = 8 + index * entry_size;
         let cpu = read_u32(bytes, entry, true)?;
         let (offset, size) = if wide {
-            (read_u64_be(bytes, entry + 8)? as usize, read_u64_be(bytes, entry + 16)? as usize)
+            (
+                read_u64_be(bytes, entry + 8)? as usize,
+                read_u64_be(bytes, entry + 16)? as usize,
+            )
         } else {
-            (read_u32(bytes, entry + 8, true)? as usize, read_u32(bytes, entry + 12, true)? as usize)
+            (
+                read_u32(bytes, entry + 8, true)? as usize,
+                read_u32(bytes, entry + 12, true)? as usize,
+            )
         };
         slices.push((cpu, bytes.get(offset..offset.checked_add(size)?)?));
     }
@@ -345,7 +368,11 @@ mod tests {
             ]),
         )
         .unwrap();
-        let expected = if cfg!(target_arch = "x86_64") { (15, 4) } else { (26, 2) };
+        let expected = if cfg!(target_arch = "x86_64") {
+            (15, 4)
+        } else {
+            (26, 2)
+        };
         assert_eq!(linked_sdk(&fat).unwrap(), expected);
 
         let text = dir.path().join("script");
@@ -359,7 +386,10 @@ mod tests {
             return;
         }
         let dir = tempfile::tempdir().unwrap();
-        for (sdk, image) in [((15, 4), DiskImage::MacOS15Sdk), ((26, 0), DiskImage::MacOS26Sdk)] {
+        for (sdk, image) in [
+            ((15, 4), DiskImage::MacOS15Sdk),
+            ((26, 0), DiskImage::MacOS26Sdk),
+        ] {
             let bundle = dir.path().join(format!("Crok Desktop {}.app", sdk.0));
             std::fs::create_dir_all(bundle.join("Contents/MacOS")).unwrap();
             std::fs::write(
@@ -368,7 +398,11 @@ mod tests {
                  <key>CFBundleExecutable</key><string>GrokDesktop</string></dict></plist>\n",
             )
             .unwrap();
-            std::fs::write(bundle.join("Contents/MacOS/GrokDesktop"), thin_macho(CPU_TYPE_ARM64, sdk)).unwrap();
+            std::fs::write(
+                bundle.join("Contents/MacOS/GrokDesktop"),
+                thin_macho(CPU_TYPE_ARM64, sdk),
+            )
+            .unwrap();
             assert_eq!(app_linked_sdk(&bundle).unwrap(), sdk);
             assert_eq!(DiskImage::for_linked_sdk(sdk.0), image);
         }

@@ -60,7 +60,14 @@ async fn run_inner(options: &Options, reporter: &mut Reporter) -> Result<()> {
     let target = assets::detect_target(&exe)?;
     let source = Source::from_env();
 
-    reporter.status("check", msg("upgrade.checking", "Checking for a newer crok release…", &[]));
+    reporter.status(
+        "check",
+        msg(
+            "upgrade.checking",
+            "Checking for a newer crok release…",
+            &[],
+        ),
+    );
     let release = release::latest(&source, options.check_only).await?;
     let update_available = release.version > current;
     let latest_text = release.version.to_string();
@@ -106,11 +113,19 @@ async fn run_inner(options: &Options, reporter: &mut Reporter) -> Result<()> {
             "crok release {latest} is available; this is {current}.",
             &[("latest", &latest_text), ("current", &current_text)],
         ));
-        reporter.text(msg("upgrade.notes", "Release notes: {url}", &[("url", &release.page_url)]));
+        reporter.text(msg(
+            "upgrade.notes",
+            "Release notes: {url}",
+            &[("url", &release.page_url)],
+        ));
         if let Some(reason) = &no_asset_reason {
             reporter.text(reason);
         } else if options.check_only {
-            reporter.text(msg("upgrade.check_hint", "Run `crok upgrade` to install it.", &[]));
+            reporter.text(msg(
+                "upgrade.check_hint",
+                "Run `crok upgrade` to install it.",
+                &[],
+            ));
         }
     } else {
         reporter.text(msg(
@@ -129,7 +144,9 @@ async fn run_inner(options: &Options, reporter: &mut Reporter) -> Result<()> {
     };
     assets::check_target(&target)?;
     if let Target::App { bundle } = &target {
-        if install::is_test_build(bundle) && std::env::var_os("CROK_UPGRADE_ALLOW_TEST_BUILD").is_none() {
+        if install::is_test_build(bundle)
+            && std::env::var_os("CROK_UPGRADE_ALLOW_TEST_BUILD").is_none()
+        {
             bail!(
                 "{} is a workspace test build; rebuild it with make build-test-desktop",
                 bundle.display()
@@ -157,17 +174,34 @@ async fn run_inner(options: &Options, reporter: &mut Reporter) -> Result<()> {
     prune_other_downloads(&updates, &release.tag);
     let cache = updates.join(&release.tag);
     let download = cache.join(&name);
-    let cached = download.is_file() && release::sha256_file(&download).ok().as_deref() == Some(expected_hash.as_str());
+    let cached = download.is_file()
+        && release::sha256_file(&download).ok().as_deref() == Some(expected_hash.as_str());
     if !cached {
-        reporter.status("download", msg("upgrade.downloading", "Downloading {asset}…", &[("asset", &name)]));
+        reporter.status(
+            "download",
+            msg(
+                "upgrade.downloading",
+                "Downloading {asset}…",
+                &[("asset", &name)],
+            ),
+        );
         let url = source.asset_url(&release.tag, &name);
-        release::download(&url, &download, |received, total| reporter.progress(received, total)).await?;
+        release::download(&url, &download, |received, total| {
+            reporter.progress(received, total)
+        })
+        .await?;
         reporter.end_progress();
-        reporter.status("verify", msg("upgrade.verifying", "Verifying the download…", &[]));
+        reporter.status(
+            "verify",
+            msg("upgrade.verifying", "Verifying the download…", &[]),
+        );
         let actual = release::sha256_file(&download)?;
         if actual != expected_hash {
             let _ = std::fs::remove_file(&download);
-            bail!("{name} does not match the checksum in the signed {}", crate::MANIFEST_NAME);
+            bail!(
+                "{name} does not match the checksum in the signed {}",
+                crate::MANIFEST_NAME
+            );
         }
     }
 
@@ -176,7 +210,12 @@ async fn run_inner(options: &Options, reporter: &mut Reporter) -> Result<()> {
         Target::Binary { path } => {
             reporter.status("install", msg("upgrade.installing", "Installing…", &[]));
             let staged = install::stage_binary(&download, path)?;
-            let permissions = keep_permissions(signature::compare(path, staged.path()), options, &version_text, reporter)?;
+            let permissions = keep_permissions(
+                signature::compare(path, staged.path()),
+                options,
+                &version_text,
+                reporter,
+            )?;
             staged.install(path)?;
             reporter.event(json!({
                 "event": "installed",
@@ -187,20 +226,31 @@ async fn run_inner(options: &Options, reporter: &mut Reporter) -> Result<()> {
             reporter.text(msg(
                 "upgrade.installed_binary",
                 "Installed crok release {version} at {path}.",
-                &[("version", &version_text), ("path", &path.display().to_string())],
+                &[
+                    ("version", &version_text),
+                    ("path", &path.display().to_string()),
+                ],
             ));
         }
         Target::App { bundle } => {
             reporter.status("install", msg("upgrade.installing", "Installing…", &[]));
             let staged = install::stage_app(&download, bundle, &version_text)?;
-            let permissions =
-                keep_permissions(signature::compare_app(bundle, &staged.app), options, &version_text, reporter)?;
-            let previous = install::bundle_version(bundle).unwrap_or_else(|_| "previous".to_string());
+            let permissions = keep_permissions(
+                signature::compare_app(bundle, &staged.app),
+                options,
+                &version_text,
+                reporter,
+            )?;
+            let previous =
+                install::bundle_version(bundle).unwrap_or_else(|_| "previous".to_string());
             reporter.event(json!({ "event": "ready", "version": version_text, "permissions": permissions.label() }));
             let installed = if let Some(pid) = options.wait_for_pid {
                 // Crok Desktop installs the update whenever it quits, however long that takes;
                 // it cancels with SIGTERM.
-                reporter.status("waiting", msg("upgrade.waiting", "Waiting for Crok Desktop to quit…", &[]));
+                reporter.status(
+                    "waiting",
+                    msg("upgrade.waiting", "Waiting for Crok Desktop to quit…", &[]),
+                );
                 install::wait_for_exit(pid, None).await?;
                 // Nobody reads this output any more. What happens next is written down for the
                 // app's next launch, and the app is opened again even when the update failed, so
@@ -213,7 +263,10 @@ async fn run_inner(options: &Options, reporter: &mut Reporter) -> Result<()> {
                     message: outcome.as_ref().err().map(|error| format!("{error:#}")),
                 });
                 if options.relaunch {
-                    reporter.status("relaunch", msg("upgrade.relaunching", "Opening Crok Desktop…", &[]));
+                    reporter.status(
+                        "relaunch",
+                        msg("upgrade.relaunching", "Opening Crok Desktop…", &[]),
+                    );
                     let _ = install::relaunch(bundle);
                 }
                 outcome?
@@ -223,7 +276,10 @@ async fn run_inner(options: &Options, reporter: &mut Reporter) -> Result<()> {
                 }
                 let installed = install_when_closed(&staged, bundle).await?;
                 if options.relaunch {
-                    reporter.status("relaunch", msg("upgrade.relaunching", "Opening Crok Desktop…", &[]));
+                    reporter.status(
+                        "relaunch",
+                        msg("upgrade.relaunching", "Opening Crok Desktop…", &[]),
+                    );
                     install::relaunch(bundle)?;
                 }
                 installed
@@ -238,7 +294,10 @@ async fn run_inner(options: &Options, reporter: &mut Reporter) -> Result<()> {
             reporter.text(msg(
                 "upgrade.installed_app",
                 "Installed Crok Desktop {version} at {path}. Its crok command is updated with it.",
-                &[("version", &version_text), ("path", &bundle.display().to_string())],
+                &[
+                    ("version", &version_text),
+                    ("path", &bundle.display().to_string()),
+                ],
             ));
             reporter.text(match permissions {
                 Permissions::Kept => msg(
@@ -270,7 +329,9 @@ async fn run_inner(options: &Options, reporter: &mut Reporter) -> Result<()> {
 /// Removes the download folders of every release but `keep` from `updates`. Its files stay (the
 /// record of the last install lives there).
 fn prune_other_downloads(updates: &Path, keep: &str) {
-    let Ok(entries) = std::fs::read_dir(updates) else { return };
+    let Ok(entries) = std::fs::read_dir(updates) else {
+        return;
+    };
     for entry in entries.filter_map(|entry| entry.ok()) {
         let is_folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
         if is_folder && entry.file_name() != std::ffi::OsStr::new(keep) {
@@ -280,7 +341,10 @@ fn prune_other_downloads(updates: &Path, keep: &str) {
 }
 
 /// Puts the staged app into the installed bundle once no copy of the installed one runs any more.
-async fn install_when_closed(staged: &install::StagedApp, bundle: &Path) -> Result<install::Installed> {
+async fn install_when_closed(
+    staged: &install::StagedApp,
+    bundle: &Path,
+) -> Result<install::Installed> {
     if !install::wait_for_bundle_to_close(bundle, OTHER_COPIES_TIMEOUT).await {
         bail!("{}", desktop_running());
     }
@@ -295,7 +359,11 @@ fn keep_permissions(
     version: &str,
     reporter: &mut Reporter,
 ) -> Result<Permissions> {
-    if let Permissions::Lost { requirement, reason } = &permissions {
+    if let Permissions::Lost {
+        requirement,
+        reason,
+    } = &permissions
+    {
         reporter.event(json!({
             "event": "permissions",
             "permissions": permissions.label(),
@@ -359,7 +427,11 @@ fn missing_asset(wanted: &Wanted, version: &str) -> String {
         Some(image) => msg(
             "upgrade.no_image",
             "Release {version} has no {asset}. This copy of Crok Desktop was built with the macOS {sdk} SDK and only installs that disk image.",
-            &[("version", version), ("asset", &wanted.name), ("sdk", &image.sdk().to_string())],
+            &[
+                ("version", version),
+                ("asset", &wanted.name),
+                ("sdk", &image.sdk().to_string()),
+            ],
         ),
         None => msg(
             "upgrade.no_binary",
@@ -381,7 +453,8 @@ fn desktop_running() -> String {
 fn verify_local(dir: &Path, keys: &TrustedKeys, reporter: &mut Reporter) -> Result<()> {
     let manifest_path = dir.join(crate::MANIFEST_NAME);
     let signature_path = dir.join(crate::SIGNATURE_NAME);
-    let text = std::fs::read(&manifest_path).with_context(|| format!("reading {}", manifest_path.display()))?;
+    let text = std::fs::read(&manifest_path)
+        .with_context(|| format!("reading {}", manifest_path.display()))?;
     let signature = std::fs::read_to_string(&signature_path)
         .with_context(|| format!("reading {}", signature_path.display()))?;
     let manifest = release::Manifest::parse(text)?;
@@ -395,7 +468,11 @@ fn verify_local(dir: &Path, keys: &TrustedKeys, reporter: &mut Reporter) -> Resu
     for name in manifest.names() {
         let path = dir.join(name);
         if !path.is_file() {
-            bail!("{} lists {name}, which is not in {}", crate::MANIFEST_NAME, dir.display());
+            bail!(
+                "{} lists {name}, which is not in {}",
+                crate::MANIFEST_NAME,
+                dir.display()
+            );
         }
         let actual = release::sha256_file(&path)?;
         let (_, expected) = manifest.find(name).context("listed file")?;
@@ -435,7 +512,10 @@ mod tests {
         std::fs::write(&record, "{}").unwrap();
 
         prune_other_downloads(updates.path(), "crok-v2.1.1");
-        assert!(wanted.join("Crok-Desktop.dmg").exists(), "a download to resume from stays");
+        assert!(
+            wanted.join("Crok-Desktop.dmg").exists(),
+            "a download to resume from stays"
+        );
         assert!(!abandoned.exists());
         assert!(record.exists());
         // No updates folder yet: nothing to do.
@@ -445,7 +525,11 @@ mod tests {
     #[test]
     fn placeholders_are_filled() {
         assert_eq!(
-            msg("upgrade.nonexistent", "{a} and {b}", &[("a", "1"), ("b", "2")]),
+            msg(
+                "upgrade.nonexistent",
+                "{a} and {b}",
+                &[("a", "1"), ("b", "2")]
+            ),
             "1 and 2"
         );
     }

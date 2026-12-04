@@ -6034,7 +6034,10 @@ fn mouse_click_on_voice_stt_provider_indicator_opens_picker_in_one_click() {
         72,
         row_y,
     );
-    assert!(matches!(outcome, SettingsKeyOutcome::Changed), "{outcome:?}");
+    assert!(
+        matches!(outcome, SettingsKeyOutcome::Changed),
+        "{outcome:?}"
+    );
     match &s.mode() {
         SettingsModalMode::PickingEnum { key, .. } => assert_eq!(*key, "voice_stt_provider"),
         other => panic!("value click on voice_stt_provider must enter PickingEnum, got {other:?}"),
@@ -6047,7 +6050,10 @@ fn voice_stt_model_editor_dispatches_set_commit() {
     let mut s = make_state();
     navigate_to(&mut s, "voice_stt_model");
     let outcome = handle_settings_key(&mut s, &press(KeyCode::Enter));
-    assert!(matches!(outcome, SettingsKeyOutcome::Changed), "{outcome:?}");
+    assert!(
+        matches!(outcome, SettingsKeyOutcome::Changed),
+        "{outcome:?}"
+    );
     assert!(
         matches!(s.mode(), SettingsModalMode::EditingValue { key } if key == "voice_stt_model"),
         "Enter on the voice model row must open the inline editor, got {:?}",
@@ -6078,7 +6084,10 @@ fn voice_stt_model_editor_rejects_empty_slug() {
         let _ = handle_settings_key(&mut s, &press(KeyCode::Backspace));
     }
     let outcome = handle_settings_key(&mut s, &press(KeyCode::Enter));
-    assert!(matches!(outcome, SettingsKeyOutcome::Unchanged), "{outcome:?}");
+    assert!(
+        matches!(outcome, SettingsKeyOutcome::Unchanged),
+        "{outcome:?}"
+    );
     assert!(matches!(s.mode(), SettingsModalMode::EditingValue { .. }));
 }
 
