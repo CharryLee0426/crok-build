@@ -118,7 +118,8 @@ fn bridge_env(settings: &Settings, agent_version: &str) -> BTreeMap<String, Stri
 
 /// What the bridge is sent: a model call, or what happened around one.
 pub(crate) enum Record {
-    Call(ObservedCall),
+    /// Boxed: a call is some 750 bytes, an event under 100, and every queued record takes the larger size.
+    Call(Box<ObservedCall>),
     Event(HarnessEvent),
 }
 
