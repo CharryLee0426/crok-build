@@ -130,6 +130,7 @@ mod platform {
     };
 
     /// Modifier keys pressed for the length of an action, released even if it is cancelled.
+    /// Each is kept with the flags its release carries.
     struct Held {
         codes: Vec<(u16, u64)>,
     }
@@ -137,20 +138,9 @@ mod platform {
     impl Held {
         fn press(modifiers: Modifiers) -> Result<Self, String> {
             let mut held = Self { codes: Vec::new() };
-            let mut cumulative = Modifiers::default();
-            for (on, code, name) in [
-                (modifiers.ctrl, keys::CONTROL, "ctrl"),
-                (modifiers.alt, keys::OPTION, "alt"),
-                (modifiers.meta, keys::COMMAND, "cmd"),
-                (modifiers.shift, keys::SHIFT, "shift"),
-            ] {
-                if !on {
-                    continue;
-                }
-                cumulative.set(name);
-                let flags = keys::flags(cumulative, false);
-                macos::key(code, true, flags)?;
-                held.codes.push((code, flags));
+            for (code, down, up) in keys::modifier_presses(modifiers) {
+                macos::key(code, true, down)?;
+                held.codes.push((code, up));
             }
             Ok(held)
         }

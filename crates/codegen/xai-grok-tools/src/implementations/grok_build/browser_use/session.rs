@@ -579,6 +579,11 @@ impl BrowserSession {
         connection: &CdpConnection,
         url: &str,
     ) -> Result<TabRef, String> {
+        // A window goes with its last tab. Without one of its own, the session's next tab would
+        // open in whichever window is in front: in the user's browser, one of theirs.
+        if self.shared.lock().tabs.is_empty() {
+            inner.window_opened = false;
+        }
         let new_window = !inner.window_opened;
         let created = connection
             .send(
@@ -2517,5 +2522,67 @@ mod tests {
                 .contains("outside")
         );
         assert!(session.upload_paths(&[]).is_err());
+    }
+
+    /// A DevTools server that answers every command, and keeps the `newWindow` of each tab asked
+    /// for.
+    async fn tab_server() -> (String, Arc<parking_lot::Mutex<Vec<bool>>>) {
+        use futures::{SinkExt, StreamExt};
+        use tokio_tungstenite::tungstenite::Message;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let windows: Arc<parking_lot::Mutex<Vec<bool>>> = Arc::default();
+        let asked = Arc::clone(&windows);
+        tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+            while let Some(Ok(Message::Text(text))) = socket.next().await {
+                let request: Value = serde_json::from_str(text.as_str()).unwrap();
+                let result = match request["method"].as_str() {
+                    Some("Target.createTarget") => {
+                        let mut asked = asked.lock();
+                        asked.push(request["params"]["newWindow"] == true);
+                        json!({ "targetId": format!("target-{}", asked.len()) })
+                    }
+                    Some("Target.attachToTarget") => {
+                        json!({ "sessionId": format!("session-{}", request["params"]["targetId"]) })
+                    }
+                    _ => json!({}),
+                };
+                let answer = json!({ "id": request["id"], "result": result });
+                if socket
+                    .send(Message::Text(answer.to_string().into()))
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
+        (url, windows)
+    }
+
+    #[tokio::test]
+    async fn a_session_left_without_tabs_opens_a_window_again() {
+        let (url, windows) = tab_server().await;
+        let connection = CdpConnection::connect(&url, Duration::from_secs(5))
+            .await
+            .unwrap();
+        let session = BrowserSession::new(BrowserParams::default(), PathBuf::from("/tmp"));
+        let mut inner = Inner::default();
+        for _ in 0..2 {
+            session
+                .open_tab(&mut inner, &connection, "about:blank")
+                .await
+                .unwrap();
+        }
+        assert_eq!(*windows.lock(), [true, false]);
+        // Both tabs are closed, as the browser's `Target.targetDestroyed` events record it
+        session.shared.lock().remove_tab(|_| true);
+        session
+            .open_tab(&mut inner, &connection, "about:blank")
+            .await
+            .unwrap();
+        assert_eq!(*windows.lock(), [true, false, true]);
     }
 }
