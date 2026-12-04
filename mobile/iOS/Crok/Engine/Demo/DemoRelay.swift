@@ -244,7 +244,6 @@ final class DemoRelay: RelayBackend, SessionsAPI, CommandsAPI, DevicesAPI, Accou
     {
         try await mutate { world in
             try world.answer(sessionId: sessionDocId, interactionId: interactionId, optionId: optionId, answers: answers)
-            return world.newId("command")
         }
     }
 

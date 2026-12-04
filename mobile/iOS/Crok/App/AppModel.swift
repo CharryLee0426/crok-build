@@ -226,14 +226,18 @@ final class AppModel {
 
     private func enterSignedIn(_ saved: StoredCredentials, initialToken: DeviceAccessToken?) {
         credentials = saved
+        // The backend tells its own engine: after a sign-out and a new sign-in, a late `REVOKED` from the old backend
+        // must not sign the new account out.
+        let revoked = RevokedEngine()
         let backend = environment.makeBackend(
             serverURL: saved.serverURL, credentials: saved, initialToken: initialToken,
-            onRevoked: { [weak self] in
-                Task { @MainActor in self?.engine?.handleRevoked() }
+            onRevoked: {
+                Task { @MainActor in revoked.engine?.handleRevoked() }
             })
         let engine = CrokEngine(
             backend: backend, credentials: saved, isDemo: environment.isDemo, drafts: environment.drafts,
             cache: environment.sessionCache)
+        revoked.engine = engine
         engine.onRevoked = { [weak self] in
             Task { await self?.signOutLocally(notice: String(localized: "This device was signed out from another device.")) }
         }
@@ -244,6 +248,9 @@ final class AppModel {
 
     /// Sign out from Settings: unlink this device on the relay, then forget everything local.
     func signOut() async {
+        // The relay answers this device's own logout with `REVOKED` on everything still open; that is not "signed out
+        // from another device".
+        engine?.onRevoked = nil
         if let saved = credentials {
             let service = environment.authService(serverURL: saved.serverURL)
             // Best effort: a phone with no network still signs out locally; the relay copy can be revoked elsewhere.
@@ -256,6 +263,8 @@ final class AppModel {
     func signOutLocally(notice: String?) async {
         guard phase == .signedIn || credentials != nil else { return }
         let engine = self.engine
+        // An engine on its way out has nothing more to report (a late `REVOKED` must not sign the next account out).
+        engine?.onRevoked = nil
         self.engine = nil
         credentials = nil
         forgetLocalState()
@@ -266,11 +275,23 @@ final class AppModel {
 
     /// The Keychain records, drafts and caches a signed-in account leaves on this phone.
     private func forgetLocalState() {
+        Self.forgetLocalState(of: environment)
+    }
+
+    /// Also what `-CrokResetState YES` does at launch.
+    static func forgetLocalState(of environment: any AppEnvironment) {
         environment.store.wipe()
         environment.drafts.removeAll()
         SelectedComputerStore(defaults: environment.drafts.defaults).save(nil)
         environment.sessionCache?.clear()
+        environment.attachmentStore.clear()
     }
+}
+
+/// The engine a backend reports `REVOKED` to (the backend is made before its engine).
+@MainActor
+private final class RevokedEngine {
+    weak var engine: CrokEngine?
 }
 
 /// Runs `work`, giving up after `seconds`.

@@ -1,3 +1,4 @@
+import Security
 import XCTest
 
 @testable import Crok
@@ -10,6 +11,8 @@ final class FakeAuthService: DeviceAuthService, @unchecked Sendable {
     private(set) var logoutTokens: [String] = []
     var startError: RelayError?
     var expiresIn: Double = 600_000
+    /// Runs while the relay handles a logout, before the call returns.
+    var onLogout: (@Sendable () async -> Void)?
 
     init(polls: [DeviceAuthPoll] = []) {
         self.polls = polls
@@ -30,6 +33,7 @@ final class FakeAuthService: DeviceAuthService, @unchecked Sendable {
 
     func logout(refreshToken: String) async throws {
         lock.withLock { logoutTokens.append(refreshToken) }
+        await onLogout?()
     }
 }
 
@@ -42,13 +46,22 @@ final class TestEnvironment: AppEnvironment {
     var relayURL = "http://relay.test"
     let opensBrowserAutomatically = true
     let auth: FakeAuthService
+    /// Its own folders, so a sign-out here leaves the app's attachment store alone.
+    let attachmentStore: AttachmentStore
     /// The relay each sign-in call went to.
     private(set) var authServers: [String] = []
+    /// What each backend made here calls when the relay says `REVOKED`, in the order they were made.
+    private(set) var revokedHandlers: [@Sendable () -> Void] = []
 
     init(auth: FakeAuthService) {
         self.auth = auth
         let defaults = UserDefaults(suiteName: "crok.tests.\(UUID().uuidString)")!
         drafts = DraftStore(defaults: defaults)
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("crok.tests.\(UUID().uuidString)", isDirectory: true)
+        attachmentStore = AttachmentStore(
+            folder: folder.appendingPathComponent("files", isDirectory: true),
+            copies: folder.appendingPathComponent("copies", isDirectory: true))
     }
 
     func authService(serverURL: String) -> any DeviceAuthService {
@@ -59,7 +72,8 @@ final class TestEnvironment: AppEnvironment {
     func makeBackend(serverURL: String, credentials: StoredCredentials, initialToken: DeviceAccessToken?,
                      onRevoked: @escaping @Sendable () -> Void) -> any RelayBackend
     {
-        DemoRelay()
+        revokedHandlers.append(onRevoked)
+        return DemoRelay()
     }
 }
 
@@ -240,19 +254,83 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(LiveEnvironment(relayOverride: "not a url").relayURL, AppInfo.bundledRelayURL)
     }
 
-    func testSignOutUnlinksAndWipesEverything() async {
+    func testSignOutUnlinksAndWipesEverything() async throws {
         let environment = TestEnvironment(auth: FakeAuthService(polls: [.approved(Self.approval)]))
         let model = makeModel(environment)
         model.restore()
         await model.startSignIn()
         await model.pollOnce()
         environment.drafts.setDraft("half a prompt", for: "s1")
+        let attachments = environment.attachmentStore
+        attachments.store(Data("a photo".utf8), key: "kg1")
+        let copy = try XCTUnwrap(attachments.namedCopy(key: "kg1", name: "photo.jpg"))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: copy.path))
+        // A session screen with a draft is still open when the account goes; it is taken down after the sign-out.
+        let screen = SessionViewModel(sessionDocId: "s2", engine: try XCTUnwrap(model.engine))
+        screen.draft = "another half"
+
         await model.signOut()
+        screen.tearDown()
         XCTAssertEqual(model.phase, .welcome)
         XCTAssertNil(model.engine)
+        XCTAssertNil(model.notice)
         XCTAssertNil(environment.store.credentials)
         XCTAssertEqual(environment.auth.logoutTokens, ["crr_refresh"])
         XCTAssertEqual(environment.drafts.draft(for: "s1"), "", "drafts belong to the account")
+        XCTAssertEqual(environment.drafts.draft(for: "s2"), "", "a screen on its way out does not save its draft again")
+        XCTAssertFalse(attachments.hasData("kg1"), "photos and files belong to the account")
+        XCTAssertNil(attachments.cachedData("kg1"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: copy.path), "and so do the copies made to open them")
+    }
+
+    /// The relay answers this phone's own logout with `REVOKED` on everything it still has open. That is the person's
+    /// own sign-out, not one "from another device".
+    func testSigningOutHereIsNotASignOutFromAnotherDevice() async throws {
+        let auth = FakeAuthService(polls: [.approved(Self.approval)])
+        let environment = TestEnvironment(auth: auth)
+        let model = makeModel(environment)
+        model.restore()
+        await model.startSignIn()
+        await model.pollOnce()
+        let engine = try XCTUnwrap(model.engine)
+        auth.onLogout = {
+            // The device is unlinked: an open query hears `REVOKED` before the logout call returns.
+            await engine.handleRevoked()
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        await model.signOut()
+        XCTAssertEqual(model.phase, .welcome)
+        XCTAssertNil(model.engine)
+        XCTAssertNil(model.notice, "nothing to explain: the person signed out here")
+        XCTAssertNil(environment.store.credentials)
+        XCTAssertEqual(auth.logoutTokens, ["crr_refresh"])
+    }
+
+    /// A backend that outlives its account (a `REVOKED` on its way when the person signed out and in again) reports
+    /// to its own engine, not to the one signed in now.
+    func testALateRevocationOfTheLastSignInKeepsTheNewOne() async throws {
+        let environment = TestEnvironment(auth: FakeAuthService(polls: [.approved(Self.approval), .approved(Self.approval)]))
+        let model = makeModel(environment)
+        model.restore()
+        await model.startSignIn()
+        await model.pollOnce()
+        await model.signOutLocally(notice: nil)
+        await model.startSignIn()
+        await model.pollOnce()
+        XCTAssertEqual(model.phase, .signedIn)
+        XCTAssertEqual(environment.revokedHandlers.count, 2)
+
+        environment.revokedHandlers[0]()
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(model.phase, .signedIn)
+        XCTAssertNil(model.notice)
+        XCTAssertNotNil(environment.store.credentials)
+
+        // Its own backend's still signs it out.
+        environment.revokedHandlers[1]()
+        for _ in 0..<50 where model.phase != .welcome { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(model.phase, .welcome)
+        XCTAssertNotNil(model.notice)
     }
 
     func testRevokedElsewhereSignsOutLocally() async throws {
@@ -374,5 +452,83 @@ final class LocalStoreTests: XCTestCase {
         store.wipe()
         XCTAssertNil(store.pending)
         XCTAssertNil(store.credentials)
+    }
+
+    /// A Keychain in memory whose `SecItemAdd` can be made to fail.
+    private final class FakeKeychain: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stored: [String: Data] = [:]
+        private var addStatus = errSecSuccess
+        private var added = 0
+
+        var adds: Int { lock.withLock { added } }
+
+        func failAdds(with status: OSStatus) {
+            lock.withLock { addStatus = status }
+        }
+
+        private static func account(_ query: CFDictionary) -> String {
+            (query as NSDictionary)[kSecAttrAccount as String] as? String ?? ""
+        }
+
+        private static func value(_ attributes: CFDictionary) -> Data? {
+            (attributes as NSDictionary)[kSecValueData as String] as? Data
+        }
+
+        var items: KeychainItems {
+            KeychainItems(
+                copy: { query, out in
+                    guard let data = self.lock.withLock({ self.stored[Self.account(query)] }) else {
+                        return errSecItemNotFound
+                    }
+                    out?.pointee = data as NSData
+                    return errSecSuccess
+                },
+                add: { query, _ in
+                    self.lock.withLock {
+                        self.added += 1
+                        guard self.addStatus == errSecSuccess else { return self.addStatus }
+                        guard self.stored[Self.account(query)] == nil else { return errSecDuplicateItem }
+                        self.stored[Self.account(query)] = Self.value(query)
+                        return errSecSuccess
+                    }
+                },
+                update: { query, attributes in
+                    self.lock.withLock {
+                        guard self.stored[Self.account(query)] != nil else { return errSecItemNotFound }
+                        self.stored[Self.account(query)] = Self.value(attributes)
+                        return errSecSuccess
+                    }
+                },
+                delete: { query in
+                    self.lock.withLock {
+                        self.stored.removeValue(forKey: Self.account(query)) == nil ? errSecItemNotFound : errSecSuccess
+                    }
+                })
+        }
+    }
+
+    /// Saving over a record replaces it in place. Deleting it first and adding it again lost the record (the sign-in)
+    /// whenever the add failed.
+    func testAKeychainRecordIsReplacedInPlace() {
+        let keychain = FakeKeychain()
+        let store = KeychainStore(service: "crok.tests", items: keychain.items)
+        store.set(Data("old".utf8), for: "credentials")
+        XCTAssertEqual(store.data(for: "credentials"), Data("old".utf8))
+        XCTAssertEqual(keychain.adds, 1, "added, since there was none")
+
+        keychain.failAdds(with: errSecInteractionNotAllowed)
+        store.set(Data("new".utf8), for: "credentials")
+        XCTAssertEqual(store.data(for: "credentials"), Data("new".utf8), "replaced without deleting and adding")
+        XCTAssertEqual(keychain.adds, 1)
+
+        XCTAssertEqual(
+            store.write(Data("code".utf8), for: "pending-sign-in"), errSecInteractionNotAllowed, "a failure is reported")
+        XCTAssertNil(store.data(for: "pending-sign-in"))
+        XCTAssertEqual(store.data(for: "credentials"), Data("new".utf8))
+
+        store.set(nil, for: "credentials")
+        XCTAssertNil(store.data(for: "credentials"))
+        XCTAssertEqual(store.write(nil, for: "credentials"), errSecSuccess, "nothing to delete is not a failure")
     }
 }

@@ -36,6 +36,9 @@ final class DemoWorld {
     var modelsByDevice: [DocID: [ModelChoice]] = [:]
     /// When set, the computer refuses every model or thinking-level change with this reason (`-CrokDemoConfigFails`).
     var configFailure: String?
+    /// When set, the computer fails every answer to a pending request with this reason and the request stays: its
+    /// crok no longer waits on what the relay still shows (tests).
+    var answerFailure: String?
     /// What the demo's file storage holds (`files:uploadUrl` uploads), by storage id: its type and size.
     var uploads: [String: (mimeType: String, size: Double)] = [:]
     let currentDeviceId = "demo-phone"
@@ -626,14 +629,27 @@ final class DemoWorld {
 
     /// `commands:answer`: the first answer to the pending request wins; one for a request that is no longer pending is
     /// `EXPIRED`. The computer takes it a moment later, the request goes, and the turn goes on (or ends, if denied).
-    func answer(sessionId: DocID, interactionId: String, optionId: String, answers: [QuestionAnswer]? = nil) throws {
+    /// Returns the command's id; `commands:get` knows it only when the computer fails it (`answerFailure`).
+    @discardableResult
+    func answer(sessionId: DocID, interactionId: String, optionId: String, answers: [QuestionAnswer]? = nil) throws -> DocID {
         let s = try index(of: sessionId)
         guard sessions[s].detail.online, let pending = sessions[s].detail.pending, pending.id == interactionId,
             !sessions[s].answered
         else { throw RelayError(.expired, "That request was already answered.") }
+        let id = newId("command")
+        if let reason = answerFailure {
+            infoCommands[id] = CommandRecord(id: id, type: "answer", status: .pending)
+            Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(300))
+                guard let self else { return }
+                self.infoCommands[id] = CommandRecord(id: id, type: "answer", status: .failed, error: reason)
+                self.changed()
+            }
+            return id
+        }
         if let questions = pending.answerableQuestions {
             try answerQuestions(s, questions: questions, optionId: optionId, answers: answers)
-            return
+            return id
         }
         guard let option = pending.options.first(where: { $0.optionId == optionId }) else {
             throw RelayError(.invalid, "No such choice.")
@@ -665,6 +681,7 @@ final class DemoWorld {
             guard !Task.isCancelled else { return }
             self.finishTurn(s, reply: DemoWorld.allowedReply)
         }
+        return id
     }
 
     // MARK: Questions

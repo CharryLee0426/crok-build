@@ -8,16 +8,22 @@ final class AttachmentStore: @unchecked Sendable {
     static let shared = AttachmentStore()
 
     private let folder: URL
+    /// Where `namedCopy` puts its copies.
+    private let copies: URL
     /// Decoded images by key and display size. NSCache is thread-safe.
     private let images = NSCache<NSString, UIImage>()
     private let lock = NSLock()
     private var loads: [String: Task<Data?, Never>] = [:]
+    /// Bumped by `clear()`: a download that began before it is not kept.
+    private var generation = 0
     private let session: URLSession
 
-    init(folder: URL? = nil, session: URLSession = .shared) {
+    init(folder: URL? = nil, copies: URL? = nil, session: URLSession = .shared) {
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
         self.folder = folder ?? caches.appendingPathComponent("attachments", isDirectory: true)
+        self.copies = copies
+            ?? FileManager.default.temporaryDirectory.appendingPathComponent("attachments", isDirectory: true)
         self.session = session
         images.countLimit = 120
         try? FileManager.default.createDirectory(at: self.folder, withIntermediateDirectories: true)
@@ -45,8 +51,8 @@ final class AttachmentStore: @unchecked Sendable {
     func data(key: String, url: URL?) async -> Data? {
         if let cached = cachedData(key) { return cached }
         guard let url else { return nil }
-        let task = lock.withLock { () -> Task<Data?, Never> in
-            if let running = loads[key] { return running }
+        let (task, started) = lock.withLock { () -> (Task<Data?, Never>, Int) in
+            if let running = loads[key] { return (running, generation) }
             let session = self.session
             let task = Task<Data?, Never> {
                 guard let (data, response) = try? await session.data(from: url),
@@ -55,12 +61,32 @@ final class AttachmentStore: @unchecked Sendable {
                 return data
             }
             loads[key] = task
-            return task
+            return (task, generation)
         }
         let data = await task.value
-        lock.withLock { loads[key] = nil }
+        let current = lock.withLock { () -> Bool in
+            guard generation == started else { return false }
+            loads[key] = nil
+            return true
+        }
+        guard current else { return nil }
         if let data { store(data, key: key) }
         return data
+    }
+
+    /// Forgets everything (the account signed out): the files, the named copies, the decoded images, and downloads
+    /// still under way.
+    func clear() {
+        let running = lock.withLock { () -> [Task<Data?, Never>] in
+            generation += 1
+            defer { loads.removeAll() }
+            return Array(loads.values)
+        }
+        for task in running { task.cancel() }
+        images.removeAllObjects()
+        try? FileManager.default.removeItem(at: folder)
+        try? FileManager.default.removeItem(at: copies)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     }
 
     /// An image decoded at most `maxPixel` on its longer side (a tile does not need a 2048 px bitmap).
@@ -94,17 +120,22 @@ final class AttachmentStore: @unchecked Sendable {
     /// A copy named like the file in a temporary folder, for Quick Look and sharing.
     func namedCopy(key: String, name: String) -> URL? {
         guard let data = cachedData(key) else { return nil }
-        let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("attachments", isDirectory: true)
-            .appendingPathComponent(path(key).lastPathComponent, isDirectory: true)
+        let dir = copies.appendingPathComponent(path(key).lastPathComponent, isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let file = dir.appendingPathComponent(name.isEmpty ? "file" : name)
+        let file = dir.appendingPathComponent(Self.fileName(name))
         do {
             if !FileManager.default.fileExists(atPath: file.path) { try data.write(to: file, options: .atomic) }
             return file
         } catch {
             return nil
         }
+    }
+
+    /// A name from the relay as one path component: its last one (the name is whatever another device sent, and
+    /// `../x` or `a/b` must not leave the copy's folder), or "file" when nothing usable is left.
+    static func fileName(_ name: String) -> String {
+        let last = (name as NSString).lastPathComponent
+        return ["", ".", "..", "/"].contains(last) ? "file" : last
     }
 }
 

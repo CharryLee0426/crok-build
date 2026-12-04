@@ -15,12 +15,7 @@ struct CrokApp: App {
         } else {
             environment = LiveEnvironment(opensBrowserAutomatically: !options.noBrowser, relayOverride: options.server)
         }
-        if options.resetState && !options.demo {
-            environment.store.wipe()
-            environment.drafts.removeAll()
-            SelectedComputerStore(defaults: environment.drafts.defaults).save(nil)
-            environment.sessionCache?.clear()
-        }
+        if options.resetState && !options.demo { AppModel.forgetLocalState(of: environment) }
         forcedAppearance = options.appearance.flatMap(Appearance.init(rawValue:))
         let model = AppModel(
             environment: environment, defaultDeviceName: AppInfo.defaultDeviceName, platform: AppInfo.platform)

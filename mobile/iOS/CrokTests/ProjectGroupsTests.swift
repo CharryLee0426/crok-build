@@ -534,4 +534,89 @@ final class RemoteCommandsTests: XCTestCase {
         model.tearDown()
         await engine.shutdown()
     }
+
+    /// The relay accepts the answer and the computer fails it (its crok no longer waits on the request) while the
+    /// relay still shows the request: the buttons come back instead of staying disabled for good.
+    func testAnAnswerTheComputerFailsGivesTheButtonsBack() async throws {
+        let world = DemoWorld()
+        world.answerFailure = "That request was already answered."
+        let engine = makeEngine(world)
+        engine.start()
+        let model = SessionViewModel(sessionDocId: "s-deps", engine: engine)
+        model.appear()
+        let shown = try await eventually { model.pendingRequest != nil }
+        XCTAssertTrue(shown)
+        let request = try XCTUnwrap(model.pendingRequest)
+
+        await model.answer(request.options[0], to: request)
+        XCTAssertTrue(model.isAnsweringRequest, "the relay took it")
+        let back = try await eventually { !model.isAnsweringRequest }
+        XCTAssertTrue(back, "the computer failed it")
+        XCTAssertEqual(model.pendingRequest?.id, request.id, "still there to answer")
+        XCTAssertNil(model.actionError, "quiet, like EXPIRED")
+
+        // Once the computer listens again, the same card answers.
+        world.answerFailure = nil
+        await model.answer(request.options[0], to: request)
+        XCTAssertTrue(model.isAnsweringRequest)
+        let taken = try await eventually { model.pendingRequest == nil }
+        XCTAssertTrue(taken)
+
+        model.tearDown()
+        await engine.shutdown()
+    }
+
+    /// The computer neither takes the answer nor fails it: the buttons come back after a while.
+    func testAnAnswerNobodyTakesGivesTheButtonsBackAfterAWhile() async throws {
+        let world = DemoWorld()
+        let engine = makeEngine(world)
+        engine.start()
+        let model = SessionViewModel(sessionDocId: "s-deps", engine: engine)
+        model.answerWait = .milliseconds(300)
+        model.appear()
+        let shown = try await eventually { model.pendingRequest != nil }
+        XCTAssertTrue(shown)
+        let request = try XCTUnwrap(model.pendingRequest)
+
+        await model.answer(request.options[0], to: request)
+        XCTAssertTrue(model.isAnsweringRequest)
+        // The computer goes quiet before it takes the answer.
+        let deps = try world.index(of: "s-deps")
+        world.sessions[deps].turn?.cancel()
+        let back = try await eventually(3) { !model.isAnsweringRequest }
+        XCTAssertTrue(back)
+        XCTAssertEqual(model.pendingRequest?.id, request.id, "still there to answer")
+        XCTAssertNil(model.actionError)
+
+        model.tearDown()
+        await engine.shutdown()
+    }
+
+    /// A reply followed by a tool call is complete: all of it shows at once, however long the turn still runs (it used
+    /// to be typed out at the pacer's starting rate until the turn ended).
+    func testAReplyFollowedByAToolCallStopsRevealing() async throws {
+        let world = DemoWorld()
+        let engine = makeEngine(world)
+        engine.start()
+        let model = SessionViewModel(sessionDocId: "s-flaky", engine: engine)
+        model.appear()
+        let loaded = try await eventually { model.initialLoaded && model.detail.value?.isRunning == true }
+        XCTAssertTrue(loaded)
+        let flaky = try world.index(of: "s-flaky")
+
+        let reply = world.pushEvent(flaky, kind: .assistant, text: String(repeating: "word ", count: 400))
+        world.changed()
+        let revealing = try await eventually { model.revealing.contains(reply) }
+        XCTAssertTrue(revealing, "the newest item is a reply: it reveals as it streams")
+
+        _ = world.pushEvent(
+            flaky, kind: .tool, text: "swift test", title: "Run swift test", toolKind: "execute", status: "in_progress")
+        world.changed()
+        let shown = try await eventually(3) { model.revealing.isEmpty }
+        XCTAssertTrue(shown, "something follows the reply: it is complete")
+        XCTAssertTrue(model.isRunning, "the turn goes on")
+
+        model.tearDown()
+        await engine.shutdown()
+    }
 }

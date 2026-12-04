@@ -1,11 +1,41 @@
 import Foundation
 import Observation
+import UniformTypeIdentifiers
 
 /// Something picked to attach: a photo (photo library, camera, a demo sample) is always prepared as an image; a file
 /// from Files is prepared as an image when it is one, else sent as it is.
 enum AttachmentSource: Sendable {
     case photo(Data, name: String)
     case file(Data, name: String, mimeType: String)
+}
+
+/// What the Files picker returned, read from disk.
+struct PickedFiles: Sendable {
+    var sources: [AttachmentSource] = []
+    /// Something was left out for its size.
+    var tooBig = false
+
+    /// Reads each file (inside its security scope), in order. Anything but an image over 20 MB is left out unread;
+    /// so is a file that cannot be read.
+    static func read(_ urls: [URL]) -> PickedFiles {
+        var picked = PickedFiles()
+        for url in urls {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentTypeKey])
+            let type = values?.contentType ?? UTType(filenameExtension: url.pathExtension)
+            let isImage = type?.conforms(to: .image) == true
+            let size = values?.fileSize ?? 0
+            if size > (isImage ? 5 * AttachmentLimits.maxFileBytes : AttachmentLimits.maxFileBytes) {
+                picked.tooBig = true
+                continue
+            }
+            guard let data = try? Data(contentsOf: url) else { continue }
+            let name = url.lastPathComponent
+            picked.sources.append(.file(data, name: name, mimeType: AttachmentText.mimeType(forName: name, type: type)))
+        }
+        return picked
+    }
 }
 
 /// The photos and files waiting in a composer (relay/DESIGN.md §5 "Photos and files in prompts"): each is prepared and
@@ -63,7 +93,7 @@ final class AttachmentDraft {
     @ObservationIgnored private let files: any FilesAPI
     /// Keeps an upload's bytes on the phone under its storage id (the attachment store), so bubbles show it at once.
     @ObservationIgnored private let keep: @Sendable (Data, String) -> Void
-    /// What each item was made from and its prepared bytes, kept for a retry.
+    /// What each item was made from, until it is prepared; then its prepared bytes, kept for a retry.
     @ObservationIgnored private var sources: [UUID: AttachmentSource] = [:]
     @ObservationIgnored private var prepared: [UUID: Prepared] = [:]
     @ObservationIgnored private var tasks: [UUID: Task<Void, Never>] = [:]
@@ -168,16 +198,18 @@ final class AttachmentDraft {
 
     /// Prepares the item off the main actor (unless it already was), then uploads it and its thumbnail.
     private func start(_ id: UUID) {
-        guard let source = sources[id] else { return }
-        tasks[id]?.cancel()
         let already = prepared[id]
+        let source = sources[id]
+        guard already != nil || source != nil else { return }
+        tasks[id]?.cancel()
         let files = self.files
         tasks[id] = Task { [weak self] in
             let ready: Prepared
             if let already {
                 ready = already
             } else {
-                guard let made = await Task.detached(priority: .userInitiated, operation: { Self.prepare(source) }).value
+                guard let source,
+                    let made = await Task.detached(priority: .userInitiated, operation: { Self.prepare(source) }).value
                 else {
                     self?.update(id) { $0.state = .failed(String(localized: "This file can't be read.")) }
                     return
@@ -191,6 +223,8 @@ final class AttachmentDraft {
                 return
             }
             self.prepared[id] = ready
+            // A retry uploads the prepared bytes: the original (a photo may be many times their size) can go.
+            self.sources[id] = nil
             self.update(id) {
                 $0.kind = ready.kind
                 $0.name = ready.name
