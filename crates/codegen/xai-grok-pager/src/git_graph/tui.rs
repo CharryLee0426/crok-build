@@ -272,6 +272,13 @@ impl Explorer {
             explorer.detail_focus = previous.detail_focus;
             explorer.wide = previous.wide;
             explorer.query = previous.query;
+            // A load that lands while a search is being typed must not end it: the letters
+            // that follow would run as commands, and q closes the graph.
+            explorer.searching = previous.searching;
+            explorer.search_before = previous.search_before;
+            explorer.search_origin = previous
+                .search_origin
+                .min(explorer.data.commits.len().saturating_sub(1));
             if previous.data.root == explorer.data.root {
                 // A commit's files never change; the working tree's may have.
                 explorer.files = previous.files;
@@ -1811,6 +1818,28 @@ mod tests {
         assert_eq!(limit, data::PAGE * 2);
         // The wheel moves the selection.
         overlay.scroll(-1);
+        assert_eq!(selected(&overlay), 0);
+
+        // A load that lands while a search is being typed leaves the search open: the next
+        // letters go on into the query, and Esc still returns to where the search began.
+        let OverlayOutcome::Request(Request::Load { generation, .. }) =
+            overlay.key(key(KeyCode::Char('r')))
+        else {
+            panic!("r reloads");
+        };
+        overlay.key(key(KeyCode::Char('/')));
+        for ch in "fix".chars() {
+            overlay.key(key(KeyCode::Char(ch)));
+        }
+        assert_eq!(selected(&overlay), 2);
+        overlay.apply(Response::Loaded {
+            generation,
+            result: Ok(Box::new(fixture())),
+        });
+        assert_ne!(overlay.key(key(KeyCode::Char('q'))), OverlayOutcome::Close);
+        assert_eq!(overlay.explorer.as_ref().unwrap().query, "fixq");
+        assert_ne!(overlay.key(key(KeyCode::Esc)), OverlayOutcome::Close);
+        assert_eq!(overlay.explorer.as_ref().unwrap().query, "");
         assert_eq!(selected(&overlay), 0);
     }
 

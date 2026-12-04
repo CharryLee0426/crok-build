@@ -847,7 +847,7 @@ pub(super) fn dispatch_task_result(result: TaskResult, app: &mut AppView) -> Vec
                 && state.dir == dir
                 && state.is_loading()
             {
-                state.finish(result.map(|data| *data));
+                state.finish(result);
             }
             vec![]
         }
