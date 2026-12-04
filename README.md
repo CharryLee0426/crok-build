@@ -297,6 +297,15 @@ cargo test -p xai-grok-config # per-crate tests
 cargo clippy -p <crate>       # lint config: clippy.toml at the repo root
 cargo fmt --all               # rustfmt.toml at the repo root
 swift test --package-path desktop/macOS   # desktop tests
+make check                    # the checks that need no build (what CI's "Checks" job runs)
+```
+
+The whole `xai-grok-shell` suite needs a larger test stack and a home of its own (some of its tests
+overflow the default 2 MiB stack in a debug build, and others read whatever the real `~/.crok` is
+signed in to):
+
+```sh
+RUST_MIN_STACK=67108864 GROK_HOME="$(mktemp -d)" cargo test -p xai-grok-shell --lib
 ```
 
 ## Continuous integration
