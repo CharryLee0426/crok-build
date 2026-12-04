@@ -37,7 +37,7 @@ esac
 shift
 functions=1
 web=1
-tree=head
+tree="head"
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --functions-only) web=0 ;;

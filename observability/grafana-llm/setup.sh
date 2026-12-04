@@ -119,7 +119,8 @@ EOF
         if [ "$opened" = 0 ] && command -v open >/dev/null 2>&1; then open "${line#  }" 2>/dev/null || true; opened=1; fi ;;
     esac
   done
-  gcx config check >/dev/null 2>&1 && ok "Signed in to $url as context $slug." || die "Sign-in did not finish."
+  gcx config check >/dev/null 2>&1 || die "Sign-in did not finish."
+  ok "Signed in to $url as context $slug."
 }
 
 # Discover the stack: id, slug, region, OTLP endpoint, traces datasource.
