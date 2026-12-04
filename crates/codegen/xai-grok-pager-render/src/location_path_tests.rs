@@ -4,7 +4,7 @@ use super::*;
 fn shorten_location_path_kerem_grok_home() {
     assert_eq!(
         shorten_location_path("~/.crok/worktrees/code-xai/dashboard-design").as_ref(),
-        "~/.g/w/code-xai/dashboard-design"
+        "~/.c/w/code-xai/dashboard-design"
     );
     assert_eq!(
         shorten_location_path("$CROK_HOME/worktrees/code-xai/dashboard-design").as_ref(),
