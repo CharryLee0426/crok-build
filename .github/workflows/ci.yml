@@ -1,7 +1,8 @@
 # Compiles every client before a pull request can merge into main: the crok TUI, Crok Desktop against
 # the macOS 26 and macOS 15 SDKs (the two release images), the iOS app and the Android app. A pull
 # request that bumps VERSION also needs that release's notes, since merging it releases that version
-# (release.yml).
+# (release.yml). "Checks" runs what needs no build: the scripts' lint and unit tests, generated files
+# against their sources, and the relay's types and offline checks.
 #
 # Branch protection (.github/rulesets/protect-main.json) requires one check, "All builds" (the last job),
 # so jobs can be added, renamed or split without touching the ruleset. See "Continuous integration" in
@@ -163,12 +164,40 @@ jobs:
         # notes in every language; an already released VERSION needs nothing.
         run: release/notes/check.sh --unreleased
 
+  checks:
+    name: Checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Scripts, generated files and the scripts' own tests
+        # shellcheck over the fork's shell scripts, its Python, the eval runner's and the observability
+        # tool's unit tests, and the desktop tutorial against the terminal's pages. `make check` locally.
+        run: .github/scripts/checks.sh
+
+      - name: Relay types and offline checks
+        # The web app and the Convex functions type-check, and the checks that need no deployment
+        # pass. The runner image's Node (20 or later, as relay/package.json asks) is enough.
+        working-directory: relay
+        run: |
+          node --version
+          npm ci --no-audit --no-fund
+          npx tsc --noEmit
+          npx tsc --noEmit -p convex
+          node scripts/markdown-check.mjs
+          node scripts/attachments-check.mjs
+          node scripts/functions-check.mjs
+
   # The one required check. It fails unless every job above succeeded, so a failed, skipped or
-  # cancelled job cannot pass for a green one.
+  # cancelled job cannot pass for a green one. `always()`, not `!cancelled()`: a job that is skipped
+  # satisfies a required check, so a run cancelled by hand would leave its commit mergeable.
   all-builds:
     name: All builds
-    if: ${{ !cancelled() }}
-    needs: [tui, desktop, ios, android, release-notes]
+    if: ${{ always() }}
+    needs: [tui, desktop, ios, android, release-notes, checks]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -179,9 +208,10 @@ jobs:
           IOS: ${{ needs.ios.result }}
           ANDROID: ${{ needs.android.result }}
           RELEASE_NOTES: ${{ needs.release-notes.result }}
+          CHECKS: ${{ needs.checks.result }}
         run: |
           status=0
-          for job in TUI DESKTOP IOS ANDROID RELEASE_NOTES; do
+          for job in TUI DESKTOP IOS ANDROID RELEASE_NOTES CHECKS; do
             echo "$job: ${!job}"
             [[ "${!job}" == success ]] || status=1
           done
