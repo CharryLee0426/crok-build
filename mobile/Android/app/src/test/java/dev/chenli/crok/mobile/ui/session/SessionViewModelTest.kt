@@ -16,6 +16,7 @@ import dev.chenli.crok.mobile.engine.CrokEngine
 import dev.chenli.crok.mobile.engine.RelayTransport
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.serialization.json.JsonElement
 import dev.chenli.crok.mobile.logic.BotCardKind
@@ -61,6 +62,12 @@ class SessionViewModelTest {
     /** The computer refuses config changes: `commands:get` says failed. */
     @Volatile private var refuseConfig = false
 
+    /**
+     * The relay accepts an answer and the computer never takes it: the request stays, and `commands:get` shows the
+     * command delivered until this completes, then failed.
+     */
+    @Volatile private var lostAnswer: CompletableDeferred<Unit>? = null
+
     /** `sessions:create` answers only once this completes (a slow network). */
     @Volatile private var holdCreate: CompletableDeferred<Unit>? = null
 
@@ -72,6 +79,11 @@ class SessionViewModelTest {
             name == "commands:get" && args["commandId"] == REFUSED -> flowOf(
                 Result.success(RelayJson.encodeToJsonElement(CommandDoc.serializer(), CommandDoc(REFUSED, "config", CommandStatus.FAILED, "The model is not available"))),
             )
+            name == "commands:get" && args["commandId"] == LOST -> flow {
+                emit(Result.success(RelayJson.encodeToJsonElement(CommandDoc.serializer(), CommandDoc(LOST, "answer", CommandStatus.DELIVERED))))
+                lostAnswer?.await()
+                emit(Result.success(RelayJson.encodeToJsonElement(CommandDoc.serializer(), CommandDoc(LOST, "answer", CommandStatus.FAILED, "No request is waiting"))))
+            }
             else -> demo.subscribe(name, args)
         }
 
@@ -79,6 +91,7 @@ class SessionViewModelTest {
             calls += name to args
             if (name == "sessions:create") holdCreate?.await()
             if (name == "commands:setConfig" && refuseConfig) return RelayJson.encodeToJsonElement(CommandRef.serializer(), CommandRef(REFUSED))
+            if (name == "commands:answer" && lostAnswer != null) return RelayJson.encodeToJsonElement(CommandRef.serializer(), CommandRef(LOST))
             return demo.mutation(name, args)
         }
     }
@@ -340,6 +353,39 @@ class SessionViewModelTest {
         assertEquals("Medium", vm.state.first { !it.changing.any }.setup!!.thinking!!.label)
     }
 
+    /** The regression: the card's buttons stayed disabled for good, although the request was still waiting. */
+    @Test
+    fun anAnswerTheComputerFailsCanBeGivenAgain() = onMain {
+        val lost = CompletableDeferred<Unit>()
+        lostAnswer = lost
+        val vm = SessionViewModel(engine, DemoData.WAITING_SESSION, drafts).collectState()
+        val request = vm.state.first { it.pending != null }.pending!!
+        val option = request.options.first().optionId
+
+        vm.answer(request.id, option)
+        vm.state.first { it.answering }
+        lost.complete(Unit)
+        val after = vm.state.first { !it.answering }
+        assertEquals(request.id, after.pending?.id)
+
+        // The buttons work again: a second tap sends a second answer (which this computer fails at once, too).
+        vm.answer(request.id, option)
+        while (calls.count { it.first == "commands:answer" } < 2) delay(10)
+        assertEquals(request.id, vm.state.first { !it.answering }.pending?.id)
+    }
+
+    @Test
+    fun anAnswerNobodyTakesCanBeGivenAgainAfterAWhile() = onMain {
+        lostAnswer = CompletableDeferred()
+        val vm = SessionViewModel(engine, DemoData.WAITING_SESSION, drafts, answerWaitMs = 300).collectState()
+        val request = vm.state.first { it.pending != null }.pending!!
+
+        vm.answer(request.id, request.options.first().optionId)
+        vm.state.first { it.answering }
+        val after = vm.state.first { !it.answering }
+        assertEquals(request.id, after.pending?.id)
+    }
+
     @Test
     fun anOlderCrokShowsTheModelDimmed() = onMain {
         // The Studio's crok publishes no list: the session's model, dimmed, and nothing to change.
@@ -363,5 +409,6 @@ class SessionViewModelTest {
 
     private companion object {
         const val REFUSED = "refused-config"
+        const val LOST = "lost-answer"
     }
 }

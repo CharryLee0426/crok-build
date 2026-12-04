@@ -348,6 +348,8 @@ class SessionViewModel(
     firstPromptClientId: String? = null,
     /** The composer's photos and files, kept per draft for as long as the app runs; null: no attaching (tests). */
     private val attachments: AttachmentDrafts? = null,
+    /** How long an answer the relay accepted waits for the computer to take it before the request can be answered again. */
+    private val answerWaitMs: Long = ANSWER_WAIT_MS,
 ) : ViewModel() {
     private val restoredSessionDocId: String? = saved?.get<String>(CREATED_KEY)
     private val docId = MutableStateFlow(initialSessionDocId ?: restoredSessionDocId)
@@ -837,7 +839,16 @@ class SessionViewModel(
         answering.value = interactionId
         viewModelScope.launch {
             try {
-                engine.commands.answer(id, interactionId, optionId, answers)
+                val commandId = engine.commands.answer(id, interactionId, optionId, answers)
+                // The card goes when the computer takes the answer (the request leaves the session). When the computer
+                // fails the command instead (its crok no longer waits on a request the relay still shows), or nothing
+                // happens for [answerWaitMs], the controls come back, so a request that is still there can be answered
+                // again instead of staying disabled for good. Quiet, like EXPIRED: mostly someone else was faster and
+                // the card is about to go.
+                withTimeoutOrNull(answerWaitMs) {
+                    engine.commands.get(commandId).mapNotNull { it.getOrNull() }.first { it.status == CommandStatus.FAILED }
+                }
+                answering.update { if (it == interactionId) null else it }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -870,5 +881,8 @@ class SessionViewModel(
 
         /** How long a done change waits for the session to show it before the pill reads the session again. */
         private const val CONFIG_SETTLE_MS = 3_000L
+
+        /** As on the iPhone: long enough for a computer that is there, short enough to try again. */
+        private const val ANSWER_WAIT_MS = 20_000L
     }
 }
