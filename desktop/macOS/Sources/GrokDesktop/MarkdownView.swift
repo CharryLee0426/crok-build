@@ -562,45 +562,71 @@ struct MarkdownCappedWidth: Layout {
     }
 }
 
+/// An image paragraph. A file on this Mac shows at once; an image at a web address shows as a
+/// placeholder until it is clicked, because fetching it tells its server that the text was read
+/// (see `MarkdownImageCache.showsUnasked`).
 private struct MarkdownImageView: View {
     let source: String
     let alt: String
-    @State private var local: NSImage?
+    @State private var shown: NSImage?
     @State private var failed = false
+    @State private var fetching = false
+    /// The web image the reader clicked, and how many times: a click after a failure tries again.
+    @State private var asked: String?
+    @State private var clicks = 0
+    @ObservedObject private var language = L10n.state
 
     private var url: URL? { MarkdownInlineBuilder.url(source) }
 
+    /// The address of a web image that is not showing yet: the next click fetches it.
+    private var awaited: URL? {
+        guard shown == nil, let url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
+        return url
+    }
+
     var body: some View {
+        let hint = awaited.map { L10n.t("image_load_hint", "Click to load this image from {host}", ["host": $0.host ?? $0.absoluteString]) }
         Group {
-            if let url, !url.isFileURL, ["http", "https"].contains(url.scheme ?? "") {
-                AsyncImage(url: url) { phase in
-                    switch phase {
-                    case .success(let image): image.resizable().scaledToFit()
-                    case .failure: placeholder
-                    default: ProgressView().frame(height: 80)
-                    }
-                }
-            } else if let local {
-                Image(nsImage: local).resizable().scaledToFit()
+            if let shown {
+                Image(nsImage: shown).resizable().scaledToFit()
+            } else if fetching {
+                ProgressView().frame(height: 80)
             } else {
                 placeholder
             }
         }
         .frame(maxWidth: 560, maxHeight: 420)
         .clipShape(RoundedRectangle(cornerRadius: 8))
-        .onTapGesture { if let url { NSWorkspace.shared.open(url) } }
-        .help(alt.isEmpty ? source : alt)
+        .onTapGesture {
+            guard let url else { return }
+            if awaited != nil { asked = source; clicks += 1 } else { NSWorkspace.shared.open(url) }
+        }
+        .help(hint ?? (alt.isEmpty ? source : alt))
         .accessibilityLabel(alt.isEmpty ? "Image" : alt)
+        .accessibilityHint(hint ?? "")
         .frame(maxWidth: .infinity)
-        .task(id: source) {
-            guard let url, url.isFileURL else { return }
-            let image = await Task.detached(priority: .utility) { NSImage(contentsOf: url) }.value
-            local = image; failed = image == nil
+        .task(id: "\(asked == source ? clicks : 0)|\(source)") {
+            guard let url else { return }
+            let image: NSImage?
+            if url.isFileURL {
+                fetching = false
+                image = await Task.detached(priority: .utility) { NSImage(contentsOf: url) }.value
+            } else if asked == source {
+                fetching = true
+                image = await MarkdownImageCache.shared.fetch(url)
+                fetching = false
+            } else {
+                // One the reader asked for earlier is kept, and shows again without a request.
+                shown = MarkdownImageCache.shared.image(for: url); failed = false; fetching = false
+                return
+            }
+            guard !Task.isCancelled else { return }
+            shown = image; failed = image == nil
         }
     }
 
     private var placeholder: some View {
-        Label(alt.isEmpty ? source : alt, systemImage: failed ? "photo.badge.exclamationmark" : "photo")
+        Label(alt.isEmpty ? source : alt, systemImage: failed ? "photo.badge.exclamationmark" : awaited != nil ? "photo.badge.arrow.down" : "photo")
             .font(.system(size: 13)).foregroundStyle(Theme.muted).padding(10)
             .background(Theme.codeBackground, in: RoundedRectangle(cornerRadius: 8))
     }

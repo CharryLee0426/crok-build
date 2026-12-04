@@ -187,6 +187,10 @@ extension L10n {
         // A reply's image link, previewed on hover
         "open_in_preview": "Open in Preview",
         "image_preview_missing": "No image at this path",
+        // An image at a web address, which is fetched only when clicked
+        "image_load_hint": "Click to load this image from {host}",
+        // A crok command the app ran took longer than it is given
+        "cli_timed_out": "crok {command} did not finish within {seconds} seconds and was stopped.",
         // Window toolbar
         "dismiss": "Dismiss",
         "reveal_in_finder": "Reveal in Finder",
@@ -506,6 +510,10 @@ extension L10n {
         // A reply's image link, previewed on hover
         "open_in_preview": "在“预览”中打开",
         "image_preview_missing": "此路径下没有图像",
+        // An image at a web address, which is fetched only when clicked
+        "image_load_hint": "点按以从 {host} 载入此图像",
+        // A crok command the app ran took longer than it is given
+        "cli_timed_out": "crok {command} 未在 {seconds} 秒内完成，已被停止。",
         // Window toolbar
         "dismiss": "关闭",
         "reveal_in_finder": "在访达中显示",
@@ -825,6 +833,10 @@ extension L10n {
         // A reply's image link, previewed on hover
         "open_in_preview": "プレビューで開く",
         "image_preview_missing": "このパスに画像がありません",
+        // An image at a web address, which is fetched only when clicked
+        "image_load_hint": "クリックすると {host} からこの画像を読み込みます",
+        // A crok command the app ran took longer than it is given
+        "cli_timed_out": "crok {command} が {seconds} 秒以内に完了しなかったため、停止しました。",
         // Window toolbar
         "dismiss": "閉じる",
         "reveal_in_finder": "Finderに表示",
@@ -1144,6 +1156,10 @@ extension L10n {
         // A reply's image link, previewed on hover
         "open_in_preview": "Abrir en Vista Previa",
         "image_preview_missing": "No hay ninguna imagen en esta ruta",
+        // An image at a web address, which is fetched only when clicked
+        "image_load_hint": "Haz clic para cargar esta imagen desde {host}",
+        // A crok command the app ran took longer than it is given
+        "cli_timed_out": "crok {command} no terminó en {seconds} segundos y se detuvo.",
         // Window toolbar
         "dismiss": "Descartar",
         "reveal_in_finder": "Mostrar en el Finder",
@@ -1463,6 +1479,10 @@ extension L10n {
         // A reply's image link, previewed on hover
         "open_in_preview": "Ouvrir dans Aperçu",
         "image_preview_missing": "Aucune image à cet emplacement",
+        // An image at a web address, which is fetched only when clicked
+        "image_load_hint": "Cliquez pour charger cette image depuis {host}",
+        // A crok command the app ran took longer than it is given
+        "cli_timed_out": "crok {command} ne s'est pas terminé en {seconds} secondes et a été arrêté.",
         // Window toolbar
         "dismiss": "Fermer",
         "reveal_in_finder": "Afficher dans le Finder",
@@ -1782,6 +1802,10 @@ extension L10n {
         // A reply's image link, previewed on hover
         "open_in_preview": "In Vorschau öffnen",
         "image_preview_missing": "Unter diesem Pfad ist kein Bild",
+        // An image at a web address, which is fetched only when clicked
+        "image_load_hint": "Klicke, um dieses Bild von {host} zu laden",
+        // A crok command the app ran took longer than it is given
+        "cli_timed_out": "crok {command} wurde nicht innerhalb von {seconds} Sekunden fertig und wurde beendet.",
         // Window toolbar
         "dismiss": "Schließen",
         "reveal_in_finder": "Im Finder zeigen",
