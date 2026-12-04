@@ -252,8 +252,26 @@ class AuthControllerTest {
         val auth = AuthController(store, factory, backgroundScope, " ") { testScheduler.currentTime }
         auth.restore()
         auth.startSignIn(device)
-        assertTrue((auth.state.value as AuthState.SignedOut).error is SignInError.Other)
+        assertEquals(AuthState.SignedOut(SignInError.NoRelay), auth.state.value)
         assertEquals(0, api.started)
+    }
+
+    /** What the Welcome screen says comes from the app's strings: a reason by kind, or the error's own words, never a class name. */
+    @Test
+    fun aSignInThatFailsSaysWhyWithoutEnglishOfItsOwn() = runTest {
+        val auth = controller()
+        auth.restore()
+        auth.startSignIn(device)
+        runCurrent()
+        api.polls += { approved.copy(refreshToken = null) }
+        advanceTimeBy(2_100)
+        assertEquals(AuthState.SignedOut(SignInError.NoToken), auth.state.value)
+
+        auth.startSignIn(device)
+        runCurrent()
+        api.polls += { throw IllegalStateException() }
+        advanceTimeBy(2_100)
+        assertEquals("no words: the screen says “unknown error”", AuthState.SignedOut(SignInError.Other("")), auth.state.value)
     }
 
     @Test

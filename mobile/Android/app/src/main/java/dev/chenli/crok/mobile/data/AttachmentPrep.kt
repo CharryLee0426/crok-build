@@ -65,24 +65,39 @@ class AttachmentPreparer(private val context: Context) {
     }
 
     suspend fun prepare(pick: AttachmentPick, index: Int, at: LocalDateTime): PrepOutcome = withContext(Dispatchers.IO) {
-        try {
-            val (displayName, knownSize) = describe(pick.uri)
-            val fallbackName = displayName ?: pick.uri.lastPathSegment?.substringAfterLast('/') ?: "file"
-            val mime = AttachmentRules.mimeFor(fallbackName, resolver.getType(pick.uri))
-            if (knownSize != null && knownSize > AttachmentRules.MAX_FILE_BYTES && !AttachmentRules.isImageType(mime)) {
-                return@withContext PrepOutcome.TooBig
-            }
-            val dir = File(outboxDir(), UUID.randomUUID().toString()).apply { mkdirs() }
-            // SVG is an image type no model reads and Android cannot decode: it goes as a file.
-            if (AttachmentRules.isImageType(mime) && mime != "image/svg+xml") {
-                prepareImage(pick, index, at, displayName, knownSize, mime, dir)?.let { return@withContext it }
-            }
-            prepareFile(pick.uri, fallbackName, knownSize, mime, dir)
+        val outcome = try {
+            read(pick, index, at)
         } catch (e: OutOfMemoryError) {
             PrepOutcome.Failed(e.message)
         } catch (e: Exception) {
             PrepOutcome.Failed(e.message)
         }
+        // A camera capture was only the way in: what is uploaded is the copy in the outbox. A failed one stays for a retry.
+        if (outcome !is PrepOutcome.Failed) captureFile(pick.uri)?.delete()
+        outcome
+    }
+
+    private fun read(pick: AttachmentPick, index: Int, at: LocalDateTime): PrepOutcome {
+        val (displayName, knownSize) = describe(pick.uri)
+        val fallbackName = displayName ?: pick.uri.lastPathSegment?.substringAfterLast('/') ?: "file"
+        val mime = AttachmentRules.mimeFor(fallbackName, resolver.getType(pick.uri))
+        if (knownSize != null && knownSize > AttachmentRules.MAX_FILE_BYTES && !AttachmentRules.isImageType(mime)) {
+            return PrepOutcome.TooBig
+        }
+        val dir = File(outboxDir(), UUID.randomUUID().toString()).apply { mkdirs() }
+        // SVG is an image type no model reads and Android cannot decode: it goes as a file.
+        if (AttachmentRules.isImageType(mime) && mime != "image/svg+xml") {
+            prepareImage(pick, index, at, displayName, knownSize, mime, dir)?.let { return it }
+        }
+        return prepareFile(pick.uri, fallbackName, knownSize, mime, dir)
+    }
+
+    /** The file behind a camera capture's address (the FileProvider's `camera` path), or null for any other pick. */
+    private fun captureFile(uri: Uri): File? {
+        if (uri.scheme != ContentResolver.SCHEME_CONTENT || uri.authority != RelayFiles.authority(context)) return null
+        val segments = uri.pathSegments
+        if (segments.size != 2 || segments[0] != RelayFiles.CAMERA_DIR) return null
+        return File(File(context.cacheDir, RelayFiles.CAMERA_DIR), segments[1])
     }
 
     /** The pick's name and size as its provider says, when it does. */

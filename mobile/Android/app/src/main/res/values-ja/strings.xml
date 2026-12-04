@@ -10,6 +10,7 @@
     <string name="action_undo">元に戻す</string>
     <string name="copied">コピーしました</string>
     <string name="error_generic">問題が発生しました：%1$s</string>
+    <string name="error_unknown">不明なエラー</string>
     <string name="error_network">サーバーに接続できません。接続を確認してもう一度お試しください。</string>
 
     <!-- Welcome (signed out) -->
@@ -23,6 +24,8 @@
     <string name="signin_error_revoked">このスマホは別のデバイスからサインアウトされました。</string>
     <string name="signin_error_not_configured">このサーバーはまだデバイスのサインインに対応していません。</string>
     <string name="signin_error_relay_changed">このビルドは別のリレーを使います。もう一度サインインしてください。</string>
+    <string name="signin_error_no_relay">このビルドにはリレーのアドレスがありません。</string>
+    <string name="signin_error_no_token">サーバーはサインインを承認しましたが、トークンを返しませんでした。</string>
     <string name="signin_no_browser">サインインページを開けるブラウザがありません。任意のデバイスで %1$s を開き、コードを入力してください。</string>
 
     <!-- Waiting for approval -->
@@ -139,6 +142,7 @@
     <string name="info_session_id">セッション ID</string>
     <string name="info_refreshing">%1$s に最新の数値を問い合わせています…</string>
     <string name="info_refresh_failed">最新の数値を取得できませんでした：%1$s</string>
+    <string name="info_refresh_timed_out">%1$s から時間内に応答がありませんでした。</string>
     <string name="info_offline_note">コンピュータはオフラインです。リレーが最後に受け取った数値です。</string>
     <string name="info_not_open_note">%1$s では今このセッションは開かれていません。最後に送られた数値です。</string>
     <string name="info_remove">リレーから削除</string>

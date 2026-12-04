@@ -39,6 +39,15 @@ class ComposerCommandsTest {
     }
 
     @Test
+    fun aCommandTheSessionListsTwiceShowsOnce() {
+        // A skill and a workflow of one name: the list's rows are keyed by name, and two rows of one key crash it.
+        val twice = session + SlashCommand("compact", "Another compact") + SlashCommand("review-pr", "Again")
+        val all = ComposerCommands.suggestions("", menuOpen = true, local, twice)!!
+        assertEquals(listOf("new", "model", "think", "stop", "info", "compact", "review-pr"), all.map { it.name })
+        assertEquals("the first one listed stays", "Summarize", all.first { it.name == "compact" }.description)
+    }
+
+    @Test
     fun slashOpensTheListAndTypingFiltersIt() {
         assertNull(ComposerCommands.suggestions("", menuOpen = false, local, session))
         assertEquals(listOf("model"), ComposerCommands.suggestions("/mo", menuOpen = false, local, session)!!.map { it.name })

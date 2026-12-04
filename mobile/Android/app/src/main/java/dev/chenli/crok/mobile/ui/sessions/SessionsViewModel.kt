@@ -89,6 +89,8 @@ data class SessionsUiState(
 
 sealed interface SessionsEvent {
     data class Archived(val sessionDocId: String) : SessionsEvent
+
+    /** [message], here and in [RefreshFailed]: the relay's own words; blank when the error came without any. */
     data class Failed(val message: String) : SessionsEvent
 
     /** Refresh found no computer online: the list keeps what they listed last. */
@@ -104,7 +106,7 @@ internal fun CoroutineScope.refreshSessions(engine: CrokEngine, events: Channel<
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            events.trySend(SessionsEvent.RefreshFailed(e.message ?: e.javaClass.simpleName))
+            events.trySend(SessionsEvent.RefreshFailed(e.message.orEmpty()))
         }
     }
 }
@@ -204,7 +206,7 @@ class SessionsViewModel(private val engine: CrokEngine, computers: StateFlow<Com
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _events.trySend(SessionsEvent.Failed(e.message ?: e.javaClass.simpleName))
+                _events.trySend(SessionsEvent.Failed(e.message.orEmpty()))
             }
         }
     }

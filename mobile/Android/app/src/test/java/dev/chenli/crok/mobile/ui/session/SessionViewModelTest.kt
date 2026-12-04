@@ -23,12 +23,14 @@ import dev.chenli.crok.mobile.logic.BotCardProblem
 import dev.chenli.crok.mobile.logic.Tick
 import dev.chenli.crok.mobile.logic.TranscriptItem
 import java.util.concurrent.Executors
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -59,6 +61,9 @@ class SessionViewModelTest {
     /** The computer refuses config changes: `commands:get` says failed. */
     @Volatile private var refuseConfig = false
 
+    /** `sessions:create` answers only once this completes (a slow network). */
+    @Volatile private var holdCreate: CompletableDeferred<Unit>? = null
+
     /** The demo relay, recording mutations, and older or refusing when a test asks. */
     private val transport = object : RelayTransport by demo {
         override fun subscribe(name: String, args: Map<String, Any?>): Flow<Result<JsonElement>> = when {
@@ -72,6 +77,7 @@ class SessionViewModelTest {
 
         override suspend fun mutation(name: String, args: Map<String, Any?>): JsonElement {
             calls += name to args
+            if (name == "sessions:create") holdCreate?.await()
             if (name == "commands:setConfig" && refuseConfig) return RelayJson.encodeToJsonElement(CommandRef.serializer(), CommandRef(REFUSED))
             return demo.mutation(name, args)
         }
@@ -119,6 +125,29 @@ class SessionViewModelTest {
         assertEquals("", vm.draft)
         val command = engine.commands.forSession(vm.sessionDocId!!).first().getOrThrow().single()
         assertEquals(CommandType.CREATE, command.type)
+    }
+
+    @Test
+    fun aPromptSentWhileTheSessionIsBeingMadeGoesToThatSession() = onMain {
+        val hold = CompletableDeferred<Unit>()
+        holdCreate = hold
+        val vm = SessionViewModel(engine, null, drafts, newSession = target).collectState()
+        vm.state.first { it.newSession != null }
+        vm.updateDraft("Fix the footer links")
+        vm.send()
+        // The second prompt goes before `sessions:create` has answered the first.
+        vm.updateDraft("And the header")
+        vm.send()
+        while (calls.none { it.first == "sessions:create" }) delay(10)
+        assertNull(vm.sessionDocId)
+        hold.complete(Unit)
+        while (calls.count { it.first == "sessions:create" || it.first == "commands:sendPrompt" } < 2) delay(10)
+        assertEquals("one session", 1, calls.count { it.first == "sessions:create" })
+        val sent = calls.single { it.first == "commands:sendPrompt" }.second
+        assertEquals("And the header", sent["text"])
+        assertEquals("the second prompt goes to the session the first made", vm.sessionDocId, sent["sessionDocId"])
+        val prompts = engine.commands.forSession(vm.sessionDocId!!).first { it.getOrNull()?.size == 2 }.getOrThrow()
+        assertEquals(setOf(CommandType.CREATE, CommandType.PROMPT), prompts.map { it.type }.toSet())
     }
 
     @Test

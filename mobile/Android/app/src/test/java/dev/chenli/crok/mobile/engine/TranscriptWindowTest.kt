@@ -98,6 +98,23 @@ class TranscriptWindowTest {
     }
 
     @Test
+    fun aSplitOfTheLiveEndKeepsTheOlderItemsReachable() = windowTest {
+        add(100)
+        val window = window() // 61…100 loaded, 1…60 still on the relay
+        add(45) // 85 in the live end: it splits
+        advanceUntilIdle()
+        assertEquals(
+            listOf(TranscriptRange(afterSeq = 105, limit = 200), TranscriptRange(afterSeq = 60, throughSeq = 105, limit = 200)),
+            window.ranges,
+        )
+        assertFalse("the part split off does not say where the session begins", window.state.value.historyComplete)
+        window.loadMore()
+        advanceUntilIdle()
+        assertEquals((1L..145L).toList(), window.seqs)
+        assertTrue(window.state.value.historyComplete)
+    }
+
+    @Test
     fun theLiveEndSplitsWhenItHoldsTooMuchText() = windowTest {
         val long = "x".repeat(30_000)
         add(4, text = long)

@@ -186,7 +186,9 @@ class TranscriptWindow(
             Role.Fixed, Role.Older -> when {
                 // The computer replaced the transcript (a resync): its old items are gone.
                 hadEvents && chunk.events.isEmpty() -> restart()
-                part === parts.last() -> hasOlder = chunk.more
+                // Only an older part reaches below everything loaded. A part split off the live end has a lower bound,
+                // so its `more` says nothing about what lies below it.
+                part.role == Role.Older && part === parts.last() -> hasOlder = chunk.more
             }
         }
     }

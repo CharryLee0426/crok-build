@@ -98,6 +98,7 @@ import dev.chenli.crok.mobile.logic.TranscriptItem
 import dev.chenli.crok.mobile.ui.common.CrokIcons
 import dev.chenli.crok.mobile.ui.common.WorkingDots
 import dev.chenli.crok.mobile.ui.common.connectionText
+import dev.chenli.crok.mobile.ui.common.errorWords
 import dev.chenli.crok.mobile.ui.theme.CrokTheme
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
@@ -169,8 +170,8 @@ fun SessionScreen(
     LaunchedEffect(viewModel) {
         viewModel.events.collect { event ->
             when (event) {
-                is SessionEvent.StopFailed -> snackbar.showSnackbar(resources.getString(R.string.stop_failed, event.message))
-                is SessionEvent.AnswerFailed -> snackbar.showSnackbar(resources.getString(R.string.error_generic, event.message))
+                is SessionEvent.StopFailed -> snackbar.showSnackbar(resources.getString(R.string.stop_failed, resources.errorWords(event.message)))
+                is SessionEvent.AnswerFailed -> snackbar.showSnackbar(resources.getString(R.string.error_generic, resources.errorWords(event.message)))
                 SessionEvent.ShowInfo -> showInfo = true
                 is SessionEvent.NewSession -> onNewSession(event.target, event.prompt)
                 SessionEvent.NewSessionUnavailable -> snackbar.showSnackbar(resources.getString(R.string.new_session_unavailable))

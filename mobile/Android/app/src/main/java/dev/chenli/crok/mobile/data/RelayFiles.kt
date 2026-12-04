@@ -16,6 +16,8 @@ import kotlin.coroutines.coroutineContext
 import kotlin.math.max
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
@@ -31,7 +33,24 @@ object RelayFiles {
     private const val BUFFER = 64 * 1024
     private val safeKey = Regex("^[A-Za-z0-9_-]{1,100}$")
 
+    /** Camera captures on their way into the composer, and the copies handed to other apps (res/xml/file_paths.xml). */
+    const val CAMERA_DIR = "camera"
+    const val SHARED_DIR = "shared"
+
     fun cacheDir(context: Context): File = File(context.cacheDir, DIR).apply { mkdirs() }
+
+    /** The FileProvider's authority (AndroidManifest.xml). */
+    fun authority(context: Context): String = "${context.packageName}.files"
+
+    /**
+     * Signing out: the account's photos and files leave the phone, from memory (the decoded pictures) and from the
+     * cache (the relay's copies, uploads being prepared, camera captures, the copies handed to other apps). It deletes
+     * files, so it is called off the main thread.
+     */
+    fun clear(context: Context) {
+        memory.evictAll()
+        for (name in listOf(DIR, AttachmentPreparer.OUTBOX, CAMERA_DIR, SHARED_DIR)) File(context.cacheDir, name).deleteRecursively()
+    }
 
     private fun fileFor(context: Context, key: String): File {
         val name = if (safeKey.matches(key)) key else sha1(key)
@@ -65,14 +84,36 @@ object RelayFiles {
     suspend fun fetch(context: Context, ref: FileRef, onProgress: (Float) -> Unit = {}): File? = withContext(Dispatchers.IO) {
         if (ref.url.startsWith("file:")) return@withContext runCatching { File(URI(ref.url)) }.getOrNull()?.takeIf { it.isFile }
         cached(context, ref.cacheKey)?.let { return@withContext it }
-        val target = fileFor(context, ref.cacheKey)
-        when {
-            ref.url.startsWith("demo:") -> DemoMedia.bytes(ref.url)?.let { bytes ->
-                target.writeBytes(bytes)
-                target
+        // One at a time per file: two downloads of it would write the same `.part`, and the first to finish would hand
+        // out a file the other is still writing. Whoever waited finds the cached copy.
+        oneAtATime(ref.cacheKey) {
+            cached(context, ref.cacheKey)?.let { return@oneAtATime it }
+            val target = fileFor(context, ref.cacheKey)
+            when {
+                ref.url.startsWith("demo:") -> DemoMedia.bytes(ref.url)?.let { bytes ->
+                    target.writeBytes(bytes)
+                    target
+                }
+                ref.url.startsWith("https:") || ref.url.startsWith("http:") -> runCatching { download(ref.url, target, onProgress) }.getOrNull()
+                else -> null
             }
-            ref.url.startsWith("https:") || ref.url.startsWith("http:") -> runCatching { download(ref.url, target, onProgress) }.getOrNull()
-            else -> null
+        }
+    }
+
+    /** A file being fetched, and how many callers hold or wait for it (the entry goes with the last one). */
+    private class Fetching {
+        val lock = Mutex()
+        var callers = 0
+    }
+
+    private val fetching = HashMap<String, Fetching>()
+
+    private suspend fun <T> oneAtATime(key: String, block: suspend () -> T): T {
+        val entry = synchronized(fetching) { fetching.getOrPut(key) { Fetching() }.also { it.callers++ } }
+        try {
+            return entry.lock.withLock { block() }
+        } finally {
+            synchronized(fetching) { if (--entry.callers == 0) fetching.remove(key) }
         }
     }
 

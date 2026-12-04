@@ -10,6 +10,7 @@
     <string name="action_undo">Annuler</string>
     <string name="copied">Copié</string>
     <string name="error_generic">Un problème est survenu : %1$s</string>
+    <string name="error_unknown">erreur inconnue</string>
     <string name="error_network">Impossible de joindre le serveur. Vérifiez la connexion et réessayez.</string>
 
     <!-- Welcome (signed out) -->
@@ -23,6 +24,8 @@
     <string name="signin_error_revoked">Ce téléphone a été déconnecté depuis un autre appareil.</string>
     <string name="signin_error_not_configured">Le serveur n’est pas encore configuré pour la connexion des appareils.</string>
     <string name="signin_error_relay_changed">Cette version utilise un autre relais. Reconnectez-vous.</string>
+    <string name="signin_error_no_relay">Cette version n’a pas d’adresse de relais.</string>
+    <string name="signin_error_no_token">Le serveur a approuvé la connexion sans fournir de jeton.</string>
     <string name="signin_no_browser">Aucun navigateur ne peut ouvrir la page de connexion. Ouvrez %1$s sur n’importe quel appareil et saisissez le code.</string>
 
     <!-- Waiting for approval -->
@@ -143,6 +146,7 @@
     <string name="info_session_id">ID de session</string>
     <string name="info_refreshing">Demande de chiffres à jour à %1$s…</string>
     <string name="info_refresh_failed">Impossible d’obtenir des chiffres à jour : %1$s</string>
+    <string name="info_refresh_timed_out">%1$s n’a pas répondu à temps.</string>
     <string name="info_offline_note">L’ordinateur est hors ligne. Voici les derniers chiffres vus par le relais.</string>
     <string name="info_not_open_note">Pas ouverte sur %1$s en ce moment : voici les derniers chiffres envoyés.</string>
     <string name="info_remove">Retirer du relais</string>

@@ -49,6 +49,7 @@ import dev.chenli.crok.mobile.ui.common.IconBadge
 import dev.chenli.crok.mobile.ui.common.InfoLine
 import dev.chenli.crok.mobile.ui.common.Section
 import dev.chenli.crok.mobile.ui.common.SectionRow
+import dev.chenli.crok.mobile.ui.common.errorWords
 import dev.chenli.crok.mobile.ui.common.rememberFormatter
 import dev.chenli.crok.mobile.ui.theme.CrokTheme
 import kotlinx.coroutines.CancellationException
@@ -98,7 +99,7 @@ class DevicesViewModel(private val engine: CrokEngine) : ViewModel() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _events.trySend(DevicesEvent.Failed(e.message ?: e.javaClass.simpleName))
+                _events.trySend(DevicesEvent.Failed(e.message.orEmpty()))
             }
         }
     }
@@ -120,7 +121,7 @@ fun DevicesScreen(viewModel: DevicesViewModel, actions: DevicesActions) {
         viewModel.events.collect { event ->
             val message = when (event) {
                 is DevicesEvent.SignedOut -> resources.getQuantityString(R.plurals.devices_signed_out, event.count, event.count)
-                is DevicesEvent.Failed -> resources.getString(R.string.devices_failed, event.message)
+                is DevicesEvent.Failed -> resources.getString(R.string.devices_failed, resources.errorWords(event.message))
             }
             snackbar.showSnackbar(message)
         }

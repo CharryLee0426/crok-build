@@ -74,7 +74,7 @@ class O11yPageViewModel(
             result.fold(
                 onSuccess = { Answer(it) },
                 onFailure = { error ->
-                    val text = error.message ?: error.javaClass.simpleName
+                    val text = error.message.orEmpty()
                     before.copy(error = text, missing = text.contains("Could not find"))
                 },
             )

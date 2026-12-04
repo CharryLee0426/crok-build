@@ -61,6 +61,7 @@ import dev.chenli.crok.mobile.logic.SessionOrder
 import dev.chenli.crok.mobile.ui.common.CrokIcons
 import dev.chenli.crok.mobile.ui.common.GlassScaffold
 import dev.chenli.crok.mobile.ui.common.connectionText
+import dev.chenli.crok.mobile.ui.common.errorWords
 import dev.chenli.crok.mobile.ui.common.glassBarColors
 import dev.chenli.crok.mobile.ui.session.NewSessionTarget
 import dev.chenli.crok.mobile.ui.theme.CrokTheme
@@ -182,7 +183,7 @@ class ProjectViewModel(private val engine: CrokEngine, private val projectKey: S
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _events.trySend(SessionsEvent.Failed(e.message ?: e.javaClass.simpleName))
+                _events.trySend(SessionsEvent.Failed(e.message.orEmpty()))
             }
         }
     }
@@ -224,9 +225,9 @@ fun ProjectScreen(
                     )
                     if (result == SnackbarResult.ActionPerformed) viewModel.unarchive(event.sessionDocId)
                 }
-                is SessionsEvent.Failed -> snackbar.showSnackbar(resources.getString(R.string.sessions_action_failed, event.message))
+                is SessionsEvent.Failed -> snackbar.showSnackbar(resources.getString(R.string.sessions_action_failed, resources.errorWords(event.message)))
                 SessionsEvent.NoneOnline -> snackbar.showSnackbar(resources.getString(R.string.sessions_refresh_none_online))
-                is SessionsEvent.RefreshFailed -> snackbar.showSnackbar(resources.getString(R.string.error_generic, event.message))
+                is SessionsEvent.RefreshFailed -> snackbar.showSnackbar(resources.getString(R.string.error_generic, resources.errorWords(event.message)))
             }
         }
     }

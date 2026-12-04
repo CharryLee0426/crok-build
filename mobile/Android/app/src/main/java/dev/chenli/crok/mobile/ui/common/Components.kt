@@ -1,5 +1,6 @@
 package dev.chenli.crok.mobile.ui.common
 
+import android.content.res.Resources
 import android.graphics.BitmapFactory
 import android.util.LruCache
 import androidx.compose.animation.AnimatedContent
@@ -45,6 +46,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -63,6 +65,15 @@ import java.net.URL
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+
+/**
+ * What went wrong, for the `%1$s` of a "Couldn’t …: %1$s" message: the relay's or the system's own words, or "unknown
+ * error" in the app's language when the error came without any (never a class name).
+ */
+fun Resources.errorWords(message: String?): String = message?.takeIf { it.isNotBlank() } ?: getString(R.string.error_unknown)
+
+@Composable
+fun errorWords(message: String?): String = LocalResources.current.errorWords(message)
 
 /** A circle with initials and a stable colour (projects, devices, people without a picture). */
 @Composable

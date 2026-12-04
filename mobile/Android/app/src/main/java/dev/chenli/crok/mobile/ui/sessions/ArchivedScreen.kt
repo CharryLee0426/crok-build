@@ -41,6 +41,7 @@ import dev.chenli.crok.mobile.engine.CrokEngine
 import dev.chenli.crok.mobile.ui.common.CrokIcons
 import dev.chenli.crok.mobile.ui.common.GlassScaffold
 import dev.chenli.crok.mobile.ui.common.IconBadge
+import dev.chenli.crok.mobile.ui.common.errorWords
 import dev.chenli.crok.mobile.ui.common.glassBarColors
 import dev.chenli.crok.mobile.ui.theme.CrokTheme
 import kotlinx.coroutines.channels.Channel
@@ -75,7 +76,7 @@ class ArchivedViewModel(private val engine: CrokEngine, private val deviceId: St
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _events.trySend(SessionsEvent.Failed(e.message ?: e.javaClass.simpleName))
+                _events.trySend(SessionsEvent.Failed(e.message.orEmpty()))
             }
         }
     }
@@ -88,7 +89,7 @@ fun ArchivedScreen(viewModel: ArchivedViewModel, onBack: () -> Unit, onOpen: (Se
     val resources = LocalResources.current
     LaunchedEffect(viewModel) {
         viewModel.events.collect { event ->
-            if (event is SessionsEvent.Failed) snackbar.showSnackbar(resources.getString(R.string.sessions_action_failed, event.message))
+            if (event is SessionsEvent.Failed) snackbar.showSnackbar(resources.getString(R.string.sessions_action_failed, resources.errorWords(event.message)))
         }
     }
     ArchivedContent(state, onBack, TopicActions(onOpen = onOpen, onToggleArchive = viewModel::unarchive), snackbar)
