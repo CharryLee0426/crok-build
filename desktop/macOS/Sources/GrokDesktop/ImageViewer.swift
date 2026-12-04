@@ -283,8 +283,15 @@ struct ImageViewerOverlay: View {
         if let image, !Task.isCancelled { loaded = [item.id: image] }
     }
 
+    /// The image's own pixels. A bitmap says them itself. An image made from a `CGImage` (every
+    /// file the transcript decodes) is asked for that image: its representation reports the
+    /// pixels of a snapshot at the screen's scale instead, twice the image's on a Retina display.
     static func pixelSize(_ image: NSImage) -> CGSize? {
+        if let bitmap = image.representations.first as? NSBitmapImageRep, bitmap.pixelsWide > 0, bitmap.pixelsHigh > 0 {
+            return CGSize(width: bitmap.pixelsWide, height: bitmap.pixelsHigh)
+        }
         guard let rep = image.representations.first, rep.pixelsWide > 0, rep.pixelsHigh > 0 else { return image.size.width > 0 ? image.size : nil }
+        if let whole = image.cgImage(forProposedRect: nil, context: nil, hints: nil) { return CGSize(width: whole.width, height: whole.height) }
         return CGSize(width: rep.pixelsWide, height: rep.pixelsHigh)
     }
 }

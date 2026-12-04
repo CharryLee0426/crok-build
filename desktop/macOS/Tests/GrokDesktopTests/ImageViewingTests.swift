@@ -255,6 +255,8 @@ final class ImageViewingTests: XCTestCase {
         try SidePanelAndAttachmentTests.png(width: 200, height: 100).write(to: file)
         let local = await ImageViewerActions.image(at: file)
         XCTAssertEqual(local?.size, CGSize(width: 200, height: 100))
+        // Its own pixels, not those of a snapshot at the screen's scale (twice as many on a Retina display).
+        XCTAssertEqual(local.flatMap(ImageViewerOverlay.pixelSize), CGSize(width: 200, height: 100))
         let inline = try XCTUnwrap(URL(string: "data:image/png;base64," + SidePanelAndAttachmentTests.png(width: 6, height: 4).base64EncodedString()))
         let decoded = await ImageViewerActions.image(at: inline)
         XCTAssertEqual(decoded.flatMap(ImageViewerOverlay.pixelSize), CGSize(width: 6, height: 4))
