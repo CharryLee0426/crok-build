@@ -16,7 +16,9 @@ Both modes check that:
   - en.md names every --expect file, so the notes cover each file the release carries;
   - each ** opens and closes bold text where GitHub sees it (bold next to CJK punctuation is the usual trap);
   - no bare URL runs into the text after it (GitHub links everything up to the next space);
-  - only known placeholders are used, and when writing, all of them are filled.
+  - only known placeholders are used, and when writing, all of them are filled;
+  - the joined body fits a GitHub release (MAX_BODY characters): a longer one is refused when the release
+    is created, after everything was built.
 """
 import argparse
 import pathlib
@@ -42,6 +44,10 @@ PLACEHOLDERS = {
     "XCODE26": "the Xcode that built the macOS 26 SDK image and the iOS app",
     "XCODE15": "the Xcode that built the macOS 15 SDK image",
 }
+# GitHub refuses a release body over 125,000 characters. Checked with room to spare, and in --check
+# with an allowance for what is only known at release time (the checksums and the filled placeholders).
+MAX_BODY = 120_000
+CHECK_ALLOWANCE = 1_500
 PLACEHOLDER = re.compile(r"\{\{([^{}]*)\}\}")
 CODE_SPAN = re.compile(r"`([^`]+)`")
 BOLD = re.compile(r"(?<!\*)\*\*(?!\*)")
@@ -123,6 +129,25 @@ def fill(text, values, problems, where, check_only):
     return PLACEHOLDER.sub(replace, text)
 
 
+def join_body(texts, checksums):
+    """The release body: the English, each translation in its <details>, then the checksums."""
+    parts = [texts["en"] + "\n"]
+    parts.append("\n---\n\n## Translations\n\nEach section holds the full notes in that language. Click a language to open it.\n")
+    for code, name in LANGUAGES[1:]:
+        parts.append(f"\n<details>\n<summary><b>{name}</b></summary>\n\n{texts[code]}\n\n</details>\n")
+    parts.append(f"\n---\n\n## Checksums\n\nSHA-256, also attached as `SHA256SUMS.txt`:\n\n```\n{checksums}\n```\n")
+    return "".join(parts)
+
+
+def size_problem(texts, body_length, limit):
+    """Says so when the body is longer than `limit`, with each language's share (the place to cut)."""
+    if body_length <= limit:
+        return None
+    shares = ", ".join(f"{code}.md {len(texts[code]):,}" for code, _ in LANGUAGES)
+    return (f"the release body would be {body_length:,} characters, over the {limit:,} this check allows (GitHub refuses "
+            f"more than 125,000): shorten the notes ({shares})")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("notes_dir", type=pathlib.Path)
@@ -180,19 +205,20 @@ def main():
     for code, _ in LANGUAGES:
         problems.extend(f"{code}.md {problem}" for problem in bold_problems(texts[code]))
         problems.extend(f"{code}.md {problem}" for problem in url_problems(texts[code]))
+    if args.check:
+        too_long = size_problem(texts, len(join_body(texts, "")), MAX_BODY - CHECK_ALLOWANCE)
+        if too_long:
+            problems.append(too_long)
     if problems:
         sys.exit("\n".join(problems))
     if args.check:
         print(f"{args.notes_dir}: notes of {values['VERSION']} in {len(LANGUAGES)} languages are complete")
         return
 
-    parts = [english + "\n"]
-    parts.append("\n---\n\n## Translations\n\nEach section holds the full notes in that language. Click a language to open it.\n")
-    for code, name in LANGUAGES[1:]:
-        parts.append(f"\n<details>\n<summary><b>{name}</b></summary>\n\n{texts[code]}\n\n</details>\n")
-    checksums = args.sums.read_text().strip()
-    parts.append(f"\n---\n\n## Checksums\n\nSHA-256, also attached as `SHA256SUMS.txt`:\n\n```\n{checksums}\n```\n")
-    text = "".join(parts)
+    text = join_body(texts, args.sums.read_text().strip())
+    too_long = size_problem(texts, len(text), MAX_BODY)
+    if too_long:
+        sys.exit(too_long)
     if text.count("<details>") != text.count("</details>"):
         sys.exit("unbalanced <details> blocks")
     args.out.write_text(text)

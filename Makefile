@@ -5,6 +5,8 @@ RUSTUP ?= rustup
 RUSTUP_CARGO := $(shell $(RUSTUP) which cargo 2>/dev/null)
 RUSTUP_BIN_DIR := $(dir $(RUSTUP_CARGO))
 CARGO ?= $(if $(strip $(RUSTUP_CARGO)),env PATH="$(RUSTUP_BIN_DIR):$$PATH" "$(RUSTUP_CARGO)",cargo)
+# Extra flags for `cargo build` (release/publish.sh passes --locked).
+CARGO_FLAGS ?=
 CARGO_TARGET_DIR ?= target
 PREFIX ?= $(HOME)/.local
 BINDIR ?= $(PREFIX)/bin
@@ -44,7 +46,7 @@ SIGN_TUI = if [ "$$(uname -s)" = Darwin ]; then "$(CURDIR)/release/codesign.sh" 
 # The default build and deploy commands only operate on the CLI/TUI.
 build:
 	$(SEED_CACHE)
-	CROK_RELAY_ENV=$(CROK_RELAY_ENV) $(CARGO) build -p xai-grok-pager-bin --release --target-dir "$(CARGO_TARGET_DIR)"
+	CROK_RELAY_ENV=$(CROK_RELAY_ENV) $(CARGO) build $(CARGO_FLAGS) -p xai-grok-pager-bin --release --target-dir "$(CARGO_TARGET_DIR)"
 
 deploy: build
 	@mkdir -p "$(BINDIR)"

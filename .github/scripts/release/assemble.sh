@@ -77,6 +77,7 @@ check_ios() {
     unzip -p "$1" "$2/Info.plist" > "$plist"
     [[ "$(plutil -extract CFBundleIdentifier raw "$plist")" == dev.chenli.crok.mobile ]] || fail "$(basename "$1") is not the Crok iOS app"
     [[ "$(plutil -extract CrokRelayURL raw "$plist")" == "$relay" ]] || fail "$(basename "$1") does not sign in to the production relay $relay"
+    [[ "$(plutil -extract CFBundleShortVersionString raw "$plist")" == "$version" ]] || fail "$(basename "$1") does not say it is version $version"
     printf '%s signs in to %s\n' "$(basename "$1")" "$relay"
 }
 check_ios "$dir/$(release_ios_ipa "$version")" Payload/Crok.app
