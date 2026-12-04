@@ -242,8 +242,13 @@ pub async fn fetch_manifest(source: &Source, tag: &str, keys: &TrustedKeys) -> R
     Ok(manifest)
 }
 
+/// The most a manifest or its signature may weigh.
+const MAX_SMALL_BYTES: usize = 1 << 20;
+
+/// Reads a manifest or its signature, giving up once the answer passes [`MAX_SMALL_BYTES`]: it is
+/// read before anything vouches for the server, so its size is not left to the server.
 async fn fetch_small(client: &reqwest::Client, url: &str) -> Result<Vec<u8>> {
-    let response = client
+    let mut response = client
         .get(url)
         .send()
         .await
@@ -252,14 +257,18 @@ async fn fetch_small(client: &reqwest::Client, url: &str) -> Result<Vec<u8>> {
     if !status.is_success() {
         bail!("{url} answered {status}");
     }
-    let bytes = response
-        .bytes()
-        .await
-        .with_context(|| format!("downloading {url}"))?;
-    if bytes.len() > 1 << 20 {
-        bail!("{url} is larger than a manifest can be");
+    let too_large = || anyhow::anyhow!("{url} is larger than a manifest can be");
+    if response.content_length().is_some_and(|length| length > MAX_SMALL_BYTES as u64) {
+        return Err(too_large());
     }
-    Ok(bytes.to_vec())
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.with_context(|| format!("downloading {url}"))? {
+        if bytes.len() + chunk.len() > MAX_SMALL_BYTES {
+            return Err(too_large());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
 }
 
 /// Streams `url` into `dest`, reporting `(received, total)` as bytes arrive.
@@ -307,6 +316,68 @@ pub fn sha256_file(path: &Path) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Answers one request with `body`, with or without saying how long it is, and reports how many
+    /// bytes the client took before it hung up.
+    fn serve_once(body: Vec<u8>, with_length: bool) -> (String, std::thread::JoinHandle<usize>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/SHA256SUMS", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0u8; 4096];
+            let _ = stream.read(&mut request);
+            let length = if with_length {
+                format!("Content-Length: {}\r\n", body.len())
+            } else {
+                String::new()
+            };
+            let head = format!("HTTP/1.1 200 OK\r\n{length}Connection: close\r\n\r\n");
+            let mut sent = 0;
+            if stream.write_all(head.as_bytes()).is_ok() {
+                for piece in body.chunks(64 * 1024) {
+                    if stream.write_all(piece).is_err() {
+                        break;
+                    }
+                    sent += piece.len();
+                }
+            }
+            sent
+        });
+        (url, server)
+    }
+
+    /// Waits for the server without holding the runtime up: the client's connection is closed by a
+    /// task on it, and the server writes until then.
+    async fn sent_by(server: std::thread::JoinHandle<usize>) -> usize {
+        tokio::task::spawn_blocking(move || server.join().unwrap())
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_small_file_is_read_whole() {
+        let client = client(std::time::Duration::from_secs(10), true).unwrap();
+        for with_length in [true, false] {
+            let (url, server) = serve_once(b"abc  crok.tar.gz\n".to_vec(), with_length);
+            assert_eq!(fetch_small(&client, &url).await.unwrap(), b"abc  crok.tar.gz\n");
+            sent_by(server).await;
+        }
+    }
+
+    /// The regression: the whole answer used to be held in memory before its size was looked at.
+    #[tokio::test]
+    async fn an_answer_too_large_for_a_manifest_is_given_up_on_early() {
+        let client = client(std::time::Duration::from_secs(30), true).unwrap();
+        let huge = 64 * MAX_SMALL_BYTES;
+        for with_length in [true, false] {
+            let (url, server) = serve_once(vec![b'a'; huge], with_length);
+            let error = fetch_small(&client, &url).await.unwrap_err();
+            assert!(error.to_string().contains("larger than a manifest"), "{error}");
+            let sent = sent_by(server).await;
+            assert!(sent < huge, "the client hung up after {sent} of {huge} bytes");
+        }
+    }
 
     #[test]
     fn tags_with_either_prefix_are_versions() {

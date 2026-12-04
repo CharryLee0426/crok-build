@@ -113,11 +113,23 @@ struct Reporter {
 impl Reporter {
     fn destination(&self) -> Option<Arc<Settings>> {
         self.destination.get(|path| {
-            let settings = Settings::load(
+            let settings = match Settings::read(
                 &self.home,
                 self.builtin.as_deref(),
                 self.inherited.iter().cloned(),
-            )?;
+            ) {
+                Ok(settings) => settings?,
+                Err(error) => {
+                    bridge::log_line(
+                        &self.log_path,
+                        &format!(
+                            "{} cannot be read ({error}); nothing is sent until it can",
+                            path.display()
+                        ),
+                    );
+                    return None;
+                }
+            };
             if settings.loose_permissions {
                 bridge::log_line(
                     &self.log_path,
@@ -136,7 +148,7 @@ impl Reporter {
         match self.destination() {
             Some(settings) => format!("agento11y switch {switch}; {}", settings.describe()),
             None => format!(
-                "agento11y switch {switch}; no destination ({} is missing)",
+                "agento11y switch {switch}; no destination ({} is missing, turns reporting off, or cannot be read)",
                 self.destination.path().display()
             ),
         }

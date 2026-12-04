@@ -151,7 +151,11 @@ async fn run_inner(options: &Options, reporter: &mut Reporter) -> Result<()> {
     let name = name.to_string();
     let expected_hash = expected_hash.to_string();
 
-    let cache = xai_dirs::grok_home().join("updates").join(&release.tag);
+    let updates = xai_dirs::grok_home().join("updates");
+    // An install that failed or was interrupted leaves its download for the next try. Once another
+    // release is the one to install, that download (hundreds of megabytes) has no use left.
+    prune_other_downloads(&updates, &release.tag);
+    let cache = updates.join(&release.tag);
     let download = cache.join(&name);
     let cached = download.is_file() && release::sha256_file(&download).ok().as_deref() == Some(expected_hash.as_str());
     if !cached {
@@ -261,6 +265,18 @@ async fn run_inner(options: &Options, reporter: &mut Reporter) -> Result<()> {
         let _ = std::fs::remove_dir(updates);
     }
     Ok(())
+}
+
+/// Removes the download folders of every release but `keep` from `updates`. Its files stay (the
+/// record of the last install lives there).
+fn prune_other_downloads(updates: &Path, keep: &str) {
+    let Ok(entries) = std::fs::read_dir(updates) else { return };
+    for entry in entries.filter_map(|entry| entry.ok()) {
+        let is_folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
+        if is_folder && entry.file_name() != std::ffi::OsStr::new(keep) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
 }
 
 /// Puts the staged app into the installed bundle once no copy of the installed one runs any more.
@@ -405,6 +421,26 @@ fn msg(key: &str, fallback: &str, values: &[(&str, &str)]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn downloads_of_other_releases_go_and_the_install_record_stays() {
+        let updates = tempfile::tempdir().unwrap();
+        let wanted = updates.path().join("crok-v2.1.1");
+        let abandoned = updates.path().join("crok-v2.1.0");
+        for folder in [&wanted, &abandoned] {
+            std::fs::create_dir(folder).unwrap();
+            std::fs::write(folder.join("Crok-Desktop.dmg"), "bytes").unwrap();
+        }
+        let record = updates.path().join("last-install.json");
+        std::fs::write(&record, "{}").unwrap();
+
+        prune_other_downloads(updates.path(), "crok-v2.1.1");
+        assert!(wanted.join("Crok-Desktop.dmg").exists(), "a download to resume from stays");
+        assert!(!abandoned.exists());
+        assert!(record.exists());
+        // No updates folder yet: nothing to do.
+        prune_other_downloads(&updates.path().join("missing"), "crok-v2.1.1");
+    }
 
     #[test]
     fn placeholders_are_filled() {

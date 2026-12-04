@@ -36,6 +36,10 @@ const RESTART_BACKOFF: Duration = Duration::from_secs(60);
 const LAUNCH_RETRY: Duration = Duration::from_secs(15 * 60);
 /// Idle time after which the bridge is told to flush and exit; the next call starts a new one.
 const DEFAULT_IDLE: Duration = Duration::from_secs(300);
+/// How long a bridge script or a downloaded Node that this crok does not use is kept after its last
+/// use. Another crok version may still be running (a terminal left open across an update), and it
+/// starts its bridge from them again after every idle spell.
+pub(crate) const KEEP_OTHER_VERSIONS: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 /// What every bridge of this process shares, whatever the settings.
 pub(crate) struct Base {
@@ -89,6 +93,12 @@ impl Launch {
                 .and_then(|secs| secs.parse().ok())
                 .map_or(DEFAULT_IDLE, Duration::from_secs),
         })
+    }
+
+    /// Whether the script and the runtime are still where they were found. Another crok version
+    /// clears out copies unused for [`KEEP_OTHER_VERSIONS`], and a Node on `PATH` can be uninstalled.
+    fn is_intact(&self) -> bool {
+        self.script.is_file() && self.runtime.is_file()
     }
 }
 
@@ -225,6 +235,15 @@ impl Destination {
         }
     }
 
+    /// Before the bridge is started again: a script or runtime that has gone since the last start is
+    /// looked for and written again, instead of every later record failing on the missing file.
+    fn set_up_again_if_gone(&mut self, base: &Base) {
+        if self.bridge.is_none() && self.launch.as_ref().is_some_and(|l| !l.is_intact()) {
+            self.launch = None;
+            self.set_up(base);
+        }
+    }
+
     fn idle(&self) -> Duration {
         self.launch
             .as_ref()
@@ -261,6 +280,7 @@ fn run_writer(rx: Receiver<Job>, base: Base) {
                 };
                 let destination = current.insert(destination);
                 destination.set_up(&base);
+                destination.set_up_again_if_gone(&base);
                 if let Some(launch) = &destination.launch {
                     deliver(
                         &mut destination.bridge,
@@ -498,7 +518,8 @@ fn bridge_dir(home: &Path) -> PathBuf {
     home.join("agento11y")
 }
 
-/// Writes the embedded bridge under `home/agento11y/`, named by its content hash, and removes older copies.
+/// Writes the embedded bridge under `home/agento11y/`, named by its content hash, and removes the
+/// copies of other crok versions that none has used for [`KEEP_OTHER_VERSIONS`].
 pub(crate) fn write_script(home: &Path) -> io::Result<PathBuf> {
     let dir = bridge_dir(home);
     std::fs::create_dir_all(&dir)?;
@@ -506,7 +527,9 @@ pub(crate) fn write_script(home: &Path) -> io::Result<PathBuf> {
     let name = format!("bridge-{}.mjs", hash.get(..12).unwrap_or(hash.as_str()));
     let path = dir.join(&name);
     let current = std::fs::metadata(&path).is_ok_and(|m| m.len() == BRIDGE_JS.len() as u64);
-    if !current {
+    if current {
+        mark_used(&path);
+    } else {
         let partial = dir.join(format!("{name}.{}.partial", std::process::id()));
         std::fs::write(&partial, BRIDGE_JS)?;
         std::fs::rename(&partial, &path)?;
@@ -517,13 +540,33 @@ pub(crate) fn write_script(home: &Path) -> io::Result<PathBuf> {
             let Some(file_name) = file_name.to_str() else {
                 continue;
             };
-            if file_name != name && file_name.starts_with("bridge-") && file_name.ends_with(".mjs")
+            if file_name != name
+                && file_name.starts_with("bridge-")
+                && file_name.ends_with(".mjs")
+                && is_unused(&entry.path())
             {
                 let _ = std::fs::remove_file(entry.path());
             }
         }
     }
     Ok(path)
+}
+
+/// Records that a crok uses `path` now (its modification time), so other versions keep it.
+pub(crate) fn mark_used(path: &Path) {
+    if let Ok(file) = File::open(path) {
+        let _ = file.set_modified(std::time::SystemTime::now());
+    }
+}
+
+/// Whether no crok has written or [`mark_used`] `path` for [`KEEP_OTHER_VERSIONS`]. One whose age
+/// cannot be read stays.
+pub(crate) fn is_unused(path: &Path) -> bool {
+    std::fs::metadata(path)
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|modified| modified.elapsed().ok())
+        .is_some_and(|age| age > KEEP_OTHER_VERSIONS)
 }
 
 fn open_log(path: &Path) -> io::Result<File> {
@@ -581,20 +624,73 @@ fn utc_timestamp(since_epoch: Duration) -> String {
 mod tests {
     use super::*;
 
+    /// Sets `path`'s modification time to `age` ago.
+    fn age(path: &Path, age: Duration) {
+        let file = File::open(path).unwrap();
+        file.set_modified(std::time::SystemTime::now() - age)
+            .unwrap();
+    }
+
     #[test]
-    fn the_script_is_written_once_and_older_copies_go() {
+    fn the_script_is_written_once_and_copies_long_unused_go() {
         let home = tempfile::tempdir().unwrap();
         let dir = home.path().join("agento11y");
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("bridge-000000000000.mjs"), "old").unwrap();
+        // Another crok version's script, last used long ago, and one a running crok may start again.
+        let stale = dir.join("bridge-000000000000.mjs");
+        let in_use = dir.join("bridge-111111111111.mjs");
+        std::fs::write(&stale, "old").unwrap();
+        std::fs::write(&in_use, "other version").unwrap();
+        age(&stale, KEEP_OTHER_VERSIONS + Duration::from_secs(60));
+        age(&in_use, KEEP_OTHER_VERSIONS - Duration::from_secs(3600));
+
         let path = write_script(home.path()).unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), BRIDGE_JS);
         assert_eq!(write_script(home.path()).unwrap(), path);
-        let names: Vec<_> = std::fs::read_dir(&dir)
+        let mut names: Vec<_> = std::fs::read_dir(&dir)
             .unwrap()
             .map(|e| e.unwrap().file_name())
             .collect();
-        assert_eq!(names, [path.file_name().unwrap().to_owned()]);
+        names.sort();
+        let mut expected = [
+            in_use.file_name().unwrap().to_owned(),
+            path.file_name().unwrap().to_owned(),
+        ];
+        expected.sort();
+        assert_eq!(names, expected);
+    }
+
+    #[test]
+    fn using_the_script_again_keeps_it_from_other_versions() {
+        let home = tempfile::tempdir().unwrap();
+        let path = write_script(home.path()).unwrap();
+        age(&path, KEEP_OTHER_VERSIONS + Duration::from_secs(60));
+        assert!(is_unused(&path));
+        assert_eq!(write_script(home.path()).unwrap(), path);
+        assert!(!is_unused(&path), "a start counts as a use");
+        assert!(!is_unused(&home.path().join("agento11y/none.mjs")));
+    }
+
+    #[test]
+    fn a_launch_whose_script_or_runtime_has_gone_is_not_intact() {
+        let home = tempfile::tempdir().unwrap();
+        let script = write_script(home.path()).unwrap();
+        let runtime = home.path().join("node");
+        std::fs::write(&runtime, "").unwrap();
+        let launch = Launch {
+            runtime: runtime.clone(),
+            script: script.clone(),
+            env: BTreeMap::new(),
+            user_tags: String::new(),
+            replace_inherited: false,
+            idle: DEFAULT_IDLE,
+        };
+        assert!(launch.is_intact());
+        std::fs::remove_file(&script).unwrap();
+        assert!(!launch.is_intact(), "another crok version removed the script");
+        write_script(home.path()).unwrap();
+        std::fs::remove_file(&runtime).unwrap();
+        assert!(!launch.is_intact(), "the Node it found was uninstalled");
     }
 
     #[test]

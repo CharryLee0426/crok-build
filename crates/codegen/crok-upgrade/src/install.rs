@@ -81,6 +81,11 @@ pub fn stage_binary(archive: &Path, target: &Path) -> Result<StagedBinary> {
     Ok(StagedBinary { file: staged })
 }
 
+/// How the hidden staging folder beside the installed bundle is named.
+const STAGING_PREFIX: &str = ".crok-upgrade-";
+/// In the name of a replaced bundle moved aside: `.<bundle name>.old-<pid>`.
+const REPLACED_MARK: &str = ".old-";
+
 /// A copy of the new app, staged in a hidden folder beside the installed bundle so the final
 /// exchange is a rename on the same volume. Dropping it removes the folder, and with it the old
 /// contents once they have been exchanged for the new.
@@ -97,7 +102,7 @@ pub fn stage_app(dmg: &Path, bundle: &Path, expected_version: &str) -> Result<St
         .with_context(|| format!("{} has no parent folder", bundle.display()))?;
     sweep_stale_staging(parent);
     let folder = tempfile::Builder::new()
-        .prefix(".crok-upgrade-")
+        .prefix(STAGING_PREFIX)
         .tempdir_in(parent)
         .with_context(|| format!("staging in {}", parent.display()))?;
     let mount = MountedImage::attach(dmg)?;
@@ -305,12 +310,16 @@ pub fn record_result(result: &InstallResult) {
     }
 }
 
-/// Staging folders an earlier install left beside the app when it was killed outright.
+/// What an earlier install left beside the app: its staging folder when it was killed outright, and
+/// the replaced bundle ([`swap_app`]) when that could not be removed or the install ended first.
 fn sweep_stale_staging(parent: &Path) {
     let Ok(entries) = std::fs::read_dir(parent) else { return };
     let day = Duration::from_secs(24 * 60 * 60);
     for entry in entries.filter_map(|entry| entry.ok()) {
-        let stale = entry.file_name().to_string_lossy().starts_with(".crok-upgrade-")
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        let left_over = name.starts_with(STAGING_PREFIX) || (name.starts_with('.') && name.contains(REPLACED_MARK));
+        let stale = left_over
             && entry
                 .metadata()
                 .and_then(|meta| meta.modified())
@@ -412,7 +421,7 @@ fn swap_app(staged: &StagedApp, bundle: &Path) -> Result<PathBuf> {
         .file_name()
         .and_then(|name| name.to_str())
         .with_context(|| format!("{} has no name", bundle.display()))?;
-    let old = parent.join(format!(".{name}.old-{}", std::process::id()));
+    let old = parent.join(format!(".{name}{REPLACED_MARK}{}", std::process::id()));
     std::fs::rename(bundle, &old).with_context(|| format!("moving {} aside", bundle.display()))?;
     if let Err(error) = std::fs::rename(&staged.app, bundle) {
         let _ = std::fs::rename(&old, bundle);
@@ -617,15 +626,24 @@ mod tests {
         let old = dir.path().join(".crok-upgrade-old");
         let fresh = dir.path().join(".crok-upgrade-fresh");
         let other = dir.path().join("Crok Desktop.app");
-        for path in [&old, &fresh, &other] {
+        // The bundle an earlier install replaced and could not remove, and one being replaced now.
+        let replaced = dir.path().join(".Crok Desktop.app.old-4242");
+        let replacing = dir.path().join(".Crok Desktop.app.old-4343");
+        // Not ours: no leading dot.
+        let kept_copy = dir.path().join("Notes.app.old-1");
+        for path in [&old, &fresh, &other, &replaced, &replacing, &kept_copy] {
             std::fs::create_dir(path).unwrap();
         }
         let two_days_ago = std::time::SystemTime::now() - Duration::from_secs(2 * 24 * 60 * 60);
-        std::fs::File::open(&old).unwrap().set_modified(two_days_ago).unwrap();
-        std::fs::File::open(&other).unwrap().set_modified(two_days_ago).unwrap();
+        for path in [&old, &other, &replaced, &kept_copy] {
+            std::fs::File::open(path).unwrap().set_modified(two_days_ago).unwrap();
+        }
         sweep_stale_staging(dir.path());
         assert!(!old.exists());
         assert!(fresh.exists());
         assert!(other.exists());
+        assert!(!replaced.exists(), "a replaced bundle left behind goes");
+        assert!(replacing.exists());
+        assert!(kept_copy.exists());
     }
 }

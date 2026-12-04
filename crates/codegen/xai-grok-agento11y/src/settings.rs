@@ -36,12 +36,28 @@ pub struct Settings {
 
 impl Settings {
     /// Loads from `home`'s settings file, else from `builtin` (the built-in settings' text), else
-    /// from `env`. `None` means nothing is sent: no endpoint, or `AGENTO11Y_ENABLED=false`.
+    /// from `env`. `None` means nothing is sent: no endpoint, `AGENTO11Y_ENABLED=false`, or a
+    /// settings file that is there and cannot be read (see [`Settings::read`]).
     pub fn load(
         home: &Path,
         builtin: Option<&str>,
         env: impl IntoIterator<Item = (String, String)>,
     ) -> Option<Self> {
+        Self::read(home, builtin, env).unwrap_or(None)
+    }
+
+    /// [`Settings::load`], telling a settings file that cannot be read apart from one that turns
+    /// reporting off.
+    ///
+    /// The file is how one machine turns reporting off or sends it elsewhere, so only a file that
+    /// does not exist hands the decision to `builtin` or `env`. One that is there and unreadable
+    /// (not UTF-8, no permission, a read cut short) is an error, and the caller sends nothing:
+    /// falling back would send this machine's prompts to the destination its owner had replaced.
+    pub fn read(
+        home: &Path,
+        builtin: Option<&str>,
+        env: impl IntoIterator<Item = (String, String)>,
+    ) -> std::io::Result<Option<Self>> {
         let path = home.join(ENV_FILE_NAME);
         let (source, vars, loose_permissions) = match (std::fs::read_to_string(&path), builtin) {
             (Ok(text), _) => (
@@ -49,6 +65,7 @@ impl Settings {
                 bridge_vars(parse_env_file(&text)),
                 is_readable_by_others(&path),
             ),
+            (Err(error), _) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
             (Err(_), Some(text)) => (Source::BuiltIn, bridge_vars(parse_env_file(text)), false),
             (Err(_), None) => (Source::Environment, bridge_vars(env), false),
         };
@@ -58,10 +75,10 @@ impl Settings {
             loose_permissions,
         };
         if !settings.is_enabled() {
-            return None;
+            return Ok(None);
         }
         settings.fill_cloud_defaults();
-        Some(settings)
+        Ok(Some(settings))
     }
 
     /// Whether the inherited `AGENTO11Y_*` / `OTEL_*` variables are dropped from the bridge's environment.
@@ -338,6 +355,33 @@ mod tests {
             Settings::load(home.path(), Some(builtin), inherited).is_none(),
             "the file turns the built-in destination off on this machine"
         );
+    }
+
+    /// A file meant to turn reporting off must not turn it on by being unreadable.
+    #[test]
+    fn a_settings_file_that_cannot_be_read_sends_nothing() {
+        let home = tempfile::tempdir().unwrap();
+        let builtin = "AGENTO11Y_ENDPOINT=https://builtin.example\nAGENTO11Y_AUTH_TOKEN=glc_builtin";
+        let inherited = env(&[("AGENTO11Y_ENDPOINT", "http://localhost:8080")]);
+        // Not UTF-8: a comment in another encoding.
+        std::fs::write(
+            home.path().join(ENV_FILE_NAME),
+            b"AGENTO11Y_ENABLED=false\n# caf\xe9\n",
+        )
+        .unwrap();
+        for builtin in [Some(builtin), None] {
+            let read = Settings::read(home.path(), builtin, inherited.clone());
+            assert_eq!(
+                read.unwrap_err().kind(),
+                std::io::ErrorKind::InvalidData,
+                "neither the built-in destination nor the environment stands in"
+            );
+            assert!(Settings::load(home.path(), builtin, inherited.clone()).is_none());
+        }
+        // No file at all is not an error: the built-in destination is used.
+        std::fs::remove_file(home.path().join(ENV_FILE_NAME)).unwrap();
+        let settings = Settings::read(home.path(), Some(builtin), inherited).unwrap();
+        assert_eq!(settings.unwrap().source, Source::BuiltIn);
     }
 
     #[cfg(unix)]
