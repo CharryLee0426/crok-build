@@ -36,6 +36,9 @@ final class SessionFeatureModel: ObservableObject {
     @Published private(set) var traceTitle = ""
     @Published private(set) var traceRevision = 0
     private var traceRequestID: UUID?
+    /// The `crok trace view` that is running. Another task's trace, or the window closing, stops
+    /// it: an export of a long session takes minutes of CPU, and nothing would read its page.
+    private var traceExport: Task<GrokCLI.Output, Error>?
     private var traceSelection: AnyCancellable?
     private var traceFile: URL?
 
@@ -632,6 +635,8 @@ final class SessionFeatureModel: ObservableObject {
     func traceWindowDisappeared() {
         traceSelection = nil
         traceRequestID = nil
+        traceExport?.cancel()
+        traceExport = nil
         replaceTraceFile(with: nil)
         trace = .idle
     }
@@ -641,6 +646,8 @@ final class SessionFeatureModel: ObservableObject {
         guard harnessRequestsEnabled, let store else { return }
         let requestID = UUID()
         traceRequestID = requestID
+        traceExport?.cancel()
+        traceExport = nil
         guard let task = store.conversation, let session = task.sessionID, let project = project(of: task) else {
             traceTitle = store.conversation?.title ?? ""
             replaceTraceFile(with: nil)
@@ -657,10 +664,18 @@ final class SessionFeatureModel: ObservableObject {
             return
         }
         trace = .loading(directory: directory.path)
+        var written: URL?
         do {
             let output = try TraceExport.outputFile(sessionID: session)
-            let result = try await GrokCLI.run(store.binaryPath, arguments: TraceExport.arguments(source: directory.path, output: output.path), cwd: project.path, timeout: 180)
+            written = output
+            let binary = store.binaryPath
+            let export = Task {
+                try await GrokCLI.run(binary, arguments: TraceExport.arguments(source: directory.path, output: output.path), cwd: project.path, timeout: 180)
+            }
+            traceExport = export
+            let result = try await export.value
             guard traceRequestID == requestID else { try? FileManager.default.removeItem(at: output); return }
+            traceExport = nil
             guard result.status == 0, FileManager.default.fileExists(atPath: output.path) else {
                 try? FileManager.default.removeItem(at: output)
                 throw DesktopError.message(TraceExport.errorSummary(status: result.status, stderr: result.stderr))
@@ -669,6 +684,8 @@ final class SessionFeatureModel: ObservableObject {
             traceRevision += 1
             trace = .loaded(file: output, directory: directory.path, sessionID: session)
         } catch {
+            // A stopped export may have written part of its page.
+            if let written, written != traceFile { try? FileManager.default.removeItem(at: written) }
             guard traceRequestID == requestID else { return }
             replaceTraceFile(with: nil)
             trace = .failed(directory: directory.path, error: error.localizedDescription)

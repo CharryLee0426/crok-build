@@ -190,6 +190,12 @@ final class BrowserPage: NSObject, ObservableObject, Identifiable {
         guard let new, new.absoluteString != "about:blank", url != new else { return }
         url = new
         browser?.pageChanged(self)
+        // A page that moves within itself (a fragment, or `history.pushState` as single-page apps
+        // do) loads nothing and commits no navigation: this is the only word of where it is now.
+        guard let webView, !webView.isLoading, committedURL != nil, committedURL != new else { return }
+        committedURL = new
+        browser?.visited(new, title: title)
+        browser?.sessionChanged()
     }
 
     private func titleChanged(_ new: String, at url: URL?) {
@@ -547,14 +553,18 @@ final class BrowserModel: ObservableObject {
                               selected: pages.firstIndex { $0.id == selectedID } ?? 0)
         guard let data = try? JSONEncoder().encode(session) else { return }
         let file = sessionFile
-        Task.detached(priority: .utility) { BrowserModel.write(data, to: file) }
+        Self.saves.async { BrowserModel.write(data, to: file) }
     }
 
     private func saveBookmarks() {
         guard let data = try? JSONEncoder().encode(bookmarks) else { return }
         let file = bookmarksFile
-        Task.detached(priority: .utility) { BrowserModel.write(data, to: file) }
+        Self.saves.async { BrowserModel.write(data, to: file) }
     }
+
+    /// Saves are written one after another, in the order they were asked for: one that finished
+    /// late would otherwise replace a newer one, or the tabs written as the app quits.
+    private nonisolated static let saves = DispatchQueue(label: "dev.chenli.crok.desktop.browser-saves", qos: .utility)
 
     private nonisolated static func write(_ data: Data, to file: URL) {
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -567,7 +577,10 @@ final class BrowserModel: ObservableObject {
         sessionSave?.cancel()
         let session = Session(tabs: pages.map { Session.Tab(url: $0.url?.absoluteString, title: $0.title) },
                               selected: pages.firstIndex { $0.id == selectedID } ?? 0)
-        if let data = try? JSONEncoder().encode(session) { Self.write(data, to: sessionFile) }
+        let data = try? JSONEncoder().encode(session)
+        let file = sessionFile
+        // After the saves still waiting, so that none of them lands on top of this one.
+        Self.saves.sync { if let data { Self.write(data, to: file) } }
         pages.forEach { $0.dispose() }
     }
 

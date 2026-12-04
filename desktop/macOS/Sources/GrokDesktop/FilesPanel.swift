@@ -16,11 +16,17 @@ struct ProjectFileIndex: Sendable {
     let isTruncated: Bool
     /// Each folder's entries, folders first. The project folder itself is "".
     let children: [String: [Entry]]
+    /// Each file's path and name in lower case, made once: the filter compares against them on
+    /// every key, and lowering fifty thousand paths each time was most of what a key cost.
+    private let loweredPaths: [String]
+    private let loweredNames: [String]
 
     init(root: String, files: [String], isTruncated: Bool) {
         self.root = root
         self.files = files
         self.isTruncated = isTruncated
+        loweredPaths = files.map { $0.lowercased() }
+        loweredNames = loweredPaths.map { ($0 as NSString).lastPathComponent }
         var children: [String: Set<Entry>] = [:]
         for file in files {
             var parent = ""
@@ -63,10 +69,11 @@ struct ProjectFileIndex: Sendable {
     /// paths that contain the query's characters in order.
     func search(_ query: String, limit: Int = 300) -> [String] {
         let needle = query.lowercased()
-        var ranked: [(score: Int, path: String)] = []
-        for file in files {
-            let lower = file.lowercased()
-            let name = (lower as NSString).lastPathComponent
+        var ranked: [(score: Int, length: Int, file: Int)] = []
+        for (file, lower) in loweredPaths.enumerated() {
+            // A newer filter cancels the search for this one: nobody will read its answer.
+            if file & 0x3FF == 0, Task.isCancelled { return [] }
+            let name = loweredNames[file]
             let score: Int
             if name.hasPrefix(needle) { score = 0 }
             else if name.contains(needle) { score = 1 }
@@ -77,10 +84,10 @@ struct ProjectFileIndex: Sendable {
                 guard remaining.isEmpty else { continue }
                 score = 3
             }
-            ranked.append((score, file))
+            ranked.append((score, files[file].utf8.count, file))
         }
-        ranked.sort { $0.score == $1.score ? $0.path.count < $1.path.count : $0.score < $1.score }
-        return ranked.prefix(limit).map(\.path)
+        ranked.sort { $0.score == $1.score ? $0.length < $1.length : $0.score < $1.score }
+        return ranked.prefix(limit).map { files[$0.file] }
     }
 }
 
@@ -121,6 +128,10 @@ final class FilesPanelModel: ObservableObject {
     @Published private(set) var loading = false
     @Published private(set) var rows: [ProjectFileIndex.Row] = []
     @Published private(set) var matches: [String] = []
+    /// The filter's answer is being worked out: until it is, `matches` is the answer to an
+    /// earlier filter (or to none), and an empty one does not mean that nothing matches.
+    @Published private(set) var isSearching = false
+    private var search: Task<Void, Never>?
     @Published private(set) var expanded: Set<String> = []
     /// The selected file's absolute path.
     @Published private(set) var selection: String?
@@ -143,6 +154,7 @@ final class FilesPanelModel: ObservableObject {
     /// Loads the project's files once per project; `force` reloads them.
     func load(force: Bool = false) {
         guard let project = store?.project else {
+            search?.cancel(); isSearching = false
             loadedProjectPath = nil; index = nil; rows = []; matches = []; selection = nil; preview = .none
             return
         }
@@ -159,17 +171,35 @@ final class FilesPanelModel: ObservableObject {
                 ProjectFileIndex(root: project.path, files: listing.files, isTruncated: listing.truncated)
             }.value
             guard let self, self.loadID == requestID else { return }
-            self.index = index
-            self.loading = false
-            self.rebuildRows()
+            self.show(index)
         }
     }
 
+    /// Shows a listing of the project's files.
+    func show(_ index: ProjectFileIndex) {
+        self.index = index
+        loading = false
+        rebuildRows()
+    }
+
     private func rebuildRows() {
+        search?.cancel()
+        search = nil
+        isSearching = false
         guard let index else { rows = []; matches = []; return }
         let query = filter.trimmingCharacters(in: .whitespacesAndNewlines)
-        if query.isEmpty { matches = []; rows = index.rows(expanded: expanded) }
-        else { matches = index.search(query) }
+        guard !query.isEmpty else { matches = []; rows = index.rows(expanded: expanded); return }
+        // Ranking every path of a large project takes long enough to be felt on each key, so it
+        // is done off the main thread. The answer to a filter that has since changed is dropped.
+        isSearching = true
+        search = Task.detached(priority: .userInitiated) { [weak self] in
+            let found = index.search(query)
+            await MainActor.run { [weak self] in
+                guard let self, !Task.isCancelled else { return }
+                self.matches = found
+                self.isSearching = false
+            }
+        }
     }
 
     func toggle(_ folder: String) {
@@ -397,7 +427,10 @@ struct FilesPanelView: View {
             if index.files.isEmpty {
                 SidePanelEmptyState(symbol: "doc", title: L10n.t("files_none", "No files"), detail: L10n.t("files_none_detail", "This folder has no files Crok can list."))
             } else if !files.filter.trimmingCharacters(in: .whitespaces).isEmpty {
-                if files.matches.isEmpty {
+                if files.matches.isEmpty, files.isSearching {
+                    // The answer is on its way: saying "No matches" for the moment before it would be wrong.
+                    Color.clear
+                } else if files.matches.isEmpty {
                     SidePanelEmptyState(symbol: "magnifyingglass", title: L10n.t("no_matches", "No matches"), detail: L10n.t("files_no_matches_detail", "No file path contains \u{201C}{query}\u{201D}.", ["query": files.filter]))
                 } else {
                     ScrollView {

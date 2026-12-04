@@ -117,7 +117,7 @@ final class LongTaskPerformanceTests: XCTestCase {
     /// state file no longer carries transcripts.
     func testSavingALongTaskWritesOnlyWhatChanged() throws {
         let (store, id) = store(with: Self.transcript(rounds: 3_000))
-        let full = try Self.milliseconds { store.flush() }
+        let full = Self.milliseconds { store.flush() }
         let file = TranscriptArchive(stateFile: stateFile).file(for: id)
         let written = try Data(contentsOf: file)
         XCTAssertLessThan(try Data(contentsOf: stateFile).count, 64_000, "the state file lists tasks without their messages")

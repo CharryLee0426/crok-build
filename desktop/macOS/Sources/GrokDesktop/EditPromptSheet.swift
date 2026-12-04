@@ -187,7 +187,7 @@ final class ExternalPromptEditorSession: ObservableObject {
         files += [script, statusFile]
         let terminal = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal")
             ?? URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app")
-        NSWorkspace.shared.open([script], withApplicationAt: terminal, configuration: NSWorkspace.OpenConfiguration()) { _, error in
+        NSWorkspace.shared.open([script], withApplicationAt: terminal, configuration: NSWorkspace.OpenConfiguration()) { [weak self] _, error in
             guard error != nil else { return }
             DispatchQueue.main.async { [weak self] in self?.finish(notice: ExternalPromptEditor.prepareFailure) }
         }
@@ -218,7 +218,7 @@ final class ExternalPromptEditorSession: ObservableObject {
         let application = NSWorkspace.shared.urlForApplication(toOpen: promptFile)
             ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.TextEdit")
             ?? URL(fileURLWithPath: "/System/Applications/TextEdit.app")
-        NSWorkspace.shared.open([promptFile], withApplicationAt: application, configuration: NSWorkspace.OpenConfiguration()) { _, error in
+        NSWorkspace.shared.open([promptFile], withApplicationAt: application, configuration: NSWorkspace.OpenConfiguration()) { [weak self] _, error in
             guard error != nil else { return }
             DispatchQueue.main.async { [weak self] in self?.finish(notice: ExternalPromptEditor.prepareFailure) }
         }

@@ -340,39 +340,136 @@ enum GrokCLI {
         let status: Int32
         let stdout: Data
         let stderr: String
+        /// The run took longer than its time-out and was stopped. `status` is then
+        /// `timedOutStatus` whatever the process ended with, `stdout` holds what it had written,
+        /// and `stderr` ends with a line that says so: callers show a failed run's stderr.
+        var timedOut = false
         var text: String { String(decoding: stdout, as: UTF8.self) }
+
+        /// The status of a run that was stopped at its time-out (as `timeout(1)` reports one).
+        static let timedOutStatus: Int32 = 124
     }
 
+    /// How long the end of a pipe is waited for once the process has exited. What the process
+    /// wrote is in the pipe by then; the end comes only when every process that holds the pipe
+    /// has exited, and one the command started can outlive it.
+    static let pipeDrain: TimeInterval = 1
+
+    /// Runs the command and returns what it wrote. A run that passes `timeout` is sent SIGTERM,
+    /// and SIGKILL `killGrace` seconds later if it is still there; it returns as `timedOut`.
+    /// Cancelling the calling task stops the process the same way and throws `CancellationError`.
     static func run(_ executable: String, arguments: [String], cwd: String? = nil, environment: [String: String] = [:],
-                    timeout: TimeInterval = 120) async throws -> Output {
+                    timeout: TimeInterval = 120, killGrace: TimeInterval = 2) async throws -> Output {
         guard FileManager.default.isExecutableFile(atPath: executable) else {
             throw DesktopError.message("The bundled Crok runtime is missing. Reinstall Crok Desktop.")
         }
-        return try await withCheckedThrowingContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                let process = Process()
-                process.executableURL = URL(fileURLWithPath: executable)
-                process.arguments = arguments
-                if let cwd { process.currentDirectoryURL = URL(fileURLWithPath: cwd, isDirectory: true) }
-                var env = ProcessInfo.processInfo.environment
-                env.merge(environment) { $1 }
-                process.environment = env
-                let output = Pipe(), errors = Pipe()
-                process.standardOutput = output; process.standardError = errors; process.standardInput = FileHandle.nullDevice
-                do { try process.run() } catch { continuation.resume(throwing: error); return }
-                let deadline = DispatchWorkItem { if process.isRunning { process.terminate() } }
-                DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: deadline)
-                // Read both pipes concurrently so a full stderr buffer cannot stall stdout.
-                var errorData = Data()
-                let group = DispatchGroup()
-                group.enter()
-                DispatchQueue.global().async { errorData = errors.fileHandleForReading.readDataToEndOfFile(); group.leave() }
-                let outputData = output.fileHandleForReading.readDataToEndOfFile()
-                group.wait()
-                process.waitUntilExit()
-                deadline.cancel()
-                continuation.resume(returning: Output(status: process.terminationStatus, stdout: outputData, stderr: String(decoding: errorData, as: UTF8.self)))
+        let child = Child(killGrace: killGrace)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let process = Process()
+                    process.executableURL = URL(fileURLWithPath: executable)
+                    process.arguments = arguments
+                    if let cwd { process.currentDirectoryURL = URL(fileURLWithPath: cwd, isDirectory: true) }
+                    var env = ProcessInfo.processInfo.environment
+                    env.merge(environment) { $1 }
+                    process.environment = env
+                    let output = Pipe(), errors = Pipe()
+                    process.standardOutput = output; process.standardError = errors; process.standardInput = FileHandle.nullDevice
+                    do {
+                        guard try child.launch(process) else { continuation.resume(throwing: CancellationError()); return }
+                    } catch {
+                        continuation.resume(throwing: error); return
+                    }
+                    // Both pipes are read as they fill, so a full stderr buffer cannot stall stdout.
+                    let outputReader = PipeReader(output.fileHandleForReading), errorReader = PipeReader(errors.fileHandleForReading)
+                    let deadline = DispatchWorkItem { child.stop(.timedOut) }
+                    DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: deadline)
+                    process.waitUntilExit()
+                    deadline.cancel()
+                    let drained = DispatchTime.now() + pipeDrain
+                    let outputData = outputReader.finish(by: drained)
+                    var errorText = String(decoding: errorReader.finish(by: drained), as: UTF8.self)
+                    switch child.stopped {
+                    case .cancelled:
+                        continuation.resume(throwing: CancellationError())
+                    case .timedOut:
+                        if !errorText.isEmpty, !errorText.hasSuffix("\n") { errorText += "\n" }
+                        errorText += L10n.t("cli_timed_out", "crok {command} did not finish within {seconds} seconds and was stopped.",
+                                            ["command": arguments.first ?? "", "seconds": String(format: "%g", timeout)]) + "\n"
+                        continuation.resume(returning: Output(status: Output.timedOutStatus, stdout: outputData, stderr: errorText, timedOut: true))
+                    case nil:
+                        continuation.resume(returning: Output(status: process.terminationStatus, stdout: outputData, stderr: errorText))
+                    }
+                }
             }
+        } onCancel: {
+            child.stop(.cancelled)
+        }
+    }
+
+    /// The process of one run, and why it was stopped before it ended, if it was.
+    private final class Child: @unchecked Sendable {
+        enum Stop { case timedOut, cancelled }
+
+        private let lock = NSLock()
+        private let killGrace: TimeInterval
+        private var process: Process?
+        private var reason: Stop?
+
+        init(killGrace: TimeInterval) { self.killGrace = killGrace }
+
+        var stopped: Stop? { lock.lock(); defer { lock.unlock() }; return reason }
+
+        /// Starts the process, unless the run was cancelled before it could: then returns false.
+        func launch(_ process: Process) throws -> Bool {
+            lock.lock(); defer { lock.unlock() }
+            guard reason == nil else { return false }
+            try process.run()
+            self.process = process
+            return true
+        }
+
+        /// Asks the process to end, and ends it `killGrace` seconds later if it is still running:
+        /// a command that ignores SIGTERM would otherwise keep its caller waiting as long as it liked.
+        func stop(_ why: Stop) {
+            lock.lock()
+            let process = self.process
+            // A run that ended by itself was not stopped; one cancelled before it started must not start.
+            if reason == nil, why == .cancelled || process?.isRunning == true { reason = why }
+            lock.unlock()
+            guard let process, process.isRunning else { return }
+            process.terminate()
+            let pid = process.processIdentifier
+            DispatchQueue.global().asyncAfter(deadline: .now() + killGrace) { if process.isRunning { kill(pid, SIGKILL) } }
+        }
+    }
+
+    /// What a pipe has delivered so far, read as it arrives.
+    private final class PipeReader: @unchecked Sendable {
+        private let lock = NSLock()
+        private let ended = DispatchSemaphore(value: 0)
+        private let handle: FileHandle
+        private var data = Data()
+
+        init(_ handle: FileHandle) {
+            self.handle = handle
+            handle.readabilityHandler = { [self] handle in
+                let chunk = handle.availableData
+                guard !chunk.isEmpty else {
+                    handle.readabilityHandler = nil
+                    ended.signal()
+                    return
+                }
+                lock.lock(); data.append(chunk); lock.unlock()
+            }
+        }
+
+        /// Everything read by the pipe's end, or by `deadline` if the end has not come by then.
+        func finish(by deadline: DispatchTime) -> Data {
+            if ended.wait(timeout: deadline) == .timedOut { handle.readabilityHandler = nil }
+            lock.lock(); defer { lock.unlock() }
+            return data
         }
     }
 }

@@ -1191,7 +1191,7 @@ LoggingHarness().run()
         let host = ACPClient()
         try FileManager.default.createDirectory(atPath: store.remoteProject.path, withIntermediateDirectories: true)
         try host.start(executable: directory.appendingPathComponent("fixture-crok").path, cwd: store.remoteProject.path)
-        Task { @MainActor in
+        _ = Task { @MainActor in
             let initial = try await store.initialize(host)
             try await store.authenticate(host, initial: initial)
             store.remoteHost = host

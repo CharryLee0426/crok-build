@@ -260,8 +260,15 @@ final class ComposerFeatureModel: ObservableObject {
             } catch {
                 guard store.operationIDs[id] == operationID else { return }
                 let stopped = error is CancellationError || store.cancellationRequested.contains(id)
+                let phase = store.runs[id]?.phase
                 store.runs[id]?.phase = stopped ? "Stopped" : "Needs attention"
-                if !stopped { store.append(Message(kind: .system, text: error.localizedDescription, createdAt: Date()), to: id) }
+                if !stopped {
+                    // In the diagnostics log like a prompt sent at once, so a report says why.
+                    var context = DesktopLog.context(for: error)
+                    context["phase"] = phase; context["task"] = id.uuidString; context["project"] = project.path
+                    DesktopLog.error("task.failed", session: store.task(id)?.sessionID, context)
+                    store.append(Message(kind: .system, text: error.localizedDescription, createdAt: Date()), to: id)
+                }
                 store.discardConnection(id)
             }
         }

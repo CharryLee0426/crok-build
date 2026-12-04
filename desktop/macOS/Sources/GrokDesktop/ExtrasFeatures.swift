@@ -82,7 +82,7 @@ final class ExtrasFeatureModel: ObservableObject {
         store?.banner = L10n.t("theme_banner", "✓ Theme: {name}", ["name": theme.displayName])
         lastConfigTheme = theme.rawValue
         let url = themePreferences.configURL
-        configWriter.async {
+        configWriter.async { [weak self] in
             do { try GrokThemePreferences.writeConfig(theme, to: url) }
             catch {
                 let message = error.localizedDescription
@@ -110,7 +110,7 @@ final class ExtrasFeatureModel: ObservableObject {
     /// writes, so a choice made here is never mistaken for an outside change.
     func syncThemeFromConfig() {
         let url = themePreferences.configURL
-        configWriter.async {
+        configWriter.async { [weak self] in
             let raw = GrokConfig(url: url).string("theme", in: "ui")
             DispatchQueue.main.async { [weak self] in self?.configThemeDidLoad(raw) }
         }
