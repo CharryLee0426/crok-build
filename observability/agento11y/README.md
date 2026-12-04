@@ -86,9 +86,11 @@ rule; nothing stored), keeps the results in `backfill/scores.jsonl` (git-ignored
 scores (`source: backfill`) to the ingest API. Exported scores take a `sigil:write` access-policy
 token, which the plugin API does not accept: `stack.py` reads it from `~/.crok/agento11y.env`, and
 without one the scores stay in the local file. Regex and heuristic evaluators run on everything;
-judges on a deterministic sample (`--judge-sample`, 25% by default). Score ids come from evaluator
-and generation, so running it again adds nothing twice. `stack.py report` prints the pass rates by
-evaluator and model.
+judges on a deterministic sample (`--judge-sample`, 25% by default). A generation an evaluator has
+scored is not tested again, so running it again adds nothing twice. The scores the ingest API took
+are listed in `backfill/exported.txt`; a score whose export failed, or that was computed just before
+the run was stopped, is not in it and is sent first by the next run. `stack.py report` prints the
+pass rates by evaluator and model.
 
 `apply` then saves the conversations whose backfilled scores failed (saved id
 `crok-<conversation id>`, named after the evaluators that failed) and adds them to the

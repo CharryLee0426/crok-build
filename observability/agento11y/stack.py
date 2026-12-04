@@ -47,6 +47,9 @@ HERE = pathlib.Path(__file__).resolve().parent
 STACK = HERE / "stack.json"
 BACKFILL = HERE / "backfill"
 SCORES_FILE = BACKFILL / "scores.jsonl"
+# The ids of the scores in SCORES_FILE that the ingest API took. A score is written to SCORES_FILE
+# as soon as it is computed; it is in this file only once its export succeeded.
+EXPORTED_FILE = BACKFILL / "exported.txt"
 PLUGIN = "/api/plugins/grafana-agento11y-app/resources"
 PLUGIN_EVAL = PLUGIN + "/eval"
 
@@ -371,6 +374,8 @@ def ingest_target() -> tuple[str, dict] | None:
 
 
 def export_scores(scores: list[dict]) -> str:
+    """Sends `scores` to the ingest API and records the ones it took in EXPORTED_FILE. A batch that
+    fails stays out of that file, so the next backfill sends it again."""
     import urllib.request
 
     if not scores:
@@ -384,9 +389,27 @@ def export_scores(scores: list[dict]) -> str:
     try:
         with urllib.request.urlopen(req, timeout=60) as resp:
             body = json.loads(resp.read() or b"{}")
-        return f"exported {len(scores)} to the ingest API (accepted {field(body, 'accepted', default='?')})"
     except Exception as err:  # noqa: BLE001 - reported, the scores stay in the local file
-        return f"score export failed ({err}); kept in backfill/scores.jsonl"
+        return f"score export failed ({err}); kept in backfill/scores.jsonl for the next run"
+    with EXPORTED_FILE.open("a") as f:
+        f.writelines(score["score_id"] + "\n" for score in scores)
+    return f"exported {len(scores)} to the ingest API (accepted {field(body, 'accepted', default='?')})"
+
+
+def backfill_state(score_lines: list[str], exported_ids: set[str]) -> tuple[set[tuple[str, str]], list[dict]]:
+    """What an earlier backfill left: the (evaluator, generation) pairs it scored, which are not
+    tested again, and the scores it computed that never reached the ingest API, which are sent
+    first. An evaluator can give several scores for one generation (one per output key), so the
+    pair says "done", not any one score id."""
+    done, pending = set(), []
+    for line in score_lines:
+        if not line.strip():
+            continue
+        score = json.loads(line)
+        done.add((score["evaluator_id"], score["generation_id"]))
+        if score["score_id"] not in exported_ids:
+            pending.append(score)
+    return done, pending
 
 
 def cmd_backfill(args) -> int:
@@ -398,9 +421,14 @@ def cmd_backfill(args) -> int:
     if missing:
         raise SystemExit(f"evaluators not on the stack yet: {', '.join(missing)}; run `stack.py apply` first")
     BACKFILL.mkdir(exist_ok=True)
-    done = set()
-    if SCORES_FILE.exists():
-        done = {json.loads(line)["score_id"] for line in SCORES_FILE.read_text().splitlines() if line.strip()}
+    done, pending = backfill_state(
+        SCORES_FILE.read_text().splitlines() if SCORES_FILE.exists() else [],
+        set(EXPORTED_FILE.read_text().split()) if EXPORTED_FILE.exists() else set())
+    if pending and not args.dry_run:
+        # An earlier run computed these and its export failed, or it was stopped before the export.
+        log(f"{len(pending)} scores from an earlier run were never exported; sending them first")
+        for start in range(0, len(pending), 50):
+            log(export_scores(pending[start:start + 50]))
     convs, cursor = [], ""
     while len(convs) < args.max_conversations:
         page = gcx_api(f"{PLUGIN}/query/conversations?limit=200" + (f"&cursor={cursor}" if cursor else ""))
@@ -427,7 +455,7 @@ def cmd_backfill(args) -> int:
                     continue
                 for ev_id in rule["evaluator_ids"]:
                     score_id = f"backfill-{ev_id}-{gen_id}"[:128]
-                    if score_id in done:
+                    if (ev_id, gen_id) in done:
                         totals["skipped"] += 1
                         continue
                     if kinds[ev_id] == "llm_judge" and not sampled(gen_id, ev_id, args.judge_sample):
@@ -666,23 +694,43 @@ def fill(obj, values: dict):
     return json.loads(text)
 
 
+def alert_rules(wanted: list[dict], metrics: set[str], installed: list[dict]) -> tuple[list[dict], list[str]]:
+    """The rules to install, and what happens to each. A rule whose metric Prometheus does not list
+    now cannot be installed fresh; when it is installed already it is kept as it is, since the PUT
+    replaces the whole group and a metric also drops out of the list when nothing reported it
+    lately (which is when its alert matters)."""
+    by_uid = {rule.get("uid"): rule for rule in installed}
+    rules, notes = [], []
+    for rule in wanted:
+        rule = dict(rule)
+        needed = rule.pop("needs_metric")
+        if needed in metrics:
+            rules.append(rule)
+            notes.append(f"alert {rule['uid']}: {rule['title']}")
+        elif rule["uid"] in by_uid:
+            rules.append(by_uid[rule["uid"]])
+            notes.append(f"alert {rule['uid']}: kept as installed, {needed} is not in Prometheus now")
+        else:
+            notes.append(f"alert {rule['uid']}: skipped, {needed} is not in Prometheus yet")
+    return rules, notes
+
+
 def cmd_alerts(args) -> int:
     group = json.loads((HERE / "alerts.json").read_text())
     prom = prometheus_uid()
-    names = metric_names(prom)
-    rules = []
-    for rule in group["rules"]:
-        needed = rule.pop("needs_metric")
-        if needed not in names:
-            log(f"alert {rule['uid']}: skipped, {needed} is not in Prometheus yet")
-            continue
-        rule.update({"folderUID": group["folderUid"], "ruleGroup": group["title"]})
-        rules.append(fill(rule, {"prom": prom}))
-        log(f"alert {rule['uid']}: {rule['title']}")
+    path = f"/api/v1/provisioning/folder/{group['folderUid']}/rule-groups/{group['title']}"
+    try:
+        installed = field(gcx_api(path), "rules", default=[]) or []
+    except RuntimeError:
+        installed = []  # no such group yet
+    wanted = [fill({**rule, "folderUID": group["folderUid"], "ruleGroup": group["title"]}, {"prom": prom})
+              for rule in group["rules"]]
+    rules, notes = alert_rules(wanted, set(metric_names(prom)), installed)
+    for note in notes:
+        log(note)
     body = {"title": group["title"], "folderUid": group["folderUid"], "interval": group["interval"], "rules": rules}
     if not args.dry_run and rules:
-        gcx_api(f"/api/v1/provisioning/folder/{group['folderUid']}/rule-groups/{group['title']}", "PUT", body,
-                ("X-Disable-Provenance: true",))
+        gcx_api(path, "PUT", body, ("X-Disable-Provenance: true",))
         log(f"installed rule group {group['title']} ({len(rules)} rules)")
     return 0
 
