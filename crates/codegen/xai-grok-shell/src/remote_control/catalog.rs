@@ -91,7 +91,7 @@ fn clean_path(path: &str) -> Option<String> {
 /// The system's temp folders, as given and as resolved (`/var/folders/…` is `/private/var/folders/…` on macOS).
 fn temp_roots() -> Vec<PathBuf> {
     let mut roots = vec![std::env::temp_dir()];
-    if let Ok(resolved) = std::env::temp_dir().canonicalize() {
+    if let Ok(resolved) = dunce::canonicalize(std::env::temp_dir()) {
         roots.push(resolved);
     }
     if cfg!(unix) {

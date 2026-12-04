@@ -10,7 +10,9 @@ use serde_json::{Value, json};
 
 /// How long one git command may take.
 const GIT_TIMEOUT: Duration = Duration::from_secs(30);
-const MAX_DIFF: usize = 1_024 * 1_024;
+/// The most diff text one answer carries: half of what the relay document it is stored in holds (1 MiB, the command
+/// and the rest of its answer included).
+const MAX_DIFF: usize = 512 * 1_024;
 const MAX_BODY: usize = 500;
 const MAX_COMMITS: usize = 1_000;
 
@@ -141,22 +143,23 @@ async fn branches(cwd: &str) -> Value {
             let mut rows = Vec::new();
             for line in String::from_utf8_lossy(&out).lines() {
                 let fields: Vec<&str> = line.split('\0').collect();
-                if fields.len() < 7 {
+                let [ref_name, name, upstream, track, date, current, subject, ..] =
+                    fields.as_slice()
+                else {
                     continue;
-                }
-                let ref_name = fields[0];
+                };
                 let is_remote = ref_name.starts_with("refs/remotes/");
                 if is_remote && ref_name.ends_with("/HEAD") {
                     continue;
                 }
                 rows.push(json!({
                     "refName": ref_name,
-                    "name": fields[1],
-                    "upstream": fields[2],
-                    "track": fields[3],
-                    "date": fields[4].parse::<f64>().ok(),
-                    "current": fields[5] == "*",
-                    "subject": fields[6],
+                    "name": name,
+                    "upstream": upstream,
+                    "track": track,
+                    "date": date.parse::<f64>().ok(),
+                    "current": *current == "*",
+                    "subject": subject,
                     "isRemote": is_remote,
                 }));
             }
@@ -326,17 +329,16 @@ async fn workspace(cwd: &str) -> Value {
     let mut changes = Vec::new();
     let mut fields = status.split(|&byte| byte == 0);
     while let Some(entry) = fields.next() {
-        if entry.len() < 4 {
+        // Two status letters, a space, and the path.
+        let Some((letters, rest)) = entry.split_at_checked(2) else {
             continue;
-        }
-        let bytes = &entry[..3];
-        let code = String::from_utf8_lossy(&bytes[..2]).into_owned();
-        let path = String::from_utf8_lossy(&entry[3..]).into_owned();
-        if bytes
-            .first()
-            .is_some_and(|code| matches!(code, b'R' | b'C'))
-            || bytes.get(1).is_some_and(|code| matches!(code, b'R' | b'C'))
-        {
+        };
+        let Some(path) = rest.get(1..).filter(|path| !path.is_empty()) else {
+            continue;
+        };
+        let code = String::from_utf8_lossy(letters).into_owned();
+        let path = String::from_utf8_lossy(path).into_owned();
+        if letters.iter().any(|code| matches!(code, b'R' | b'C')) {
             fields.next();
         }
         let (added, removed, binary) = counts
@@ -394,14 +396,20 @@ async fn workspace_diff(cwd: &str, request: &Value) -> Value {
     unstaged_args.extend(["--", file]);
     let staged = git(&root, &staged_args).await.unwrap_or_default();
     let unstaged = git(&root, &unstaged_args).await.unwrap_or_default();
+    // Both go in one answer: each gets half of what it may carry.
+    let limit = if staged.is_empty() || unstaged.is_empty() {
+        MAX_DIFF
+    } else {
+        MAX_DIFF / 2
+    };
     let mut sections = Vec::new();
     if !staged.is_empty() {
-        sections.push(format!("Staged changes\n\n{}", capped(&staged, MAX_DIFF)));
+        sections.push(format!("Staged changes\n\n{}", capped(&staged, limit)));
     }
     if !unstaged.is_empty() {
         sections.push(format!(
             "Working tree changes\n\n{}",
-            capped(&unstaged, MAX_DIFF)
+            capped(&unstaged, limit)
         ));
     }
     if sections.is_empty() {
@@ -601,11 +609,12 @@ fn parse_files(status: &[u8], numstat: &[u8]) -> Vec<Value> {
         .map(|field| String::from_utf8_lossy(field).into_owned())
         .collect();
     let mut files = Vec::new();
-    let mut index = 0;
-    while index + 1 < fields.len() {
-        let code = fields[index].trim();
-        let path = fields[index + 1].clone();
-        index += 2;
+    for pair in fields.chunks_exact(2) {
+        let [code, path] = pair else {
+            continue;
+        };
+        let code = code.trim();
+        let path = path.clone();
         let Some(letter) = code.chars().next().filter(|_| !path.is_empty()) else {
             continue;
         };
@@ -667,17 +676,31 @@ fn trimmed(output: &[u8]) -> String {
         .to_string()
 }
 
+/// `output` as text of at most `limit` bytes, with a note when some of it was left out.
 fn capped(output: &[u8], limit: usize) -> String {
-    let text = String::from_utf8_lossy(&output[..output.len().min(limit)]).into_owned();
-    if output.len() > limit {
-        let shown = if limit >= 1_024 * 1_024 {
-            format!("{} MiB", limit / (1_024 * 1_024))
-        } else {
-            format!("{limit} characters")
-        };
-        format!("{text}\n\n[Preview truncated at {shown}]")
+    let mut text = String::from_utf8_lossy(output.get(..limit).unwrap_or(output)).into_owned();
+    // Bytes that are not UTF-8 each become a three-byte mark: the text can be longer than what it was read from.
+    let mut end = text.len().min(limit);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let cut = output.len() > limit || end < text.len();
+    text.truncate(end);
+    if cut {
+        text.push_str(&format!("\n\n[Preview truncated at {}]", size_label(limit)));
+    }
+    text
+}
+
+/// A limit as the truncation note names it.
+fn size_label(limit: usize) -> String {
+    const KIB: usize = 1_024;
+    if limit >= KIB * KIB && limit.is_multiple_of(KIB * KIB) {
+        format!("{} MiB", limit / (KIB * KIB))
+    } else if limit >= KIB && limit.is_multiple_of(KIB) {
+        format!("{} KiB", limit / KIB)
     } else {
-        text
+        format!("{limit} characters")
     }
 }
 
@@ -837,6 +860,53 @@ mod tests {
         )
         .await;
         assert!(diff["text"].as_str().unwrap().contains("+one"), "{diff}");
+    }
+
+    #[test]
+    fn a_capped_diff_fits_a_relay_document_whatever_its_bytes() {
+        // Bytes that are not UTF-8 each become a three-byte mark when read as text.
+        let binary = vec![0xff_u8; 3 * 1_024 * 1_024];
+        let text = capped(&binary, MAX_DIFF);
+        assert!(text.len() < 900 * 1_024, "{} bytes", text.len());
+        assert!(
+            text.ends_with("[Preview truncated at 512 KiB]"),
+            "{:?}",
+            text.get(text.len().saturating_sub(40)..)
+        );
+        // The cut falls between characters.
+        assert_eq!(
+            capped("ééé".as_bytes(), 3),
+            "é\n\n[Preview truncated at 3 characters]"
+        );
+        assert_eq!(capped(b"short", MAX_BODY), "short");
+    }
+
+    #[tokio::test]
+    async fn a_file_changed_in_the_index_and_the_working_tree_answers_within_a_relay_document() {
+        let directory = repo();
+        let git = |args: &[&str]| {
+            let status = Command::new("git")
+                .args(args)
+                .current_dir(directory.path())
+                .status()
+                .expect("git");
+            assert!(status.success(), "git {args:?}");
+        };
+        // Some 800 KiB staged, and as much again changed since.
+        let lines = |mark: &str| {
+            format!("{mark}: a line of text long enough to add up to a large diff\n").repeat(14_000)
+        };
+        std::fs::write(directory.path().join("a.txt"), lines("staged")).expect("write");
+        git(&["add", "a.txt"]);
+        std::fs::write(directory.path().join("a.txt"), lines("unstaged")).expect("write");
+        let value = handle(
+            directory.path().to_str().unwrap(),
+            json!({ "op": "workspace_diff", "file": "a.txt" }),
+        )
+        .await;
+        let text = value["text"].as_str().unwrap();
+        assert!(text.contains("Staged changes") && text.contains("Working tree changes"));
+        assert!(text.len() < 900 * 1_024, "{} bytes", text.len());
     }
 
     #[tokio::test]
