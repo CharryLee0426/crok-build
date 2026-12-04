@@ -9,8 +9,9 @@ headlessly for scripting/CI, or embedded in editors via the Agent Client
 Protocol (ACP). It also ships **Crok Desktop**, a native macOS client for the
 same harness.
 
-Crok is a personal fork. It is not an official product of any company and has
-no official release: build it from this checkout.
+Crok is a personal fork. It is not an official product of any company. Install
+one of the fork's own [releases](https://github.com/CharryLee0426/crok-build/releases),
+or build it from this checkout.
 
 [What this fork changes](#what-this-fork-changes) ·
 [Building from source](#building-from-source) ·
@@ -49,9 +50,11 @@ no official release: build it from this checkout.
 - **Trace viewers.** `crok trace` and the in-TUI `/trace` show an agent's turns,
   tool calls, and reasoning in the terminal or as a self-contained HTML page.
 - **Voice dictation** transcribes with OpenRouter models.
-- **Browser and computer use** with any provider: the `browser` tool drives a
-  Chromium-based browser with a profile of its own, and the `computer` tool sees
-  the screen and uses the mouse and keyboard (macOS). Both follow Anthropic's
+- **Browser and computer use** with any provider: the `browser` tool works in a
+  window of its own in the Chrome you already use (or another Chromium-based
+  browser), signed in as you, or in a profile of its own when you set
+  `[toolset.browser] profile = "crok"`; the `computer` tool sees the screen and
+  uses the mouse and keyboard (macOS). Both follow Anthropic's
   browser and computer toolsets and are off until turned on with `/browser-use`
   and `/computer-use`, in Settings, or under `[features]`. See the
   [browser and computer use guide](crates/codegen/xai-grok-pager/docs/user-guide/28-browser-and-computer-use.md).
@@ -207,7 +210,8 @@ build script guard that keeps it from changing the global `/usr/local/bin/crok`
 link. Every build, test builds included, is signed with the same self-signed
 certificate (`release/codesign.sh`), so macOS keeps the Screen Recording,
 Accessibility and microphone permissions it gave the previous build. The app and
-disk image are not notarized and have no automatic updater. See the
+disk image are not notarized. Updates are installed when you ask for them
+(**Check for Updates…** or `crok upgrade`), never by themselves. See the
 [desktop guide](desktop/macOS/README.md) for
 installing, development builds, shortcuts, and local data storage.
 
@@ -298,7 +302,8 @@ swift test --package-path desktop/macOS   # desktop tests
 ## Continuous integration
 
 Every pull request into `main` runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml),
-which compiles each client and checks the release notes:
+which compiles each client, checks the release notes and runs the checks that
+need no build:
 
 | Job | Runner | Builds |
 |-----|--------|--------|
@@ -308,12 +313,14 @@ which compiles each client and checks the release notes:
 | iOS | `macos-26` | `xcodebuild build` of `mobile/iOS` for iOS devices, unsigned, with the newest Xcode 26 |
 | Android | `ubuntu-latest` | `./gradlew :app:assembleDebug` in `mobile/Android` |
 | Release notes | `ubuntu-latest` | `release/notes/check.sh --unreleased`: a `VERSION` with no release yet needs its notes in `release/notes/v<version>/` |
+| Checks | `ubuntu-latest` | `make check` (shellcheck over the fork's scripts, its Python, the eval runner's and observability tool's unit tests, the desktop tutorial against the terminal's pages), then the relay's type checks and offline check scripts |
 
 The last job, **All builds**, passes only when every job above succeeded. The
 "Protect main" ruleset requires it with no bypass, so a pull request cannot merge
 while any client fails to compile. A new job only needs adding to that job's
 `needs` list; the ruleset stays as it is. Runs on `main` keep the build caches
-warm for pull requests. CI only compiles: tests and lints stay local.
+warm for pull requests. Beyond **Checks**, CI only compiles: the Rust, Swift
+and Kotlin test suites and `cargo clippy` stay local.
 
 Merging a pull request that bumps `VERSION` releases that version:
 [`.github/workflows/release.yml`](.github/workflows/release.yml) builds the

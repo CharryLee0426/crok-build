@@ -8,7 +8,10 @@ and load provider credentials and configuration.
 
 ## Install
 
-Open `Crok-Desktop-<version>-arm64.dmg` and drag **Crok Desktop** to
+A [release](https://github.com/CharryLee0426/crok-build/releases) carries two disk
+images: `Crok-Desktop-<version>-arm64-macOS26-SDK.dmg` for macOS 26 and later
+(Liquid Glass), and `Crok-Desktop-<version>-arm64-macOS15-SDK.dmg` for macOS 14
+and 15. Open the one for your macOS and drag **Crok Desktop** to
 **Applications**. The app includes Crok Build, the same runtime and `crok` TUI as
 the CLI, so nothing else needs to be installed. It requires macOS 14 or later on
 Apple silicon. On first launch, connect a model provider in **Settings › Accounts**:
@@ -73,9 +76,9 @@ What makes it safe without a server or a Developer ID: every release carries
 public key is compiled into `crok`. The updater verifies that signature before it
 trusts anything in the release, checks each download against the signed
 manifest, and checks the new app's code signature with `codesign` before the
-swap. Nothing is modified in place: the new bundle is renamed in and the old one
-is removed (moved to the Trash under its version when macOS lets the updater
-reach the Trash, deleted otherwise). See
+swap. No file of the installed app is rewritten: the new version is staged beside
+it and exchanged for the old one in a single rename, and the old one is then
+deleted (it is not left in the Trash as a second Crok Desktop). See
 [`release/README.md`](../../release/README.md) for the release side.
 
 On macOS 13 and later, a terminal that replaces an app in `/Applications` may
