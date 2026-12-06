@@ -355,6 +355,9 @@ pub struct SamplingClient {
     /// Endpoint URL builder, resolved once from `base_url` and `query_params`.
     endpoint: EndpointTemplate,
     first_use_noted: Arc<AtomicBool>,
+    /// Set when the answer to this client's last OpenRouter request refused its output limit and a
+    /// lower one was learned from it. See [`Self::take_output_limit_lowered`].
+    output_limit_lowered: Arc<AtomicBool>,
 }
 
 impl std::fmt::Debug for SamplingClient {
@@ -740,7 +743,25 @@ impl SamplingClient {
             header_injector: config.header_injector,
             endpoint,
             first_use_noted: Arc::new(AtomicBool::new(false)),
+            output_limit_lowered: Arc::new(AtomicBool::new(false)),
         })
+    }
+
+    /// Whether this client's last request failed because the provider refused its output limit,
+    /// and a lower limit was learned from the refusal: the same request sent again asks for the
+    /// lower limit, so it is worth sending at once. Reading it clears it.
+    pub(crate) fn take_output_limit_lowered(&self) -> bool {
+        self.output_limit_lowered.swap(false, Ordering::Relaxed)
+    }
+
+    /// The output limit `body` goes out with, for reading a refusal against. Starts the request
+    /// with no refusal noted.
+    fn sent_output_limit(
+        &self,
+        body: &serde_json::Value,
+    ) -> Option<crate::provider_compat::SentOutputLimit> {
+        self.output_limit_lowered.store(false, Ordering::Relaxed);
+        crate::provider_compat::SentOutputLimit::of(body)
     }
 
     pub fn api_backend(&self) -> ApiBackend {
@@ -988,6 +1009,7 @@ impl SamplingClient {
         &self,
         response: reqwest::Response,
         sent_bearer: Option<&str>,
+        sent_output_limit: Option<&crate::provider_compat::SentOutputLimit>,
     ) -> Result<ChatCompletionResponse> {
         let status = response.status();
         let model_metadata = extract_model_metadata(response.headers());
@@ -1008,6 +1030,7 @@ impl SamplingClient {
                 ));
             }
             let message = user_facing_api_error_message(status, bytes.as_ref());
+            self.note_refused_output_limit(sent_output_limit, status, bytes.as_ref());
             return Err(SamplingError::Api {
                 status,
                 message,
@@ -1084,6 +1107,7 @@ impl SamplingClient {
             builder,
             sent_bearer,
         } = self.post(self.endpoint("chat/completions"));
+        let mut sent_output_limit = None;
         let built_request = if self.defaults.api_backend == ApiBackend::OpenRouter {
             let mut body = serde_json::to_value(&payload).map_err(SamplingError::Serialization)?;
             crate::provider_compat::prepare_openrouter_request(
@@ -1096,6 +1120,7 @@ impl SamplingClient {
                 self.defaults.context_window,
                 self.defaults.openrouter_reasoning,
             );
+            sent_output_limit = self.sent_output_limit(&body);
             self.build_json_request(grok_headers.apply(builder), &body)
                 .await?
         } else if let Some(dialect) =
@@ -1121,7 +1146,27 @@ impl SamplingClient {
             .record("status_code", status.as_u16() as i64);
         request_region.span().record("success", status.is_success());
 
-        self.handle_response(response, sent_bearer.as_deref()).await
+        self.handle_response(response, sent_bearer.as_deref(), sent_output_limit.as_ref())
+            .await
+    }
+
+    /// Learn from an error response that refuses the output limit the request asked for.
+    fn note_refused_output_limit(
+        &self,
+        sent: Option<&crate::provider_compat::SentOutputLimit>,
+        status: reqwest::StatusCode,
+        body: &[u8],
+    ) {
+        if let Some(sent) = sent
+            && crate::provider_compat::learn_output_limit_from_response(
+                sent,
+                status,
+                &String::from_utf8_lossy(body),
+            )
+            .is_some()
+        {
+            self.output_limit_lowered.store(true, Ordering::Relaxed);
+        }
     }
 
     /// Serialize `payload` onto `builder` the way `RequestBuilder::json` does
@@ -1251,6 +1296,7 @@ impl SamplingClient {
         let http_request = grok_headers
             .apply(builder)
             .header(ACCEPT, HeaderValue::from_static("text/event-stream"));
+        let mut sent_output_limit = None;
         let built_request = if self.defaults.api_backend == ApiBackend::OpenRouter {
             let mut body =
                 serde_json::to_value(&streaming_request).map_err(SamplingError::Serialization)?;
@@ -1264,6 +1310,7 @@ impl SamplingClient {
                 self.defaults.context_window,
                 self.defaults.openrouter_reasoning,
             );
+            sent_output_limit = self.sent_output_limit(&body);
             self.build_json_request(http_request, &body).await?
         } else if let Some(dialect) =
             crate::provider_compat::ChatDialect::of(&self.defaults.api_backend)
@@ -1317,6 +1364,7 @@ impl SamplingClient {
 
             let bytes = response.bytes().await?;
             let message = user_facing_api_error_message(status, bytes.as_ref());
+            self.note_refused_output_limit(sent_output_limit.as_ref(), status, bytes.as_ref());
             span_timing.span().record(ERROR, message.as_str());
             tracing::error!(
                 status = %status,
@@ -1353,6 +1401,9 @@ impl SamplingClient {
         let event_stream = byte_stream.eventsource();
 
         let dialect = crate::provider_compat::ChatDialect::of(&self.defaults.api_backend);
+        // A provider behind OpenRouter can refuse the output limit after the stream has opened
+        // (MiniMax does), so the refusal is read where the stream reports it.
+        let output_limit_lowered = Arc::clone(&self.output_limit_lowered);
 
         // Map SSE events into ChatCompletionChunk.
         // Uses `scan` so that `[DONE]` and transport errors both terminate the stream (`None`)
@@ -1377,6 +1428,15 @@ impl SamplingClient {
                         );
 
                         if let Some(stream_error) = try_parse_stream_error(data) {
+                            if let Some(sent) = &sent_output_limit
+                                && crate::provider_compat::learn_output_limit_from_stream(
+                                    sent,
+                                    &stream_error,
+                                )
+                                .is_some()
+                            {
+                                output_limit_lowered.store(true, Ordering::Relaxed);
+                            }
                             Some(Err(stream_error))
                         } else if let Some(dialect) = dialect {
                             Some(
@@ -2487,6 +2547,35 @@ impl SamplingClient {
 
     /// [`Self::conversation_collect`] with a caller-chosen idle timeout, for short side calls (autocomplete, memory notes) that must give up fast.
     pub async fn conversation_collect_with_idle_timeout(
+        &self,
+        request: ConversationRequest,
+        idle_timeout: std::time::Duration,
+    ) -> Result<ConversationResponse> {
+        // Only OpenRouter requests learn output limits, and only they pay for the copy.
+        if self.defaults.api_backend != ApiBackend::OpenRouter {
+            return self.conversation_collect_once(request, idle_timeout).await;
+        }
+        let mut lowered = 0;
+        loop {
+            let result = self
+                .conversation_collect_once(request.clone(), idle_timeout)
+                .await;
+            // A refusal of the output limit lowered it: the same request now asks for less.
+            if result.is_err()
+                && self.take_output_limit_lowered()
+                && lowered < Self::OUTPUT_LIMIT_RESENDS
+            {
+                lowered += 1;
+                continue;
+            }
+            return result;
+        }
+    }
+
+    /// How often a side call is sent again after a refusal lowered its output limit.
+    const OUTPUT_LIMIT_RESENDS: u32 = 3;
+
+    async fn conversation_collect_once(
         &self,
         request: ConversationRequest,
         idle_timeout: std::time::Duration,

@@ -243,7 +243,230 @@ pub(crate) fn prepare_openrouter_request(
             mark_cache_breakpoints(messages);
         }
     }
+    hold_to_learned_output_limit(body);
     fit_output_to_context(body, context_window);
+}
+
+/// The name a model's learned output limit is kept under: the picker's id for the model.
+fn output_limit_key(model: &str) -> String {
+    format!("openrouter/{model}")
+}
+
+/// Ask for no more output than the model's provider has already refused more than.
+fn hold_to_learned_output_limit(body: &mut serde_json::Map<String, Value>) {
+    let (Some(model), Some(limit)) = (
+        body.get("model").and_then(Value::as_str),
+        body.get("max_tokens").and_then(Value::as_u64),
+    ) else {
+        return;
+    };
+    if let Some(learned) = xai_grok_models::output_limits::learned(&output_limit_key(model))
+        && learned < limit
+    {
+        body.insert("max_tokens".into(), json!(learned));
+    }
+}
+
+/// The output limit an OpenRouter request went out with, kept to read a refusal of it against.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct SentOutputLimit {
+    model: String,
+    max_tokens: u64,
+}
+
+impl SentOutputLimit {
+    /// What `body`, as it is sent, asks for. `None` when it names no limit: then a refusal is not
+    /// about one.
+    pub(crate) fn of(body: &Value) -> Option<Self> {
+        Some(Self {
+            model: body.get("model")?.as_str()?.to_owned(),
+            max_tokens: body.get("max_tokens")?.as_u64()?,
+        })
+    }
+}
+
+/// The least limit a refusal is believed to name. Below it a number in an error message is more
+/// likely something else, and no model worth a coding turn stops there.
+const LEARNED_OUTPUT_LIMIT_MIN: u64 = 1024;
+
+/// The least limit arrived at by halving, when a refusal names no number.
+const HALVED_OUTPUT_LIMIT_MIN: u64 = 4096;
+
+/// Learn from an error response to a request that asked for `sent`. `body` is the response as it
+/// arrived: OpenRouter wraps the provider's own message, which is where the limit is named.
+/// Returns the limit the same request asks for when sent again, if that is now lower.
+pub(crate) fn learn_output_limit_from_response(
+    sent: &SentOutputLimit,
+    status: reqwest::StatusCode,
+    body: &str,
+) -> Option<u64> {
+    // A 402 names what the account can afford and a 429 what the rate allows: neither is the model's limit.
+    if !matches!(status.as_u16(), 400 | 422) {
+        return None;
+    }
+    learn_refused_output_limit(sent, body)
+}
+
+/// Learn from an error that arrived inside a response stream; see [`learn_output_limit_from_response`].
+pub(crate) fn learn_output_limit_from_stream(
+    sent: &SentOutputLimit,
+    error: &SamplingError,
+) -> Option<u64> {
+    match error {
+        SamplingError::StreamError { message, .. } => learn_refused_output_limit(sent, message),
+        _ => None,
+    }
+}
+
+fn learn_refused_output_limit(sent: &SentOutputLimit, message: &str) -> Option<u64> {
+    let limit = refused_output_limit(message, sent.max_tokens)?;
+    let key = output_limit_key(&sent.model);
+    if xai_grok_models::output_limits::learn(&key, limit) {
+        tracing::warn!(
+            model = %sent.model,
+            sent = sent.max_tokens,
+            limit,
+            "the provider refused the output limit; this model is asked for less from here on"
+        );
+    }
+    // Another request may have learned the limit first. Either way this one now asks for less.
+    xai_grok_models::output_limits::learned(&key).filter(|known| *known < sent.max_tokens)
+}
+
+/// The output limit to ask for after `message` refused a request that asked for `sent`, or `None`
+/// when the message is about something else.
+///
+/// Providers word this each their own way and none sends a code for it:
+/// MiniMax "does not support max tokens > 262144", OpenAI "max_tokens is too large: 100000. This
+/// model supports at most 16384 completion tokens", Anthropic "max_tokens: 200000 > 64000, which
+/// is the maximum allowed number of output tokens", DeepSeek "the valid range of max_tokens is
+/// [1, 8192]". So this reads for the parameter's name, words that set a bound, and the largest
+/// number below what was sent. A refusal that names no number halves the limit. A wrong reading
+/// only ever asks for less, and is forgotten after `output_limits::LEARNED_LIMIT_TTL`.
+fn refused_output_limit(message: &str, sent: u64) -> Option<u64> {
+    if xai_grok_sampling_types::is_context_length_error(message) {
+        return None;
+    }
+    let text: String = message
+        .chars()
+        .map(|c| match c {
+            '_' | '-' => ' ',
+            c => c.to_ascii_lowercase(),
+        })
+        .collect();
+    let has = |words: &[&str]| words.iter().any(|word| text.contains(word));
+    if !has(&[
+        "max tokens",
+        "max completion tokens",
+        "max output tokens",
+        "max new tokens",
+        "maxtokens",
+        "maxoutputtokens",
+        "maxcompletiontokens",
+    ]) {
+        return None;
+    }
+    // What the account can pay for or the rate allows is not what the model takes.
+    if has(&[
+        "credit",
+        "afford",
+        "balance",
+        "quota",
+        "rate limit",
+        "per minute",
+    ]) {
+        return None;
+    }
+    let named = standalone_numbers(message)
+        .into_iter()
+        .filter(|number| (LEARNED_OUTPUT_LIMIT_MIN..sent).contains(number))
+        .max();
+    match named {
+        Some(limit) => has(&[
+            ">",
+            "<",
+            "≤",
+            "too large",
+            "too high",
+            "too big",
+            "exceed",
+            "at most",
+            "no more than",
+            "maximum",
+            "less than",
+            "greater than",
+            "larger than",
+            "above",
+            "up to",
+            "limit",
+            "range",
+            "not support",
+            "cannot be",
+        ])
+        // Vertex: "the supported range is from 1 (inclusive) to 65537 (exclusive)".
+        .then(|| limit - u64::from(text.contains("(exclusive)"))),
+        // Only wording that can mean nothing but "too much": a request can also be refused for
+        // a limit that is too low for the reasoning it asks for.
+        None => (sent / 2 >= HALVED_OUTPUT_LIMIT_MIN
+            && has(&[
+                "too large",
+                "too high",
+                "too big",
+                "at most",
+                "no more than",
+                "less than or equal",
+            ]))
+        .then_some(sent / 2),
+    }
+}
+
+/// The whole numbers in `message` that stand alone: "262144" and "1,048,576", but not the digits
+/// of a model name, a version or a date ("MiniMax-M4", "gpt-4o-2024-08-06", "v4.1").
+fn standalone_numbers(message: &str) -> Vec<u64> {
+    let bytes = message.as_bytes();
+    let digit = |at: usize| bytes.get(at).is_some_and(u8::is_ascii_digit);
+    let mut numbers = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        if !digit(at) {
+            at += 1;
+            continue;
+        }
+        let start = at;
+        let mut value = Some(0u64);
+        let mut first_group = None;
+        loop {
+            while let Some(byte) = bytes.get(at).filter(|byte| byte.is_ascii_digit()) {
+                value = value
+                    .and_then(|value| value.checked_mul(10))
+                    .and_then(|value| value.checked_add(u64::from(byte - b'0')));
+                at += 1;
+            }
+            // A thousands separator: after at most three digits, a comma, exactly three digits,
+            // and then no fourth.
+            let separator = bytes.get(at) == Some(&b',')
+                && *first_group.get_or_insert(at - start) <= 3
+                && digit(at + 1)
+                && digit(at + 2)
+                && digit(at + 3)
+                && !digit(at + 4);
+            if !separator {
+                break;
+            }
+            at += 1;
+        }
+        let joins = |byte: &u8| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'/');
+        let joined_before = start
+            .checked_sub(1)
+            .and_then(|before| bytes.get(before))
+            .is_some_and(|byte| joins(byte) || *byte == b'.');
+        let joined_after =
+            bytes.get(at).is_some_and(joins) || (bytes.get(at) == Some(&b'.') && digit(at + 1));
+        if let Some(value) = value.filter(|_| !joined_before && !joined_after) {
+            numbers.push(value);
+        }
+    }
+    numbers
 }
 
 /// Turn a forced tool call into `auto` and ask for the call in words.
@@ -1676,6 +1899,187 @@ mod tests {
             {"type": "image_url", "image_url": {"url": image}}
         ]});
         assert!(estimate(with_image) < ATTACHMENT_TOKENS + 100);
+    }
+
+    /// What MiniMax answered inside the stream when asked for the 524,288 tokens OpenRouter listed.
+    const MINIMAX_REFUSAL: &str = "Minimax midstream error: invalid params, model[MiniMax-M4] does not support max tokens > 262144";
+
+    #[test]
+    fn a_refusal_of_the_output_limit_names_the_limit_in_each_providers_words() {
+        for (message, sent, limit) in [
+            (MINIMAX_REFUSAL, 524_288, 262_144),
+            (
+                "max_tokens is too large: 100000. This model supports at most 16384 completion tokens, whereas you provided 100000.",
+                100_000,
+                16_384,
+            ),
+            (
+                "max_tokens: 200000 > 64000, which is the maximum allowed number of output tokens for claude-opus-5-5-20261001",
+                200_000,
+                64_000,
+            ),
+            (
+                "Invalid max_tokens value, the valid range of max_tokens is [1, 8192]",
+                131_072,
+                8_192,
+            ),
+            (
+                "Unable to submit request because it has a maxOutputTokens value of 131072 but the supported range is from 1 (inclusive) to 65537 (exclusive).",
+                131_072,
+                65_536,
+            ),
+            (
+                "`max_completion_tokens` must be less than or equal to `1,048,576`, got 2,000,000 for gpt-4o-2024-08-06",
+                2_000_000,
+                1_048_576,
+            ),
+            (
+                // OpenRouter's wrapping of a provider's 400, as the response body carries it.
+                r#"{"error":{"message":"Provider returned error","code":400,"metadata":{"raw":"{\"error\":{\"message\":\"max_tokens (131072) exceeds the limit of 32768.\"}}","provider_name":"Fixture"}}}"#,
+                131_072,
+                32_768,
+            ),
+            // No number below what was sent: half as much.
+            ("max_tokens is too large", 131_072, 65_536),
+            (
+                "The max_new_tokens value is too high for this model.",
+                32_768,
+                16_384,
+            ),
+        ] {
+            assert_eq!(
+                refused_output_limit(message, sent),
+                Some(limit),
+                "{message}"
+            );
+        }
+    }
+
+    #[test]
+    fn other_errors_are_not_read_as_a_refusal_of_the_output_limit() {
+        for (message, sent) in [
+            // The prompt and the output together: fitting the output is `fit_output_to_context`'s job.
+            (
+                "This endpoint's maximum context length is 1048576 tokens. However, you requested about 1048652 tokens (85872 of text input, 19062 of tool input, 943718 in the output). Please reduce the length of either one, or use the \"transforms\" parameter.",
+                943_718,
+            ),
+            // What the account can pay for is not what the model takes.
+            (
+                "This request requires more credits, or fewer max_tokens. You requested up to 131072 tokens, but can only afford 23532.",
+                131_072,
+            ),
+            (
+                "Rate limit reached: Limit 30000, Requested 131500 tokens per minute. Lower max_tokens.",
+                131_072,
+            ),
+            // Too little, not too much.
+            (
+                "`max_tokens` must be greater than `thinking.budget_tokens`.",
+                131_072,
+            ),
+            ("max_tokens must be a positive integer", 131_072),
+            // Nothing about the output limit.
+            ("Provider returned error", 131_072),
+            (
+                "Model fixture-4096 is overloaded, at most 2000 requests",
+                131_072,
+            ),
+            // The number is the one that was sent, and nothing says it is too much.
+            ("Could not parse request: max_tokens=131072", 131_072),
+            // Halving would leave too little to answer with.
+            ("max_tokens is too large", 4_096),
+        ] {
+            assert_eq!(refused_output_limit(message, sent), None, "{message}");
+        }
+    }
+
+    #[test]
+    fn numbers_that_are_part_of_a_name_or_a_date_are_not_limits() {
+        assert_eq!(
+            standalone_numbers(
+                "model[MiniMax-M4] gpt-4o-2024-08-06 v4.1 glm-4.6 16k limit 262144, 1,048,576 or [1, 8192]; 2026-12-06 at 3.5x (64000)."
+            ),
+            vec![262_144, 1_048_576, 1, 8_192, 64_000]
+        );
+        assert_eq!(standalone_numbers("99999999999999999999999 12"), vec![12]);
+        assert_eq!(
+            standalone_numbers("1234,567 and 12,34"),
+            vec![1234, 567, 12, 34]
+        );
+    }
+
+    #[test]
+    fn a_learned_output_limit_is_what_the_model_is_asked_for_from_then_on() {
+        // Learned limits are shared by the process, so this model is this test's alone.
+        let model = "fixture-learns/m4";
+        let sent = |limit: u64| {
+            sent_max_tokens(
+                openrouter_request(model, "Count the branches.", limit),
+                1_000_000,
+            )
+        };
+        assert_eq!(sent(524_288), Some(524_288));
+
+        let refused = SentOutputLimit::of(&json!({"model": model, "max_tokens": 524_288})).unwrap();
+        let stream_error = |message: &str| SamplingError::StreamError {
+            error_type: "unknown".into(),
+            message: message.into(),
+            code: None,
+        };
+        assert_eq!(
+            learn_output_limit_from_stream(&refused, &stream_error("Provider disconnected")),
+            None
+        );
+        assert_eq!(sent(524_288), Some(524_288));
+        assert_eq!(
+            learn_output_limit_from_stream(&refused, &stream_error(MINIMAX_REFUSAL)),
+            Some(262_144)
+        );
+        // A second request that was refused at the same moment is sent again too.
+        assert_eq!(
+            learn_output_limit_from_stream(&refused, &stream_error(MINIMAX_REFUSAL)),
+            Some(262_144)
+        );
+        assert_eq!(sent(524_288), Some(262_144));
+        assert_eq!(sent(131_072), Some(131_072), "a lower limit is left alone");
+        assert_eq!(
+            sent_max_tokens(
+                openrouter_request("fixture-learns/other", "Count the branches.", 524_288),
+                1_000_000,
+            ),
+            Some(524_288),
+            "another model is asked for what it lists"
+        );
+
+        // A request that already asked for no more than the limit learns nothing from it.
+        let within = SentOutputLimit::of(&json!({"model": model, "max_tokens": 262_144})).unwrap();
+        assert_eq!(
+            learn_output_limit_from_stream(&within, &stream_error(MINIMAX_REFUSAL)),
+            None
+        );
+    }
+
+    #[test]
+    fn only_a_bad_request_teaches_an_output_limit() {
+        let model = "fixture-learns/by-status";
+        let sent = SentOutputLimit::of(&json!({"model": model, "max_tokens": 131_072})).unwrap();
+        let body = r#"{"error":{"message":"max_tokens is too large: 131072. This model supports at most 16384 completion tokens."}}"#;
+        for status in [401, 402, 403, 429, 500, 503] {
+            assert_eq!(
+                learn_output_limit_from_response(
+                    &sent,
+                    reqwest::StatusCode::from_u16(status).unwrap(),
+                    body
+                ),
+                None,
+                "{status}"
+            );
+        }
+        assert_eq!(
+            learn_output_limit_from_response(&sent, reqwest::StatusCode::BAD_REQUEST, body),
+            Some(16_384)
+        );
+        assert_eq!(SentOutputLimit::of(&json!({"model": model})), None);
     }
 
     fn set(body: &mut Value, key: &str, value: Value) {

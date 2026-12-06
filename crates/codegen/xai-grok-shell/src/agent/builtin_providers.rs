@@ -78,6 +78,8 @@ const OPENROUTER_CACHE_FILE: &str = "openrouter-models.json";
 const DEEPSEEK_CACHE_FILE: &str = "deepseek-models.json";
 const ANTHROPIC_CACHE_FILE: &str = "anthropic-models.json";
 const META_CACHE_FILE: &str = "meta-models.json";
+/// Output limits learned from providers' refusals; see `xai_grok_models::output_limits`.
+const LEARNED_OUTPUT_LIMITS_FILE: &str = "learned-output-limits.json";
 
 pub fn openrouter_cache_path() -> PathBuf {
     xai_grok_config::grok_home().join(OPENROUTER_CACHE_FILE)
@@ -93,6 +95,22 @@ pub fn anthropic_cache_path() -> PathBuf {
 
 pub fn meta_cache_path() -> PathBuf {
     xai_grok_config::grok_home().join(META_CACHE_FILE)
+}
+
+pub fn learned_output_limits_path() -> PathBuf {
+    xai_grok_config::grok_home().join(LEARNED_OUTPUT_LIMITS_FILE)
+}
+
+/// Have the output limits this process learns saved in the crok home, and the saved ones applied.
+/// Unit tests keep theirs in memory so that no test reads or writes the real home.
+fn keep_learned_output_limits() {
+    #[cfg(not(test))]
+    {
+        static OPENED: std::sync::Once = std::sync::Once::new();
+        OPENED.call_once(|| {
+            xai_grok_models::output_limits::open(&learned_output_limits_path());
+        });
+    }
 }
 
 pub(crate) fn provider_from_id(id: &str) -> Option<ModelProvider> {
@@ -576,10 +594,10 @@ pub(crate) fn openrouter_entry(model: &OpenRouterModel) -> ModelEntry {
         // service default until the client understands those effort values.
         entry.info.supports_reasoning_effort = false;
     }
+    // Not the catalog's ceiling as it stands: see `openrouter::DEFAULT_OUTPUT_CEILING`. A model's
+    // own `max_completion_tokens` in config.toml is applied after this and is sent as written.
     entry.info.max_completion_tokens = model
-        .top_provider
-        .max_completion_tokens
-        .filter(|n| *n > 0)
+        .default_output_limit()
         .and_then(|n| u32::try_from(n).ok());
     entry
 }
@@ -737,6 +755,8 @@ pub(crate) fn meta_entry(model: &MetaModel) -> ModelEntry {
 }
 
 pub(crate) fn extend_catalog(cfg: &Config, catalog: &mut IndexMap<String, ModelEntry>) {
+    // Every model is resolved through a catalog, so this runs before the first request is sent.
+    keep_learned_output_limits();
     extend_catalog_with_models(cfg, catalog, cached_models);
     hide_xai_hosted_models(catalog);
 }
@@ -1475,6 +1495,50 @@ mod tests {
                 .api_key
                 .as_deref(),
             Some("sk-model-fixture")
+        );
+    }
+
+    /// MiniMax M4 as OpenRouter listed it on 2026-12-06. MiniMax refused any request asking for
+    /// more than 262,144 tokens, so sending the listed ceiling failed every turn.
+    fn listed_above_what_it_takes(id: &str) -> OpenRouterModel {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "name": "MiniMax: MiniMax M4", "context_length": 1_000_000,
+            "supported_parameters": ["max_tokens", "reasoning", "tools"],
+            "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]},
+            "top_provider": {"context_length": 1_000_000, "max_completion_tokens": 524_288}
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_listed_output_ceiling_is_held_to_the_default_unless_the_user_sets_one() {
+        let entry = openrouter_entry(&listed_above_what_it_takes("fixture-minimax/m4"));
+        assert_eq!(entry.info.max_completion_tokens, Some(131_072));
+        assert_eq!(entry.info.context_window.get(), 1_000_000);
+
+        let cfg = config(
+            r#"
+            [model_providers.openrouter]
+            api_key = "sk-provider-fixture"
+
+            [model."openrouter/fixture-minimax/m4-configured"]
+            max_completion_tokens = 262144
+        "#,
+        );
+        let mut discovered = IndexMap::new();
+        extend_catalog_with_models(&cfg, &mut discovered, || {
+            vec![
+                listed_above_what_it_takes("fixture-minimax/m4"),
+                listed_above_what_it_takes("fixture-minimax/m4-configured"),
+            ]
+        });
+        let catalog = resolve_model_list(&cfg, Some(discovered));
+        let limit = |id: &str| catalog.get(id).unwrap().info.max_completion_tokens;
+        assert_eq!(limit("openrouter/fixture-minimax/m4"), Some(131_072));
+        assert_eq!(
+            limit("openrouter/fixture-minimax/m4-configured"),
+            Some(262_144),
+            "what the user wrote is sent as written"
         );
     }
 

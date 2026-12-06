@@ -12,6 +12,7 @@ pub mod deepseek;
 pub mod glm;
 pub mod meta;
 pub mod openrouter;
+pub mod output_limits;
 pub mod pricing;
 
 /// The raw JSON, embedded at compile time.
