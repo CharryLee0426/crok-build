@@ -30,6 +30,8 @@ pub const WINDOW_HEIGHT: u32 = 900;
 const PORT_FILE: &str = "DevToolsActivePort";
 const START_TIMEOUT: Duration = Duration::from_secs(20);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+/// How many times a browser that listens without answering is tried before the call fails.
+const BUSY_ATTEMPTS: u32 = 3;
 /// How long the user's browser may wait for the user to answer "Allow remote debugging?".
 pub const APPROVAL_TIMEOUT: Duration = Duration::from_secs(120);
 /// A refusal this quick came from the browser, not from a person: it had no window to ask in.
@@ -83,9 +85,7 @@ pub async fn connect_or_launch(
     executable: Option<&Path>,
     headless: bool,
 ) -> Result<Connected, String> {
-    if let Some(url) = read_endpoint(profile)
-        && let Ok(connection) = CdpConnection::connect(&url, CONNECT_TIMEOUT).await
-    {
+    if let Some(connection) = connect_running(profile, CONNECT_TIMEOUT).await? {
         return Ok(Connected {
             connection,
             launched: false,
@@ -112,6 +112,41 @@ pub async fn connect_or_launch(
         executable.display(),
         START_TIMEOUT.as_secs(),
         profile.display()
+    ))
+}
+
+/// Connect to the browser already running on `profile`; `None` when there is none: no port file,
+/// or one left by a browser that has since quit. A browser that takes the connection and then
+/// says nothing is busy, not gone. Starting another on its profile would only hand over to it,
+/// and removing its port file would leave no session able to find it, so that is an error.
+async fn connect_running(
+    profile: &Path,
+    timeout: Duration,
+) -> Result<Option<Arc<CdpConnection>>, String> {
+    let Some(endpoint) = port_file_endpoint(profile) else {
+        return Ok(None);
+    };
+    for _ in 0..BUSY_ATTEMPTS {
+        // The inner limit is the longer one, so running out of time is told apart from an answer
+        let attempt = tokio::time::timeout(
+            timeout,
+            CdpConnection::connect(&endpoint.url(), timeout * 2),
+        )
+        .await;
+        match attempt {
+            Ok(Ok(connection)) => return Ok(Some(connection)),
+            // Nothing listens there, or what does is not this profile's browser
+            Ok(Err(_)) => return Ok(None),
+            Err(_) => {}
+        }
+        if reachable(vec![endpoint.clone()]).await.is_empty() {
+            return Ok(None);
+        }
+    }
+    Err(format!(
+        "The browser on the profile {} is running but did not answer within {} s, so Crok did not start another one on it. Try again; if it still does not answer, quit that browser.",
+        profile.display(),
+        (timeout * BUSY_ATTEMPTS).as_secs()
     ))
 }
 
@@ -846,6 +881,37 @@ mod tests {
             ask(&[Endpoint::new(other)]).await.err(),
             Some(Answer::Failed(message)) if message.contains("is not the browser's own")
         ));
+    }
+
+    #[tokio::test]
+    async fn a_busy_browser_is_not_taken_for_one_that_quit() {
+        /// Whether a browser on `profile` took the connection.
+        async fn running(profile: &Path) -> Result<bool, String> {
+            connect_running(profile, Duration::from_millis(100))
+                .await
+                .map(|connection| connection.is_some())
+        }
+        let profile = tempfile::tempdir().unwrap();
+        let port_file = profile.path().join(PORT_FILE);
+        assert_eq!(running(profile.path()).await, Ok(false), "no port file");
+
+        // Connections wait in the listener's queue: taken by the system, never answered
+        let busy = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = busy.local_addr().unwrap().port();
+        std::fs::write(&port_file, format!("{port}\n/devtools/browser/abc\n")).unwrap();
+        let error = running(profile.path()).await.unwrap_err();
+        assert!(error.contains("did not answer"), "{error}");
+        assert!(port_file.exists());
+
+        // The same file once that browser has quit
+        drop(busy);
+        assert_eq!(running(profile.path()).await, Ok(false), "nothing listens");
+
+        // Another program's server on the port the browser left
+        let other = refusing_server(404, Duration::ZERO).await;
+        let port = other.rsplit_once(':').unwrap().1;
+        std::fs::write(&port_file, format!("{port}\n/devtools/browser/abc\n")).unwrap();
+        assert_eq!(running(profile.path()).await, Ok(false), "not the browser");
     }
 
     #[tokio::test]

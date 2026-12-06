@@ -49,7 +49,6 @@ launch() { # <state-dir> <label>: starts the app, the probe, and the sampler
         CROK_DESKTOP_BROWSER="${BROWSER_PAGE:-}" \
         "$APP" -ApplePersistenceIgnoreState YES >"$OUT/$label.app.log" 2>&1 &
     APP_PID=$!
-    T_LAUNCH=$(python3 -c 'import time; print(time.time())')
     WINDOW_MS=$("$PROBE" wait-window "$APP_PID" 180)
     "$PROBE" probe "$APP_PID" "$OUT/probe-$label.csv" 50 &
     PROBE_PID=$!
@@ -81,12 +80,12 @@ for scenario in $SCENARIOS; do
         "$PROBE" send "$APP_PID" "fixture:long:$ROUNDS:$PACED Run the whole suite, fix what fails, repeat." >/dev/null
         for _ in $(seq 1 "${STREAM_TIMEOUT:-1200}"); do [ -f "$dir/done" ] && break; sleep 0.5; done
         echo "fill,$(cat "$dir/done.fill")" >>"$OUT/marks-$LABEL.csv"
-        mark done
+        mark "done"
         sleep 8   # the tail: batched updates, the final save
         mark end
         echo "stream: window ${WINDOW_MS}ms, sent → done $(python3 -c "import sys;l=dict(x.strip().split(',') for x in open('$OUT/marks-stream.csv'));print(round(float(l['done'])-float(l['send']),1))")s"
         stop_app
-        ls -l "$dir/state.json" | awk '{print "stream: state file " $5 " bytes"}'
+        echo "stream: state file $(stat -f %z "$dir/state.json") bytes"
         ;;
     browser)
         dir="$OUT/state-browser"; rm -rf "$dir"; mkdir -p "$dir/project"; git init -q "$dir/project"
@@ -122,7 +121,7 @@ PAGE
         "$PROBE" send "$APP_PID" "fixture:long:$ROUNDS:$PACED Run the whole suite, fix what fails, repeat." >/dev/null
         for _ in $(seq 1 "${STREAM_TIMEOUT:-1200}"); do [ -f "$dir/done" ] && break; sleep 0.5; done
         echo "fill,$(cat "$dir/done.fill")" >>"$OUT/marks-$LABEL.csv"
-        mark done
+        mark "done"
         sleep 8
         mark end
         echo "browser: window ${WINDOW_MS}ms, sent → done $(python3 -c "import sys;l=dict(x.strip().split(',') for x in open('$OUT/marks-browser.csv'));print(round(float(l['done'])-float(l['send']),1))")s"
@@ -146,7 +145,7 @@ PAGE
             echo "{\"t\":$(python3 -c 'import time; print(time.time())'),\"ax\":$("$PROBE" transcript "$APP_PID" 2>/dev/null || echo null)}" >>"$OUT/transcript-replay.jsonl"
             sleep 2
         done
-        mark done
+        mark "done"
         sleep 8
         mark end
         echo "replay: sent → done $(python3 -c "import sys;l=dict(x.strip().split(',') for x in open('$OUT/marks-replay.csv'));print(round(float(l['done'])-float(l['send']),1))")s"

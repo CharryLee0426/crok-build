@@ -131,6 +131,30 @@ final class TranscriptWindowTests: XCTestCase {
         XCTAssertEqual(window.parts.first?.range.afterSeq, 45)
     }
 
+    /// The fixed part a split leaves is the oldest part loaded, and it ends where the window opened: older items are
+    /// still there to load.
+    func testASplitKeepsOlderItemsReachable() async throws {
+        relay.add(100)
+        start()
+        var ready = try await settled()
+        XCTAssertTrue(ready)
+        XCTAssertTrue(window.hasOlder)
+        relay.add(45)  // 85 in the live end (61...145): it splits
+        relay.flush()
+        ready = try await eventually { self.window.parts.count == 2 && self.window.retiring.isEmpty }
+        XCTAssertTrue(ready)
+        XCTAssertEqual(window.parts.last?.role, .fixed)
+        XCTAssertEqual(shownSeqs, (61...145).map(Double.init))
+        XCTAssertTrue(window.hasOlder, "items 1...60 are not loaded yet")
+        window.loadOlder()
+        XCTAssertTrue(window.isLoadingOlder)
+        ready = try await eventually { !self.window.isLoadingOlder }
+        XCTAssertTrue(ready)
+        XCTAssertEqual(relay.asked.last, TranscriptRange(throughSeq: 60, limit: 60))
+        XCTAssertFalse(window.hasOlder, "the beginning of the session")
+        XCTAssertEqual(shownSeqs, (1...145).map(Double.init))
+    }
+
     func testTheLiveEndSplitsWhenItHoldsTooMuchText() async throws {
         let long = String(repeating: "x", count: 30_000)
         relay.add(4, text: long)

@@ -297,8 +297,11 @@ struct ReadOnlyTextView: NSViewRepresentable {
         /// text is another height.
         private(set) var awaitsImage = false
 
-        /// A reply's image, once loaded; until then it shows as a link.
+        /// A reply's image, once loaded; until then it shows as a link. One at a web address
+        /// stays a link: showing it would ask its server for it with nobody having asked to see it
+        /// (see `MarkdownImageCache.showsUnasked`).
         private func image(_ url: URL) -> NSImage? {
+            guard MarkdownImageCache.showsUnasked(url) else { return nil }
             if let image = MarkdownImageCache.shared.image(for: url) { return image }
             awaitsImage = true
             MarkdownImageCache.shared.load(url) { [weak self] in self?.imageLoaded() }

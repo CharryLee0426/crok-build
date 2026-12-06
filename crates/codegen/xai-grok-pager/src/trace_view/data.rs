@@ -1123,15 +1123,16 @@ fn finish(data: &mut TraceData) {
             }
         }
     }
+    // Counted again now that tool records have their turns, in one pass for every turn.
+    let mut events_in_turn = BTreeMap::<u64, usize>::new();
+    for turn in data.events.iter().filter_map(|event| event.turn) {
+        *events_in_turn.entry(turn).or_default() += 1;
+    }
     for turn in turns.values_mut() {
         turn.duration_ms = time_ms(&turn.ended_at)
             .zip(time_ms(&turn.started_at))
             .and_then(|(end, start)| u64::try_from(end - start).ok());
-        turn.event_count = data
-            .events
-            .iter()
-            .filter(|event| event.turn == Some(turn.number))
-            .count();
+        turn.event_count = events_in_turn.get(&turn.number).copied().unwrap_or(0);
     }
     data.tools = tools.into_values().collect();
     data.tools

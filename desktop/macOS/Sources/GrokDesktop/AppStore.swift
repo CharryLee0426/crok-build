@@ -360,10 +360,17 @@ final class AppStore: ObservableObject {
         self.defaults = defaults
         archive = TranscriptArchive(stateFile: stateFile)
         ImageStore.directory = stateFile.deletingLastPathComponent().appendingPathComponent("images", isDirectory: true)
-        if let data = try? Data(contentsOf: stateFile), var saved = try? JSONDecoder().decode(DesktopState.self, from: data) {
+        switch Self.readState(stateFile) {
+        case .success(var saved?):
             archive.load(into: &saved.conversations)
             state = saved
-            ImageStore.sweep(keeping: ImageStore.referenced(by: saved.conversations))
+            // A history that was set aside still refers to its images, which this one does not know about.
+            if !Self.hasUnreadableHistory(beside: stateFile) {
+                ImageStore.sweep(keeping: ImageStore.referenced(by: saved.conversations))
+            }
+        case .success(nil): break
+        case .failure(let error):
+            banner = Self.setAsideUnreadableHistory(stateFile, transcripts: archive.directory, error: error)
         }
         if state.projects.isEmpty {
             var directory = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
@@ -441,6 +448,38 @@ final class AppStore: ObservableObject {
         let snapshot = takeSnapshot()
         do { try persistence.sync { try Self.write(snapshot.state, archive: archive, to: snapshot.file) } }
         catch { banner = "Could not save task history: \(error.localizedDescription)" }
+    }
+
+    /// The saved state, or nil when nothing was saved yet. A file that is there but cannot be read
+    /// or decoded is an error, not a first launch: starting empty would overwrite it on the next
+    /// save, and the launch after that would delete its transcripts as belonging to no task.
+    nonisolated static func readState(_ file: URL) -> Result<DesktopState?, Error> {
+        guard FileManager.default.fileExists(atPath: file.path) else { return .success(nil) }
+        return Result { try JSONDecoder().decode(DesktopState.self, from: Data(contentsOf: file)) as DesktopState? }
+    }
+
+    nonisolated private static let unreadableMarker = ".unreadable-"
+
+    /// Moves a history that cannot be read, and its transcripts, out of the way of the next save.
+    /// Returns what to tell the user.
+    nonisolated static func setAsideUnreadableHistory(_ file: URL, transcripts: URL, error: Error, now: Date = Date()) -> String {
+        let suffix = unreadableMarker + String(Int(now.timeIntervalSince1970))
+        let copy = URL(fileURLWithPath: file.path + suffix)
+        let fm = FileManager.default
+        let moved = (try? fm.moveItem(at: file, to: copy)) != nil
+        if fm.fileExists(atPath: transcripts.path) {
+            try? fm.moveItem(at: transcripts, to: URL(fileURLWithPath: transcripts.path + suffix, isDirectory: true))
+        }
+        DesktopLog.error("state.load_failed", ["file": file.path, "copy": moved ? copy.path : nil, "error": String(describing: error)])
+        return moved
+            ? "Could not read the saved task history. It was kept as \(copy.lastPathComponent) and a new history was started."
+            : "Could not read the saved task history: \(error.localizedDescription)"
+    }
+
+    /// Whether a history set aside by `setAsideUnreadableHistory` is still next to the state file.
+    nonisolated static func hasUnreadableHistory(beside file: URL) -> Bool {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: file.deletingLastPathComponent().path)) ?? []
+        return names.contains { $0.hasPrefix(file.lastPathComponent + unreadableMarker) }
     }
 
     private func takeSnapshot() -> (state: DesktopState, file: URL) {
@@ -1382,7 +1421,7 @@ final class AppStore: ObservableObject {
                             guard let sessionID = session["sessionId"] as? String,
                                   !state.deletedSessionIDs.contains(sessionID),
                                   !state.conversations.contains(where: { $0.sessionID == sessionID }) else { continue }
-                            let date = (session["updatedAt"] as? String).flatMap { ISO8601DateFormatter().date(from: $0) } ?? Date()
+                            let date = HarnessSessionRow.date(session["updatedAt"] as? String) ?? Date()
                             state.conversations.append(Conversation(projectID: project.id, title: session["title"] as? String ?? "Crok task", sessionID: sessionID, updatedAt: date))
                         }
                         cursor = response["nextCursor"] as? String

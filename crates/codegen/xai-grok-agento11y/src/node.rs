@@ -166,10 +166,11 @@ impl NodeBuild {
     }
 
     /// The build's `node` under `dir`, downloaded and unpacked first unless an earlier run did.
-    /// Crok processes take turns (Crok Desktop runs one per conversation), and older builds go.
+    /// Crok processes take turns (Crok Desktop runs one per conversation), and builds long unused go.
     pub(crate) fn fetch_into(&self, dir: &Path) -> Result<PathBuf, String> {
         let node = self.node_in(dir);
         if is_executable(&node) {
+            crate::bridge::mark_used(&dir.join(&self.name));
             return Ok(node);
         }
         let failed = |e: &dyn std::fmt::Display| {
@@ -269,7 +270,9 @@ impl NodeBuild {
     }
 }
 
-/// Removes Node builds an earlier crok downloaded into `dir`.
+/// Removes the Node builds other crok versions downloaded into `dir` and none has started from for
+/// [`KEEP_OTHER_VERSIONS`](crate::bridge::KEEP_OTHER_VERSIONS): one still running starts its bridge
+/// with its own build.
 fn remove_other_builds(dir: &Path, keep: &str) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
@@ -279,7 +282,11 @@ fn remove_other_builds(dir: &Path, keep: &str) {
         let Some(name) = name.to_str() else {
             continue;
         };
-        if name != keep && name.starts_with("node-v") && entry.path().is_dir() {
+        if name != keep
+            && name.starts_with("node-v")
+            && entry.path().is_dir()
+            && crate::bridge::is_unused(&entry.path())
+        {
             let _ = std::fs::remove_dir_all(entry.path());
         }
     }
@@ -485,15 +492,29 @@ mod tests {
         assert!(err.contains("not the pinned"), "{err}");
         assert!(!tampered.node_in(dir.path()).exists());
 
+        // Two other versions' builds: one no crok has started from in a long time, one in use.
         let old = dir.path().join("node-v1.0.0-test-arch/bin/node");
         fake_runtime(&old, "v1.0.0");
+        let long_ago = std::time::SystemTime::now()
+            - crate::bridge::KEEP_OTHER_VERSIONS
+            - std::time::Duration::from_secs(60);
+        File::open(dir.path().join("node-v1.0.0-test-arch"))
+            .unwrap()
+            .set_modified(long_ago)
+            .unwrap();
+        let in_use = dir.path().join("node-v2.0.0-test-arch/bin/node");
+        fake_runtime(&in_use, "v2.0.0");
         let interrupted = dir.path().join(".node-AbCd12/node-v99.0.0-test-arch/bin");
         std::fs::create_dir_all(&interrupted).unwrap();
         let build = NodeBuild { name, url, sha256 };
         let node = build.fetch_into(dir.path()).unwrap();
         assert_eq!(node, dir.path().join("node-v99.0.0-test-arch/bin/node"));
         assert!(is_usable(&node), "unpacked executable");
-        assert!(!old.exists(), "older downloads go");
+        assert!(!old.exists(), "a download long unused goes");
+        assert!(
+            in_use.exists(),
+            "one another crok version may be running stays"
+        );
         assert!(
             !dir.path().join(".node-AbCd12").exists(),
             "an interrupted unpack's staging folder goes"

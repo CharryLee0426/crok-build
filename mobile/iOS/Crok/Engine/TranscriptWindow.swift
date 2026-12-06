@@ -158,7 +158,14 @@ final class TranscriptWindow {
                 restart()
                 return
             }
-            if part === parts.last { hasOlder = chunk.more }
+            guard part === parts.last else { return }
+            if part.role == .older {
+                hasOlder = chunk.more
+            } else if chunk.more {
+                // A fixed part's range starts where the live end did, so its `more` only counts items in that range
+                // it could not hold: none says nothing about what lies below the range.
+                hasOlder = true
+            }
         }
     }
 

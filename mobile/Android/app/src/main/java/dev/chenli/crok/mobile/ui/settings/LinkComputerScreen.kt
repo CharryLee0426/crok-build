@@ -61,6 +61,7 @@ import dev.chenli.crok.mobile.ui.common.CrokIcons
 import dev.chenli.crok.mobile.ui.common.IconBadge
 import dev.chenli.crok.mobile.ui.common.InfoLine
 import dev.chenli.crok.mobile.ui.common.Section
+import dev.chenli.crok.mobile.ui.common.errorWords
 import dev.chenli.crok.mobile.ui.common.rememberFormatter
 import dev.chenli.crok.mobile.ui.theme.CrokTheme
 import dev.chenli.crok.mobile.ui.theme.Mono
@@ -151,8 +152,15 @@ class LinkComputerViewModel(private val engine: CrokEngine, initialCode: String?
         val confirm = _step.value as? LinkStep.Confirm ?: return
         _step.value = confirm.copy(working = true)
         viewModelScope.launch {
-            runCatching { engine.accounts.deny(confirm.login.userCode) }
-            _step.value = LinkStep.Denied
+            // "Denied" only once the relay took it: otherwise the computer's sign-in is still open to approve.
+            _step.value = try {
+                engine.accounts.deny(confirm.login.userCode)
+                LinkStep.Denied
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                problemFor(e)
+            }
         }
     }
 
@@ -297,7 +305,7 @@ private fun EnterCode(code: String, step: LinkStep.Enter, actions: LinkActions) 
                 LinkProblem.Denied -> stringResource(R.string.link_denied)
                 LinkProblem.NotCrok -> stringResource(R.string.link_not_crok)
                 LinkProblem.ScannerUnavailable -> stringResource(R.string.link_scanner_unavailable)
-                LinkProblem.Other -> stringResource(R.string.error_generic, step.detail.orEmpty())
+                LinkProblem.Other -> stringResource(R.string.error_generic, errorWords(step.detail))
             },
             color = colors.danger,
             textAlign = TextAlign.Center,

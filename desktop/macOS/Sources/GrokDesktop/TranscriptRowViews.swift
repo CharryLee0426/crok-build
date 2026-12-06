@@ -319,7 +319,7 @@ final class TranscriptAssistantRow: TranscriptRowView {
 
     private static let headerHeight: CGFloat = 18
     /// The row of reply controls under the text.
-    static let actionsHeight: CGFloat = 22
+    nonisolated static let actionsHeight: CGFloat = 22
     private static let actionGap: CGFloat = 6
 
     override var isHeightSettled: Bool { reply?.awaitsImage != true }

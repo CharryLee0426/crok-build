@@ -461,6 +461,33 @@ check(
 );
 await phone.mutation("commands:stop", { sessionDocId: failingSetup.sessionDocId });
 
+console.log("A new session stopped before a crok opened it");
+const early = await phone.mutation("sessions:create", {
+  deviceId,
+  path: project,
+  text: "Never mind",
+  clientId: crypto.randomUUID(),
+});
+check(
+  (await phone.query("sessions:get", { sessionDocId: early.sessionDocId })).status === "running",
+  "it shows as running from its first prompt",
+);
+await phone.mutation("commands:stop", { sessionDocId: early.sessionDocId });
+check((await phone.query("commands:get", { commandId: early.commandId }))?.status === "failed", "Stop drops that prompt");
+const stoppedEarly = await phone.query("sessions:get", { sessionDocId: early.sessionDocId });
+check(stoppedEarly.status === "idle" && stoppedEarly.starting, "and the session no longer shows as running", stoppedEarly.status);
+const reopen = await phone.mutation("commands:sendPrompt", {
+  sessionDocId: early.sessionDocId,
+  text: "On second thought",
+  clientId: crypto.randomUUID(),
+});
+check(
+  (await computer.query("bridge:inbox", { hostId })).commands.find((c) => c._id === reopen.commandId)?.type === "create",
+  "a later prompt still opens it",
+);
+await phone.mutation("commands:stop", { sessionDocId: early.sessionDocId });
+await phone.mutation("sessions:remove", { sessionDocId: early.sessionDocId });
+
 console.log("Config for a session nobody runs");
 await computer.mutation("bridge:closeSession", { hostId, sessionId });
 const { commandId: offlineConfig } = await phone.mutation("commands:setConfig", {

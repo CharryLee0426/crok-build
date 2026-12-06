@@ -58,6 +58,9 @@ final class CrokEngine {
     @ObservationIgnored var refreshMinimum: Duration = .milliseconds(600)
     /// Called once when the relay says this device was signed out.
     @ObservationIgnored var onRevoked: (@MainActor () -> Void)?
+    /// `shutdown()` was called: the account is leaving this phone, so nothing of it is written here any more (a
+    /// session screen still saves its draft as it goes away, after sign-out has removed the drafts).
+    @ObservationIgnored private(set) var isShutDown = false
 
     var sessions: any SessionsAPI { backend.sessions }
     var commands: any CommandsAPI { backend.commands }
@@ -143,6 +146,10 @@ final class CrokEngine {
 
     /// Stops every subscription and signs the client out. The engine is unusable afterwards.
     func shutdown() async {
+        isShutDown = true
+        // An upload still under way would put its bytes into the attachment store when it ends.
+        for draft in attachmentDrafts.values { draft.clear() }
+        attachmentDrafts.removeAll()
         connectionTask?.cancel()
         startTask?.cancel()
         tickTask?.cancel()
@@ -499,11 +506,18 @@ final class CrokEngine {
     }
 
     /// Answers a session's pending request (a permission, or the agent's questions with `answers`), as if answered on
-    /// its computer.
-    func answer(_ id: DocID, interactionId: String, optionId: String, answers: [QuestionAnswer]? = nil) async -> RelayError? {
-        let commands = self.commands
-        return await perform {
-            _ = try await commands.answer(id, interactionId: interactionId, optionId: optionId, answers: answers)
+    /// its computer. Returns the command that carries the answer there (`commands:get` follows it).
+    func answer(
+        _ id: DocID, interactionId: String, optionId: String, answers: [QuestionAnswer]? = nil
+    ) async -> Result<DocID, RelayError> {
+        do {
+            return .success(
+                try await commands.answer(id, interactionId: interactionId, optionId: optionId, answers: answers))
+        } catch {
+            let relayError = (error as? RelayError) ?? RelayError(.server, error.localizedDescription)
+            if relayError.isRevoked { handleRevoked() }
+            if relayError.code == .unauthenticated { handleUnauthenticated() }
+            return .failure(relayError)
         }
     }
 

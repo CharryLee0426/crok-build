@@ -582,6 +582,96 @@ final class BrowserTests: XCTestCase {
         store.shutdown()
     }
 
+    /// A page that moves within itself (a fragment, or `history.pushState` as single-page apps do)
+    /// commits no navigation: the tab still shows where it is now, under its new title, and
+    /// remembers it.
+    func testMovingWithinAPageUpdatesTheTabAndTheHistory() async throws {
+        let store = makeStore()
+        let browser = store.features.browser
+        let html = """
+        <!doctype html><title>First</title><h1>App</h1>
+        <script>
+        function go() { location.hash = "#second"; document.title = "Second"; }
+        function push() { history.pushState({}, "", "/third"); document.title = "Third"; }
+        </script>
+        """
+        let page = directory.appendingPathComponent("app.html")
+        try Data(html.utf8).write(to: page)
+        browser.open(page.path)
+        let tab = try XCTUnwrap(browser.page)
+        try await eventually { tab.title == "First" && !tab.isLoading }
+        _ = try await tab.webView?.evaluateJavaScript("go(); true")
+        try await eventually { tab.url?.fragment == "second" }
+        try await eventually { tab.title == "Second" }
+
+        // History keeps web addresses only: the same page, from a server on this Mac.
+        let server = try LoopbackPage(html: html)
+        defer { server.stop() }
+        browser.open("http://127.0.0.1:\(server.port)/")
+        try await eventually { tab.title == "First" && !tab.isLoading }
+        _ = try await tab.webView?.evaluateJavaScript("push(); true")
+        let address = "http://127.0.0.1:\(server.port)/third"
+        try await eventually { tab.url?.absoluteString == address && tab.title == "Third" }
+        XCTAssertEqual(browser.address.text, address)
+        var remembered: BrowserHistoryItem?
+        for _ in 0..<500 where remembered?.title != "Third" {
+            try await Task.sleep(nanoseconds: 10_000_000)
+            remembered = await browser.history.recent().first { $0.url == address }
+        }
+        XCTAssertEqual(remembered?.title, "Third")
+        XCTAssertEqual(remembered?.visitCount, 1)
+        store.shutdown()
+    }
+
+    /// Bookmarks are written off the main thread, one change after another: the file ends as the
+    /// last change left it, and quitting waits for it.
+    func testBookmarksOnDiskAreTheLastOnesSaved() throws {
+        let store = makeStore()
+        let browser = store.features.browser
+        browser.prepare()
+        for round in 0..<200 {
+            browser.addBookmarks([BrowserBookmark(title: "Page \(round)", url: "https://example.com/\(round)")])
+        }
+        store.shutdown()
+        let saved = try JSONDecoder().decode([BrowserBookmark].self, from: Data(contentsOf: browser.directory.appendingPathComponent("bookmarks.json")))
+        XCTAssertEqual(saved.map(\.title), (0..<200).map { "Page \($0)" })
+    }
+
+    /// One page served over HTTP on this Mac, at whatever path is asked for.
+    private final class LoopbackPage: @unchecked Sendable {
+        let port: Int
+        private let listener: Int32
+
+        init(html: String) throws {
+            let body = Data(html.utf8)
+            let listener = socket(AF_INET, SOCK_STREAM, 0)
+            self.listener = listener
+            var address = sockaddr_in(sin_len: UInt8(MemoryLayout<sockaddr_in>.size), sin_family: sa_family_t(AF_INET), sin_port: 0,
+                                      sin_addr: in_addr(s_addr: inet_addr("127.0.0.1")), sin_zero: (0, 0, 0, 0, 0, 0, 0, 0))
+            var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+            let bound = withUnsafeMutablePointer(to: &address) { pointer in
+                pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(listener, $0, length) == 0 && getsockname(listener, $0, &length) == 0 }
+            }
+            guard listener >= 0, bound, listen(listener, 8) == 0 else { throw CocoaError(.fileReadUnknown) }
+            port = Int(UInt16(bigEndian: address.sin_port))
+            let thread = Thread {
+                while true {
+                    let connection = accept(listener, nil, nil)
+                    guard connection >= 0 else { return }
+                    var request = [UInt8](repeating: 0, count: 8_192)
+                    _ = recv(connection, &request, request.count, 0)
+                    var reply = Data("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n".utf8)
+                    reply.append(body)
+                    reply.withUnsafeBytes { _ = send(connection, $0.baseAddress, $0.count, 0) }
+                    close(connection)
+                }
+            }
+            thread.start()
+        }
+
+        func stop() { shutdown(listener, SHUT_RDWR); close(listener) }
+    }
+
     func testAPageThatCannotLoadSaysSoAndCanBeRetried() async throws {
         let store = makeStore()
         let browser = store.features.browser

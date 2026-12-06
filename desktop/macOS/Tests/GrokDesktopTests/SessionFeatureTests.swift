@@ -395,6 +395,60 @@ final class SessionFeatureTests: XCTestCase {
         XCTAssertEqual(store.sheet, .doctor(arguments: "fix tmux-clipboard"))
     }
 
+    /// An export takes minutes for a long session. Selecting another task, or closing the Trace
+    /// window, stops the one that is running: nothing would read its page.
+    func testASupersededTraceExportIsStopped() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let binary = root.appendingPathComponent("fake-grok")
+        try #"""
+        #!/bin/sh
+        echo $$ >> "$(dirname "$0")/trace-pids.txt"
+        exec sleep 60
+        """#.write(to: binary, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: binary.path)
+        let projectPath = root.appendingPathComponent("project", isDirectory: true)
+        try FileManager.default.createDirectory(at: projectPath, withIntermediateDirectories: true)
+        let home = root.appendingPathComponent("grok-home", isDirectory: true)
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.~")
+        let sessions = home.appendingPathComponent("sessions/\(projectPath.path.addingPercentEncoding(withAllowedCharacters: allowed)!)", isDirectory: true)
+        for session in ["first-session", "second-session"] {
+            try FileManager.default.createDirectory(at: sessions.appendingPathComponent(session, isDirectory: true), withIntermediateDirectories: true)
+        }
+        let store = AppStore(stateFile: root.appendingPathComponent("state.json"), binaryPath: binary.path)
+        defer { store.shutdown() }
+        let project = Project(path: projectPath.path)
+        let first = Conversation(projectID: project.id, title: "First", sessionID: "first-session")
+        let second = Conversation(projectID: project.id, title: "Second", sessionID: "second-session")
+        store.state = DesktopState(projects: [project], conversations: [first, second], selectedProjectID: project.id, selectedConversationID: first.id)
+        let model = store.features.sessions
+        model.grokHome = { home }
+
+        func exports() -> [pid_t] {
+            let text = (try? String(contentsOf: root.appendingPathComponent("trace-pids.txt"), encoding: .utf8)) ?? ""
+            return text.split(separator: "\n").compactMap { pid_t($0) }
+        }
+        func eventually(_ what: String, _ predicate: () -> Bool) async throws {
+            for _ in 0..<800 where !predicate() { try await Task.sleep(nanoseconds: 10_000_000) }
+            XCTAssertTrue(predicate(), what)
+        }
+        let one = Task { await model.loadTrace() }
+        try await eventually("the first export starts") { exports().count == 1 }
+        store.state.selectedConversationID = second.id
+        let two = Task { await model.loadTrace() }
+        try await eventually("the second export starts") { exports().count == 2 }
+        let pids = exports()
+        try await eventually("the first export is stopped") { kill(pids[0], 0) == -1 }
+        XCTAssertEqual(kill(pids[1], 0), 0, "the export for the task on screen goes on")
+        guard case .loading = model.trace else { return XCTFail("Expected the second trace to be loading, got \(model.trace)") }
+
+        model.traceWindowDisappeared()
+        try await eventually("closing the window stops the export") { kill(pids[1], 0) == -1 }
+        await one.value
+        await two.value
+        XCTAssertEqual(model.trace, .idle)
+    }
+
     // MARK: Helpers
 
     private func workflowUpdate(revision: Int, status: String, phase: String? = nil, pause: String? = nil) -> [String: Any] {

@@ -52,8 +52,10 @@ final class SideChatModel: ObservableObject {
         return true
     }
 
-    /// Asks the question a failure answered again.
+    /// Asks the question a failure answered again. While another question is being answered it
+    /// could not be asked, so the failed exchange stays to be retried afterwards.
     func retry(_ failure: SideChatMessage, in id: UUID) {
+        guard !pending.contains(id) else { return }
         var messages = thread(id)
         guard let index = messages.firstIndex(of: failure), index > 0, messages[index - 1].role == .question else { return }
         let question = messages[index - 1].text

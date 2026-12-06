@@ -326,6 +326,25 @@ final class TextRevealPacerTests: XCTestCase {
         pacer.receive(length: 40, at: 1)
         XCTAssertEqual(pacer.shownCount, 40)
     }
+
+    /// Only the transcript's newest item can be a reply that still grows: a reply with a tool call (or anything else)
+    /// after it is complete, however long the turn goes on.
+    @MainActor
+    func testAReplyStreamsOnlyWhileItIsTheNewestItem() {
+        func event(_ seq: Double, _ kind: EventKind) -> TranscriptEvent {
+            TranscriptEvent(id: "e\(Int(seq))", seq: seq, key: "k\(Int(seq))", kind: kind, text: "text", at: seq)
+        }
+        XCTAssertNil(SessionViewModel.streamingReply(in: []))
+        XCTAssertEqual(SessionViewModel.streamingReply(in: [event(1, .user), event(2, .assistant)]), "e2")
+        XCTAssertEqual(
+            SessionViewModel.streamingReply(in: [event(3, .assistant), event(1, .assistant), event(2, .tool)]), "e3",
+            "by seq, whatever the order")
+        XCTAssertNil(
+            SessionViewModel.streamingReply(in: [event(1, .user), event(2, .assistant), event(3, .tool)]),
+            "the reply before a tool call is complete")
+        XCTAssertNil(SessionViewModel.streamingReply(in: [event(1, .assistant), event(2, .thought)]))
+        XCTAssertNil(SessionViewModel.streamingReply(in: [event(1, .assistant), event(2, .user)]))
+    }
 }
 
 final class ServerURLTests: XCTestCase {

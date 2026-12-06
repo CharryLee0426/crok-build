@@ -312,6 +312,8 @@ export default defineSchema({
     .index("by_user_activity", ["userId", "lastActivityAt"])
     .index("by_user_session", ["userId", "sessionId"])
     .index("by_host", ["hostId"])
+    /** The sessions a host runs now (`bridge:inbox`), without reading the many it only listed from disk. */
+    .index("by_host_online", ["hostId", "online"])
     .index("by_device", ["deviceId"]),
 
   /**

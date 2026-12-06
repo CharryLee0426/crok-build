@@ -2675,7 +2675,7 @@ pub enum TaskResult {
         agent_id: AgentId,
         /// Echo of [`Effect::LoadTrace::dir`].
         dir: std::path::PathBuf,
-        result: Result<Box<crate::trace_view::data::TraceData>, String>,
+        result: Result<crate::trace_view::tui::LoadedTrace, String>,
     },
     /// Card detail loaded for a session in the picker.
     CardDetailLoaded {

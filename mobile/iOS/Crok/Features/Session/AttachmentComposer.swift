@@ -90,25 +90,14 @@ struct AttachButton: View {
         draft.add(sources)
     }
 
-    /// Reads each picked file (inside its security scope). Anything but an image over 20 MB is left out unread.
+    /// Reads the picked files off the main actor (an image may be 100 MB), then attaches them.
     private func addFiles(_ urls: [URL]) {
-        var sources: [AttachmentSource] = []
-        for url in urls {
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentTypeKey])
-            let type = values?.contentType ?? UTType(filenameExtension: url.pathExtension)
-            let isImage = type?.conforms(to: .image) == true
-            let size = values?.fileSize ?? 0
-            if size > (isImage ? 5 * AttachmentLimits.maxFileBytes : AttachmentLimits.maxFileBytes) {
-                draft.notice = .tooBig
-                continue
-            }
-            guard let data = try? Data(contentsOf: url) else { continue }
-            let name = url.lastPathComponent
-            sources.append(.file(data, name: name, mimeType: AttachmentText.mimeType(forName: name, type: type)))
+        let draft = self.draft
+        Task {
+            let picked = await Task.detached(priority: .userInitiated) { PickedFiles.read(urls) }.value
+            if picked.tooBig { draft.notice = .tooBig }
+            draft.add(picked.sources)
         }
-        draft.add(sources)
     }
 
     private struct AttachGlass: ViewModifier {

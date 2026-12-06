@@ -117,7 +117,7 @@ Write-amplification rules (Convex re-runs a subscription whenever a document it 
 A cron (`crons.ts`, every minute) marks hosts offline after 90 s without a heartbeat (their sessions go offline, the
 device too if no other host is up), fails commands nobody picked up within 5 minutes, and drops expired sign-ins and
 views. Daily, it drops the transcripts of sessions idle for 30 days (the sessions stay listed, and on the computer;
-opening one reads the transcript again).
+opening one reads the transcript again). A pinned session keeps its transcript however long it is idle.
 
 ### Projects and order
 
@@ -138,7 +138,8 @@ unused husks, or sessions under the system's temp folder — and uploads that **
 model, last-turn summary. New ones arrive offline with `historyState: "none"`; sessions deleted on the computer are
 dropped. When a viewer opens one (`sessions:watch`) while the computer is online, the relay queues a `history`
 command; any crok there claims it, reads the transcript from disk (`x.ai/session/updates`, last 20 turns) and pushes
-it (`historyState` → `requested` → `ready`).
+it (`historyState` → `requested` → `ready`). A request a crok claimed and did not finish within two minutes (it quit
+meanwhile) is failed and asked again at the viewer's next `sessions:watch`.
 
 The process whose upload went through **holds** the computer's catalog and keeps it current: every 30 s it lists the
 sessions again (the listing is cached by file time, so this reads only what changed) and sends only what changed
@@ -557,7 +558,7 @@ A block whose queries fail becomes an `error` block; the page still builds. Pane
 | `bridge:setPending` | `hostId, sessionId, pending?` | `null` — the session's permission request, or none (absent) once answered or gone |
 | `bridge:beginCatalog` | `hostId` | `{syncId}` or `null` (another running host holds the catalog and keeps it current, did it lately, or is doing it; the holder itself again after 30 min, an older one after 10; after a Refresh, any host at once unless an upload is under way) — a grant makes this host the holder |
 | `bridge:catalogBatch` | `hostId, syncId, sessions:[{sessionId, title, cwd, projectPath, createdAt, lastActivityAt, model?, effort?, gitBranch?, preview?}]` (≤100) | `{added}` |
-| `bridge:finishCatalog` | `hostId, syncId, sessionIds: string[]` (all listed) | `{removed}` — offline sessions of this computer not listed are dropped |
+| `bridge:finishCatalog` | `hostId, syncId, sessionIds: string[]` (all listed) | `{removed}` — offline sessions of this computer not listed are dropped, at most 500 per upload (the rest at its next full listing) |
 | `bridge:catalogUpdate` | `hostId, syncId, sessions:[catalog entry]` (≤100), `removed: string[]` (≤500) | `{added, removed}` — what changed on disk since the holder's last upload or update; `EXPIRED` once another host holds the catalog |
 | `bridge:claimCommand` | `hostId, commandId` | `boolean` — claiming a prompt, config change or create for a session nobody runs makes this host its runner |
 | `bridge:bindSession` | `hostId, sessionDocId, sessionId` | `{sessionDocId, eventSeq}` — the crok session this host opened for a claimed `create` replaces the `pending:` id |

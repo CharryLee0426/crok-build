@@ -24,6 +24,10 @@ import type { ConfigChange, InfoState, SessionModel } from "./SessionView";
 
 const WATCH_EVERY_MS = 60_000;
 const INFO_TIMEOUT_MS = 15_000;
+/** A model or thinking-level change a crok took but did not finish in this long (it may open the session first) failed. */
+const CONFIG_TIMEOUT_MS = 60_000;
+/** How long an answer the relay accepted waits for the computer to take it before the request can be answered again (as on the phones). */
+const ANSWER_TIMEOUT_MS = 20_000;
 
 /** `/sessions/[id]`: one session, live. A foreign, removed or malformed id lands on "Session not found". */
 export function SessionScreen({ id }: { id: string }) {
@@ -57,7 +61,11 @@ export function SessionScreen({ id }: { id: string }) {
   );
 }
 
-/** Follows one `commands:setConfig` command and reports once the computer applied it or it failed. */
+/**
+ * Follows one `commands:setConfig` command and reports once the computer applied it or it failed. A command a crok
+ * claimed and then never finished (it quit meanwhile) is reported failed after CONFIG_TIMEOUT_MS: the relay itself
+ * only fails commands nobody picked up.
+ */
 function ConfigWatcher({
   commandId,
   onSettled,
@@ -73,6 +81,13 @@ function ConfigWatcher({
     // onSettled is a fresh closure each render; the status is what matters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [status, error]);
+  useEffect(() => {
+    if (status !== "delivered") return;
+    const timer = window.setTimeout(() => onSettled("failed"), CONFIG_TIMEOUT_MS);
+    return () => window.clearTimeout(timer);
+    // As above: the status is what matters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [status]);
   return null;
 }
 
@@ -109,6 +124,8 @@ function LiveSession({ id }: { id: SessionId }) {
   });
   const [stopping, setStopping] = useState(false);
   const [answering, setAnswering] = useState<string | null>(null);
+  const [answerCommandId, setAnswerCommandId] = useState<CommandId | null>(null);
+  const answerCommand = useQuery(api.commands.get, answerCommandId ? { commandId: answerCommandId } : "skip");
   const [infoCommandId, setInfoCommandId] = useState<CommandId | null>(null);
   const [infoLocal, setInfoLocal] = useState<InfoState["state"]>("idle");
   const infoCommand = useQuery(api.commands.get, infoCommandId ? { commandId: infoCommandId } : "skip");
@@ -231,11 +248,25 @@ function LiveSession({ id }: { id: SessionId }) {
     [id, sendPrompt, errorText],
   );
 
-  // "Answering…" lasts until the computer takes the answer (the request goes from the session).
+  // "Answering…" lasts until the computer takes the answer (the request goes from the session). When the computer
+  // fails the command instead (its crok no longer waits on a request the relay still shows), or nothing happens for
+  // ANSWER_TIMEOUT_MS, the controls come back, so a request that is still there can be answered again instead of
+  // staying disabled for good. Quiet, like EXPIRED: mostly someone else was faster and the card is about to go.
   const pendingId = session?.pending?.id ?? null;
+  const answerFailed = answerCommand?.status === "failed";
   useEffect(() => {
-    if (answering && answering !== pendingId) setAnswering(null);
-  }, [answering, pendingId]);
+    if (!answering) return;
+    if (answering !== pendingId || answerFailed) {
+      setAnswering(null);
+      setAnswerCommandId(null);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setAnswering(null);
+      setAnswerCommandId(null);
+    }, ANSWER_TIMEOUT_MS);
+    return () => window.clearTimeout(timer);
+  }, [answering, pendingId, answerFailed]);
 
   // Info: ask the computer for fresh numbers when the panel opens. For a session nobody runs the relay answers at once
   // with what the computer last reported.
@@ -332,10 +363,13 @@ function LiveSession({ id }: { id: SessionId }) {
       send: (text, attachments) => send(text, attachments),
       answer: (interactionId, optionId, answers) => {
         setAnswering(interactionId);
-        answerRequest({ sessionDocId: id, interactionId, optionId, ...(answers ? { answers } : {}) }).catch((error) => {
-          setAnswering(null);
-          toast.show(errorText(error), "error");
-        });
+        setAnswerCommandId(null);
+        answerRequest({ sessionDocId: id, interactionId, optionId, ...(answers ? { answers } : {}) })
+          .then(({ commandId }) => setAnswerCommandId(commandId))
+          .catch((error) => {
+            setAnswering(null);
+            toast.show(errorText(error), "error");
+          });
       },
       stop: () => {
         setStopping(true);

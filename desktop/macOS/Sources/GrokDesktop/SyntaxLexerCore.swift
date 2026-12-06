@@ -164,6 +164,8 @@ struct SyntaxLexer {
     let depth: Int
 
     static let maxDepth = 6
+    /// How deep a Makefile's `$(call $(call …))` is coloured call by call; deeper is one reference.
+    static let maxMakeNesting = 32
 
     @inline(__always) func at(_ i: Int) -> UInt16 { i < hi && i >= lo ? s[i] : 0 }
 

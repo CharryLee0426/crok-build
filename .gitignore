@@ -3,3 +3,5 @@
 .DS_Store
 # `vercel link` at the repository root (the relay's CLI deploys run from here)
 /.vercel
+# Python bytecode from the scripts and their tests (evals/, observability/, bin/)
+__pycache__/

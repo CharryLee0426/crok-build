@@ -368,11 +368,12 @@ async fn start_openrouter_session(
 
     let (mic_tx, mut mic_rx) = mpsc::channel::<Vec<u8>>(64);
     let sample_rate = config.sample_rate;
-    let capture = tokio::task::spawn_blocking(move || {
-        crate::audio::spawn_pcm_capture(sample_rate, mic_tx)
-    })
-    .await
-    .map_err(|join_err| VoiceError::Config(format!("voice capture task failed: {join_err}")))??;
+    let capture =
+        tokio::task::spawn_blocking(move || crate::audio::spawn_pcm_capture(sample_rate, mic_tx))
+            .await
+            .map_err(|join_err| {
+                VoiceError::Config(format!("voice capture task failed: {join_err}"))
+            })??;
     let _ = events
         .send(VoiceEvent::CaptureStarted {
             route: VoiceRoute::Streaming,

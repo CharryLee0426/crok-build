@@ -60,7 +60,9 @@ case "$arch" in
     *) tarball_arch="$arch" ;;
 esac
 tarball="crok-$version-$tarball_arch-apple-darwin.tar.gz"
-make_cmd=(make)
+# --locked: the release builds exactly the dependencies in Cargo.lock (as the release workflow does).
+# As a flag of its own, so the Makefile still picks the pinned toolchain's cargo.
+make_cmd=(make CARGO_FLAGS=--locked)
 if [[ -n "${CARGO_TARGET_DIR:-}" ]]; then make_cmd+=("CARGO_TARGET_DIR=$CARGO_TARGET_DIR"); fi
 agento11y_env="${CROK_AGENTO11Y_BUILTIN_ENV:-$HOME/.crok/agento11y.env}"
 make_cmd+=("CROK_AGENTO11Y_BUILTIN_ENV=$agento11y_env")
@@ -86,7 +88,17 @@ fi
 if [[ "$allow_dirty" == 0 && -n "$(git status --porcelain)" ]]; then
     fail "the tree has uncommitted changes (use --allow-dirty to build anyway)"
 fi
+# A tag an earlier attempt left here, or one already on GitHub, may name another commit. Publishing
+# would reuse it as it is, and the release's source would not be what was built.
+head_commit="$(git rev-parse HEAD)"
+if local_tag_commit="$(git rev-parse -q --verify "refs/tags/$tag^{commit}")"; then
+    [[ "$local_tag_commit" == "$head_commit" ]] \
+        || fail "tag $tag exists here at ${local_tag_commit:0:9}, but HEAD is ${head_commit:0:9}; delete it (git tag -d $tag) or release a new VERSION"
+fi
 if [[ "$dry_run" == 0 ]]; then
+    pushed_tag_commit="$(remote_tag_commit "$tag")" || fail "cannot ask origin for tag $tag"
+    [[ -z "$pushed_tag_commit" || "$pushed_tag_commit" == "$head_commit" ]] \
+        || fail "tag $tag is on origin at ${pushed_tag_commit:0:9}, but HEAD is ${head_commit:0:9}; release a new VERSION"
     [[ -n "$notes" ]] || fail "--notes FILE is required to publish"
     [[ -f "$notes" ]] || fail "release notes not found: $notes"
     gh auth status >/dev/null 2>&1 || fail "gh is not signed in"
@@ -118,7 +130,7 @@ if [[ "$skip_build" == 0 ]]; then
     check_destination "$harness"
     check_relay "$harness"
 
-    macos15_sdk="${MACOS15_SDKROOT:-$(ls -d /Library/Developer/CommandLineTools/SDKs/MacOSX15*.sdk 2>/dev/null | sort -V | tail -1)}"
+    macos15_sdk="${MACOS15_SDKROOT:-$(printf '%s\n' /Library/Developer/CommandLineTools/SDKs/MacOSX15*.sdk | sort -V | tail -1)}"
     [[ -n "$macos15_sdk" && -d "$macos15_sdk" ]] || fail "no macOS 15 SDK found; set MACOS15_SDKROOT"
     for sdk in 26 15; do
         say "Building the macOS $sdk SDK image"

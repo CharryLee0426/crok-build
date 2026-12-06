@@ -22,14 +22,18 @@ PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 18765
 
 
 def last_user_text(body):
+    """The latest thing the user said. crok adds notes of its own as user messages (an MCP server
+    of the machine's that connects after the prompt, for one); those are passed over, or the mock
+    would answer the note instead of the prompt."""
     for message in reversed(body.get("messages", [])):
         if message.get("role") != "user":
             continue
         content = message.get("content")
-        if isinstance(content, str):
-            return content
         if isinstance(content, list):
-            return " ".join(part.get("text", "") for part in content if isinstance(part, dict))
+            content = " ".join(part.get("text", "") for part in content if isinstance(part, dict))
+        if not isinstance(content, str) or content.lstrip().startswith("<system-reminder>"):
+            continue
+        return content
     return ""
 
 

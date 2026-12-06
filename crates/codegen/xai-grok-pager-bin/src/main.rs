@@ -2456,7 +2456,12 @@ async fn async_main(mut args: PagerArgs) -> Result<()> {
             Command::Remote(remote) => {
                 let language = xai_grok_shell::config::load_effective_config()
                     .ok()
-                    .and_then(|root| root.get("ui")?.get("ui_language")?.as_str().map(str::to_owned));
+                    .and_then(|root| {
+                        root.get("ui")?
+                            .get("ui_language")?
+                            .as_str()
+                            .map(str::to_owned)
+                    });
                 xai_grok_i18n::set_locale(xai_grok_i18n::resolve_locale(language.as_deref()));
                 use xai_grok_pager::app::cli::RemoteCommand;
                 let (action, json) = match remote.command {
@@ -2489,7 +2494,12 @@ async fn async_main(mut args: PagerArgs) -> Result<()> {
                 // The TUI sets the locale from [ui].ui_language; a subcommand does the same.
                 let language = xai_grok_shell::config::load_effective_config()
                     .ok()
-                    .and_then(|root| root.get("ui")?.get("ui_language")?.as_str().map(str::to_owned));
+                    .and_then(|root| {
+                        root.get("ui")?
+                            .get("ui_language")?
+                            .as_str()
+                            .map(str::to_owned)
+                    });
                 xai_grok_i18n::set_locale(xai_grok_i18n::resolve_locale(language.as_deref()));
                 return crok_upgrade::run(crok_upgrade::Options {
                     check_only: upgrade.check,

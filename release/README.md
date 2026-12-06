@@ -27,7 +27,9 @@ relay (`relay/environments/prod.env`). A release made on a Mac with `publish.sh`
 The release tag is `desktop-v<version>` (`v<version>` is accepted too); `<version>` is the
 repository's `VERSION` file, which `desktop/macOS/scripts/build-app.sh` writes into the app and
 `crates/codegen/xai-grok-pager-bin/build.rs` compiles into `crok` (`crok version --json` shows it
-as `release`).
+as `release`). `mobile/scripts/build-apps.sh` gives the phone apps the same version, and a build
+number that grows with it (`major × 10000 + minor × 100 + patch`: 2.1.1 is 20101), so Android
+installs a newer release over an older one and both apps show the release they came from.
 
 ## How an update is checked
 
@@ -227,7 +229,10 @@ The script builds the TUI, both disk images (`SDKROOT` for the macOS 15 SDK, the
 default for 26, checking each app's `LC_BUILD_VERSION`), the tarball, the manifest and its
 signature, verifies the folder with the freshly built `crok upgrade --verify-dir`, then tags,
 pushes the tag and creates the release with `gh release create -R`. `--dry-run` stops before the
-tag. Everything lands in `desktop/macOS/dist/v<version>/`. From a worktree, pass
+tag. A tag of that name that already exists, here or on GitHub, must point at the commit being
+released; otherwise the script stops before building. Cargo builds with `--locked`, so a
+`Cargo.lock` that is out of date fails the release instead of being rewritten by it.
+Everything lands in `desktop/macOS/dist/v<version>/`. From a worktree, pass
 `CARGO_TARGET_DIR=<main checkout>/target` so the Rust build is shared.
 
 After publishing, `crok upgrade --check` from any older install reports the new version.

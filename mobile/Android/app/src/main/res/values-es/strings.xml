@@ -10,6 +10,7 @@
     <string name="action_undo">Deshacer</string>
     <string name="copied">Copiado</string>
     <string name="error_generic">Algo salió mal: %1$s</string>
+    <string name="error_unknown">error desconocido</string>
     <string name="error_network">No se puede conectar con el servidor. Revisa la conexión y vuelve a intentarlo.</string>
 
     <!-- Welcome (signed out) -->
@@ -23,6 +24,8 @@
     <string name="signin_error_revoked">Se cerró la sesión de este teléfono desde otro dispositivo.</string>
     <string name="signin_error_not_configured">El servidor aún no está preparado para el inicio de sesión de dispositivos.</string>
     <string name="signin_error_relay_changed">Esta compilación usa otro relé. Vuelve a iniciar sesión.</string>
+    <string name="signin_error_no_relay">Esta compilación no tiene dirección de relé.</string>
+    <string name="signin_error_no_token">El servidor aprobó el inicio de sesión sin enviar un token.</string>
     <string name="signin_no_browser">Ningún navegador puede abrir la página de inicio de sesión. Abre %1$s en cualquier dispositivo e introduce el código.</string>
 
     <!-- Waiting for approval -->
@@ -143,6 +146,7 @@
     <string name="info_session_id">ID de sesión</string>
     <string name="info_refreshing">Pidiendo cifras actualizadas a %1$s…</string>
     <string name="info_refresh_failed">No se pudieron obtener cifras actualizadas: %1$s</string>
+    <string name="info_refresh_timed_out">%1$s no respondió a tiempo.</string>
     <string name="info_offline_note">El ordenador no está conectado. Estas son las últimas cifras que vio el relay.</string>
     <string name="info_not_open_note">Ahora no está abierta en %1$s: estas son las últimas cifras que envió.</string>
     <string name="info_remove">Quitar del relay</string>

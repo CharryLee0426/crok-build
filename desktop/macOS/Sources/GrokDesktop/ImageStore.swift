@@ -92,13 +92,15 @@ extension MessageAttachment {
                                  mimeType: mime, pixelWidth: width, pixelHeight: height, origin: origin)
     }
 
-    /// Where the image can be read whole: its own file while it exists, else the stored copy.
+    /// Where the image can be read whole: the stored copy of the bytes the transcript saw, else
+    /// its own file. The copy comes first because a path names whatever is there now: a
+    /// screenshot taken again under the same name would show in every earlier message that had it.
     var fullImageURL: URL? {
-        if let path, path.hasPrefix("/"), FileManager.default.fileExists(atPath: path) { return URL(fileURLWithPath: path) }
         if let blob {
             let url = ImageStore.url(blob)
             if FileManager.default.fileExists(atPath: url.path) { return url }
         }
+        if let path, path.hasPrefix("/"), FileManager.default.fileExists(atPath: path) { return URL(fileURLWithPath: path) }
         return nil
     }
 

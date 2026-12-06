@@ -201,6 +201,25 @@ fixture.run()
         XCTAssertEqual(fixture.prompts.last, "waits for the user")
     }
 
+    /// A queued prompt that fails is in the diagnostics log, as one sent at once is.
+    func testAQueuedPromptThatFailsIsLogged() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanup() }
+        let store = fixture.store
+        store.draft = "fixture:slow first"
+        store.send()
+        try await eventually { store.run.phase == "Working" }
+        let id = try XCTUnwrap(fixture.conversationID)
+        XCTAssertTrue(fixture.composer.enqueue("/crok-queued-nope", conversationID: id))
+        try await eventually(timeout: 12) { store.conversation?.messages.contains { $0.kind == .system && $0.text.contains("/crok-queued-nope") } == true }
+        XCTAssertEqual(store.run.phase, "Needs attention")
+        DesktopLog.shared.flush()
+        let failures = try String(contentsOf: DesktopLog.shared.file, encoding: .utf8).split(separator: "\n")
+            .filter { $0.contains("\"task.failed\"") && $0.contains(id.uuidString) }
+        XCTAssertEqual(failures.count, 1, "\(failures)")
+        XCTAssertTrue(failures.first?.contains("/crok-queued-nope") == true)
+    }
+
     func testDashboardReplyKeepsTheTaskDraft() async throws {
         let fixture = try Fixture()
         defer { fixture.cleanup() }

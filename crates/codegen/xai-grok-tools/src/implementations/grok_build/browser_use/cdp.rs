@@ -174,6 +174,12 @@ impl CdpConnection {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (answer_tx, answer_rx) = oneshot::channel();
         self.pending.lock().insert(id, answer_tx);
+        // The reader marks the connection closed before it fails what is pending: a command
+        // added after that would wait out its whole timeout for an answer that cannot come.
+        if self.is_closed() {
+            self.pending.lock().remove(&id);
+            return Err(CdpError::Closed);
+        }
         let message = match session_id {
             Some(session_id) => {
                 json!({ "id": id, "method": method, "params": params, "sessionId": session_id })

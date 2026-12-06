@@ -21,7 +21,6 @@ import dev.chenli.crok.mobile.data.PlanEntry
 import dev.chenli.crok.mobile.data.PromptCommand
 import dev.chenli.crok.mobile.data.RelayErrorCode
 import dev.chenli.crok.mobile.data.RelayException
-import dev.chenli.crok.mobile.data.RelayNetworkException
 import dev.chenli.crok.mobile.data.SessionCommands
 import dev.chenli.crok.mobile.data.SessionDetail
 import dev.chenli.crok.mobile.data.SessionRow
@@ -74,6 +73,8 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 
@@ -347,6 +348,8 @@ class SessionViewModel(
     firstPromptClientId: String? = null,
     /** The composer's photos and files, kept per draft for as long as the app runs; null: no attaching (tests). */
     private val attachments: AttachmentDrafts? = null,
+    /** How long an answer the relay accepted waits for the computer to take it before the request can be answered again. */
+    private val answerWaitMs: Long = ANSWER_WAIT_MS,
 ) : ViewModel() {
     private val restoredSessionDocId: String? = saved?.get<String>(CREATED_KEY)
     private val docId = MutableStateFlow(initialSessionDocId ?: restoredSessionDocId)
@@ -404,6 +407,9 @@ class SessionViewModel(
 
     /** A model or thinking-level change on its way to the computer. */
     private val changing = MutableStateFlow(SetupChange())
+
+    /** Held while `sessions:create` is on its way, so a new-session screen makes one session however fast prompts follow. */
+    private val creating = Mutex()
 
     /** The pending request this phone answered, until the computer takes the answer (the request leaves the session). */
     private val answering = MutableStateFlow<String?>(null)
@@ -735,23 +741,9 @@ class SessionViewModel(
     private fun submit(prompt: OptimisticPrompt) {
         viewModelScope.launch {
             try {
-                val existing = docId.value
-                if (existing == null && newSession != null) {
-                    // The first prompt makes the session, with the model and thinking level picked for it (Default: none
-                    // sent); the screen turns into it.
-                    val choice = setupChoice.value
-                    val created = engine.sessions.create(
-                        newSession.deviceId, newSession.path, prompt.text, prompt.clientId,
-                        model = choice.model,
-                        effort = choice.effort?.takeIf { choice.model != null },
-                        attachments = prompt.attachments,
-                    )
-                    replace(prompt.clientId) { it.copy(commandId = created.commandId, localError = null) }
-                    drafts.save(draftKey, "")
-                    saved?.set(CREATED_KEY, created.sessionDocId)
-                    window.value = startWindow(created.sessionDocId)
-                    docId.value = created.sessionDocId
-                } else if (existing != null) {
+                // A prompt sent while the first one is still making the session waits for it, then goes to that session.
+                val existing = docId.value ?: creating.withLock { docId.value ?: create(prompt) }
+                if (existing != null) {
                     val commandId = engine.commands.sendPrompt(existing, prompt.text, prompt.clientId, prompt.attachments)
                     replace(prompt.clientId) { it.copy(commandId = commandId, localError = null) }
                 }
@@ -761,6 +753,27 @@ class SessionViewModel(
                 replace(prompt.clientId) { it.copy(localError = describe(e)) }
             }
         }
+    }
+
+    /**
+     * The first prompt makes the session, with the model and thinking level picked for it (Default: none sent); the
+     * screen turns into it. Always null, the session left to send [prompt] to: it went with the create.
+     */
+    private suspend fun create(prompt: OptimisticPrompt): String? {
+        val target = newSession ?: return null
+        val choice = setupChoice.value
+        val created = engine.sessions.create(
+            target.deviceId, target.path, prompt.text, prompt.clientId,
+            model = choice.model,
+            effort = choice.effort?.takeIf { choice.model != null },
+            attachments = prompt.attachments,
+        )
+        replace(prompt.clientId) { it.copy(commandId = created.commandId, localError = null) }
+        drafts.save(draftKey, "")
+        saved?.set(CREATED_KEY, created.sessionDocId)
+        window.value = startWindow(created.sessionDocId)
+        docId.value = created.sessionDocId
+        return null
     }
 
     /** Retry a failed prompt: the relay's `retry` for a failed command, a resend (same client id) for a failed send. */
@@ -826,7 +839,16 @@ class SessionViewModel(
         answering.value = interactionId
         viewModelScope.launch {
             try {
-                engine.commands.answer(id, interactionId, optionId, answers)
+                val commandId = engine.commands.answer(id, interactionId, optionId, answers)
+                // The card goes when the computer takes the answer (the request leaves the session). When the computer
+                // fails the command instead (its crok no longer waits on a request the relay still shows), or nothing
+                // happens for [answerWaitMs], the controls come back, so a request that is still there can be answered
+                // again instead of staying disabled for good. Quiet, like EXPIRED: mostly someone else was faster and
+                // the card is about to go.
+                withTimeoutOrNull(answerWaitMs) {
+                    engine.commands.get(commandId).mapNotNull { it.getOrNull() }.first { it.status == CommandStatus.FAILED }
+                }
+                answering.update { if (it == interactionId) null else it }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -840,11 +862,13 @@ class SessionViewModel(
         optimistic.update { list -> list.map { if (it.clientId == clientId) change(it) else it } }
     }
 
-    /** The relay's own words where it has them (e.g. "update crok there"). */
+    /**
+     * The relay's own words where it has them (e.g. "update crok there"); blank when the error came without any (the
+     * screen then says "unknown error" in its language).
+     */
     private fun describe(e: Exception): String = when (e) {
         is RelayException -> if (e.code == RelayErrorCode.UNKNOWN) e.message.orEmpty() else e.message ?: e.code.name
-        is RelayNetworkException -> e.message ?: "Network error"
-        else -> e.message ?: e.javaClass.simpleName
+        else -> e.message.orEmpty()
     }
 
     override fun onCleared() {
@@ -857,5 +881,8 @@ class SessionViewModel(
 
         /** How long a done change waits for the session to show it before the pill reads the session again. */
         private const val CONFIG_SETTLE_MS = 3_000L
+
+        /** As on the iPhone: long enough for a computer that is there, short enough to try again. */
+        private const val ANSWER_WAIT_MS = 20_000L
     }
 }

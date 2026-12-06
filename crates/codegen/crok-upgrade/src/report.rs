@@ -43,7 +43,9 @@ impl Reporter {
     /// A phase change, in both modes.
     pub fn status(&mut self, phase: &str, line: impl AsRef<str>) {
         if self.json {
-            self.event(serde_json::json!({ "event": "status", "phase": phase, "message": line.as_ref() }));
+            self.event(
+                serde_json::json!({ "event": "status", "phase": phase, "message": line.as_ref() }),
+            );
         } else {
             self.text(line);
         }
@@ -65,7 +67,9 @@ impl Reporter {
         }
         self.last_progress = Some((now, received));
         if self.json {
-            self.event(serde_json::json!({ "event": "progress", "bytes": received, "total": total }));
+            self.event(
+                serde_json::json!({ "event": "progress", "bytes": received, "total": total }),
+            );
         } else if self.progress_tty {
             let line = match total {
                 Some(total) if total > 0 => format!(

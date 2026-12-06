@@ -74,6 +74,25 @@ final class MathLayoutTests: XCTestCase {
         XCTAssertGreaterThan(huge.height, 8 * 1.2 * size * 0.9)
     }
 
+    /// A `\middle` is as tall as the pair it divides, wherever that pair is: alone, inside a
+    /// pair without a `\middle`, or inside one with its own.
+    func testMiddleDelimitersAreSizedInsideOtherPairs() throws {
+        func glyphs(_ latex: String) throws -> [CGGlyph] {
+            try list(latex).ops.flatMap { op -> [CGGlyph] in
+                if case .glyphs(_, let glyphs, _, _) = op { return glyphs }
+                return []
+            }
+        }
+        let pair = "\\left( a \\middle| \\frac{\\frac{b}{c}}{\\frac{d}{e}} \\right)"
+        let alone = try glyphs(pair)
+        XCTAssertNotEqual(alone, try glyphs(pair.replacingOccurrences(of: "\\middle|", with: "|")), "the bar is stretched")
+        for outer in ["\\left[ \(pair) \\right]", "\\left[ x \\middle\\| \(pair) \\right]", "\\left[ \\left\\{ \(pair) \\right\\} \\middle\\| x \\right]"] {
+            let nested = try glyphs(outer)
+            let found = nested.indices.contains { nested[$0...].starts(with: alone) }
+            XCTAssertTrue(found, "\(outer): the inner pair is drawn as it is alone")
+        }
+    }
+
     func testBigDelimiterSizesIncrease() {
         let heights = ["(", "\\big(", "\\Big(", "\\bigg(", "\\Bigg("].map { r($0).height }
         for i in 1..<heights.count { XCTAssertGreaterThan(heights[i], heights[i - 1]) }

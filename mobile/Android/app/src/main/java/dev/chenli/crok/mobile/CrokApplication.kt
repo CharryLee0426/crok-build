@@ -97,5 +97,7 @@ class AppGraph(val context: Context) {
         attachments.clear()
         sessionCache.clear()
         computerSelection.clear()
+        // Its photos and files too (downloads, uploads, captures, shared copies); deleting them does not hold up the screen.
+        appScope.launch(Dispatchers.IO) { RelayFiles.clear(context) }
     }
 }

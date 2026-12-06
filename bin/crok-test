@@ -25,6 +25,7 @@ esac
 
 binary="$workspace_root/target/test-builds/tui/crok-test"
 if [ ! -x "$binary" ]; then
+    # shellcheck disable=SC2016  # the backticks are text for the reader, not a command
     printf 'crok-test: test TUI is missing. Run `make build-test-tui` in %s\n' "$workspace_root" >&2
     exit 127
 fi

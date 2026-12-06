@@ -171,9 +171,9 @@ pub(crate) use plan::{
 mod prompt;
 mod prompt_stash;
 mod quick_feedback;
-pub use quick_feedback::QuickFeedbackChoice;
 pub(in crate::app) use prompt_stash::prompt_history_text;
 pub use prompt_stash::{PromptStashEntry, StashCause};
+pub use quick_feedback::QuickFeedbackChoice;
 mod queue;
 mod render;
 pub use render::{AppRenderParams, OverlayHeader};

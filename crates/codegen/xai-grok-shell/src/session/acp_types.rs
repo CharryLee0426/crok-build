@@ -691,17 +691,15 @@ mod tests {
 
     #[test]
     fn per_turn_rating_accepts_snake_and_camel_turn_numbers() {
-        let snake: ClientRatingInput = serde_json::from_str(
-            r#"{"session_id":"sess-1","turn_number":4,"rating":-1}"#,
-        )
-        .expect("snake_case rating");
+        let snake: ClientRatingInput =
+            serde_json::from_str(r#"{"session_id":"sess-1","turn_number":4,"rating":-1}"#)
+                .expect("snake_case rating");
         assert_eq!(snake.turn_number, 4);
         assert_eq!(snake.rating, -1);
 
-        let camel: ClientRatingInput = serde_json::from_str(
-            r#"{"session_id":"sess-1","turnNumber":4,"rating":0}"#,
-        )
-        .expect("camelCase rating");
+        let camel: ClientRatingInput =
+            serde_json::from_str(r#"{"session_id":"sess-1","turnNumber":4,"rating":0}"#)
+                .expect("camelCase rating");
         assert_eq!(camel.turn_number, 4);
         assert_eq!(camel.rating, 0);
     }

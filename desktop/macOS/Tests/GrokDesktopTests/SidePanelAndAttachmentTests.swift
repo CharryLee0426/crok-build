@@ -305,6 +305,39 @@ final class SidePanelAndAttachmentTests: XCTestCase {
         XCTAssertTrue(index.search("zzz").isEmpty)
     }
 
+    /// Fifty thousand files is the listing's limit. Typing a filter over them must not wait for
+    /// each key's search, and what is shown in the end is the answer to the last key.
+    func testFilteringALargeProjectKeepsUpWithTyping() async throws {
+        let files = (0..<50_000).map { "packages/module\($0 % 500)/Sources/Feature\($0)/File\($0).swift" }
+        let index = ProjectFileIndex(root: "/p", files: files, isTruncated: false)
+        var start = CFAbsoluteTimeGetCurrent()
+        XCTAssertEqual(index.search("file49999.swift"), [files[49_999]])
+        XCTAssertEqual(index.search("FEATURE7/").first, files[7])
+        XCTAssertEqual(index.search("mod1fe501fi").first, files[501], "characters in order still match")
+        XCTAssertLessThan(CFAbsoluteTimeGetCurrent() - start, 3)
+
+        let (store, _) = makeStore()
+        defer { store.shutdown() }
+        let model = store.features.files
+        model.show(index)
+        XCTAssertEqual(model.rows.map(\.entry.path), ["packages"])
+        start = CFAbsoluteTimeGetCurrent()
+        let typed = "file49999.swift"
+        for end in typed.indices { model.filter = String(typed[...end]) }
+        XCTAssertLessThan(CFAbsoluteTimeGetCurrent() - start, 0.2, "a key does not wait for its search")
+        XCTAssertTrue(model.isSearching)
+        XCTAssertEqual(model.matches, [], "nothing is shown as the answer before there is one")
+        try await eventually(timeout: 20) { !model.isSearching }
+        XCTAssertEqual(model.matches, [files[49_999]])
+        // An earlier key's answer, arriving late, never replaces it.
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(model.matches, [files[49_999]])
+        model.filter = ""
+        XCTAssertFalse(model.isSearching)
+        XCTAssertEqual(model.matches, [])
+        XCTAssertEqual(model.rows.map(\.entry.path), ["packages"])
+    }
+
     func testFilePreviewReadsTextImagesAndBinaries() throws {
         let text = directory.appendingPathComponent("main.swift")
         try Data("let x = 1\n".utf8).write(to: text)

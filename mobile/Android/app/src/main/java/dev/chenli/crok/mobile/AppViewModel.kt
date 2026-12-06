@@ -3,12 +3,15 @@ package dev.chenli.crok.mobile
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.chenli.crok.mobile.auth.AuthController
 import dev.chenli.crok.mobile.auth.AuthEffect
 import dev.chenli.crok.mobile.auth.AuthState
+import dev.chenli.crok.mobile.auth.SignInError
 import dev.chenli.crok.mobile.auth.TokenManager
 import dev.chenli.crok.mobile.data.AppSettings
 import dev.chenli.crok.mobile.data.ConvexHttpApi
@@ -36,6 +39,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
+ * A sign-in: the account's [engine], and the store its screens' view models live in. The store is the sign-in's own,
+ * not the activity's (which lasts until the app is closed), and is cleared when the engine closes: no screen of a
+ * signed-out account goes on asking a closed engine. [number] counts the sign-ins since the app started.
+ */
+class SignedInAccount(val engine: CrokEngine, val number: Int) : ViewModelStoreOwner {
+    override val viewModelStore = ViewModelStore()
+}
+
+/**
  * The app's root: the sign-in state machine and, while signed in, the account's [CrokEngine] (created on sign-in,
  * closed on sign-out — Telegram's AccountInstance lifecycle).
  */
@@ -47,8 +59,9 @@ class AppViewModel(private val graph: AppGraph) : ViewModel() {
 
     val settings: StateFlow<AppSettings?> = graph.settingsStore.settings.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
-    private val _engine = MutableStateFlow<CrokEngine?>(null)
-    val engine: StateFlow<CrokEngine?> = _engine.asStateFlow()
+    private val _account = MutableStateFlow<SignedInAccount?>(null)
+    val account: StateFlow<SignedInAccount?> = _account.asStateFlow()
+    private var signIns = 0
     private var tokenScope: CoroutineScope? = null
 
     init {
@@ -58,12 +71,15 @@ class AppViewModel(private val graph: AppGraph) : ViewModel() {
 
     private fun onAuthState(state: AuthState) {
         if (state is AuthState.SignedIn) {
-            val current = _engine.value
+            val current = _account.value?.engine
             if (current != null && current.account.deviceId == state.credentials.deviceId && current.isDemo == state.demo) return
             closeEngine()
-            _engine.value = createEngine(state)
+            _account.value = SignedInAccount(createEngine(state), ++signIns)
         } else {
-            if (_engine.value != null) {
+            // Signed out here, or a saved sign-in was just forgotten because it was made on another relay: either way
+            // nothing of that account stays on the phone.
+            val forgotten = state is AuthState.SignedOut && state.error == SignInError.RelayChanged
+            if (_account.value != null || forgotten) {
                 closeEngine()
                 graph.clearAccountData()
             }
@@ -113,8 +129,12 @@ class AppViewModel(private val graph: AppGraph) : ViewModel() {
     }
 
     private fun closeEngine() {
-        _engine.value?.close()
-        _engine.value = null
+        _account.value?.let { account ->
+            // The screens' view models end with the sign-in, before the engine they ask.
+            account.viewModelStore.clear()
+            account.engine.close()
+        }
+        _account.value = null
         tokenScope?.cancel()
         tokenScope = null
     }

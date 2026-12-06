@@ -223,6 +223,8 @@ export const stop = mutation({
           await ctx.db.patch(command._id, { status: "failed", error: "Stopped before it ran.", updatedAt: now });
         }
       }
+      // A new session shows "running" from its first prompt on; with that prompt dropped nothing would end the turn.
+      if (isStarting(session) && session.status === "running") await ctx.db.patch(session._id, { status: "idle" });
       return { commandId: await insertSettled(ctx, viewer, session, "cancel") };
     }
     const commandId = await insertCommand(ctx, viewer, session, "cancel", {});

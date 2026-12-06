@@ -66,8 +66,10 @@ android {
         applicationId = "dev.chenli.crok.mobile"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        // mobile/scripts/build-apps.sh passes the repository's VERSION (2.1.1) and a code made from it
+        // (20101); a build from Android Studio keeps these.
+        versionCode = providers.gradleProperty("crokVersionCode").orNull?.toInt() ?: 1
+        versionName = providers.gradleProperty("crokVersionName").orNull ?: "1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

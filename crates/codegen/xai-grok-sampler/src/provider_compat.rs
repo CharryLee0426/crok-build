@@ -1120,26 +1120,27 @@ impl CodexEventDecoder {
         let Some(kind) = value.get("type").and_then(Value::as_str).map(str::to_owned) else {
             return Ok(None);
         };
-        if kind == "response.output_item.done" {
-            if let (Some(index), Some(item)) = (
+        if kind == "response.output_item.done"
+            && let (Some(index), Some(item)) = (
                 value.get("output_index").and_then(Value::as_u64),
                 value.get("item"),
-            ) {
-                self.output.insert(index, item.clone());
-            }
+            )
+        {
+            self.output.insert(index, item.clone());
         }
         let terminal = matches!(
             kind.as_str(),
             "response.done" | "response.completed" | "response.incomplete" | "response.failed"
         );
         if kind == "response.done" {
-            value["type"] = json!(
-                match value.pointer("/response/status").and_then(Value::as_str) {
-                    Some("incomplete") => "response.incomplete",
-                    Some("failed" | "cancelled") => "response.failed",
-                    _ => "response.completed",
-                }
-            );
+            let named = match value.pointer("/response/status").and_then(Value::as_str) {
+                Some("incomplete") => "response.incomplete",
+                Some("failed" | "cancelled") => "response.failed",
+                _ => "response.completed",
+            };
+            if let Some(object) = value.as_object_mut() {
+                object.insert("type".to_owned(), json!(named));
+            }
         }
         if let Some(object) = value.as_object_mut() {
             object.entry("sequence_number").or_insert(json!(0));

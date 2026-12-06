@@ -494,7 +494,7 @@ impl SessionEvent {
             SessionEvent::ReAuthRequired => tl(
                 "Authentication required: your provider credentials were rejected or \
                  have expired. Run `crok login` for your provider (openai-codex, openrouter, \
-                 anthropic, deepseek, glm or glm-cn), then resend your message.",
+                 anthropic, deepseek, glm, glm-cn or meta), then resend your message.",
             )
             .to_string(),
             SessionEvent::ContextTooLarge => tl(

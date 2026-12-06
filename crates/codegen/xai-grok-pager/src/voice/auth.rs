@@ -15,7 +15,9 @@ use std::pin::Pin;
 use std::sync::Arc;
 use xai_grok_tools::types::SharedApiKeyProvider;
 use xai_grok_tools::types::api_key_provider::SideCallBearerError;
-use xai_grok_voice::{SharedVoiceAuth, SttRoutes, VoiceAuthError, VoiceAuthProvider, VoiceProvider};
+use xai_grok_voice::{
+    SharedVoiceAuth, SttRoutes, VoiceAuthError, VoiceAuthProvider, VoiceProvider,
+};
 /// Adapts the shell's `ApiKeyProvider` onto [`VoiceAuthProvider`].
 ///
 /// Resolves a token per request (never a static snapshot), so a long session follows the `AuthManager` instead of pinning a token that 401s.

@@ -218,13 +218,12 @@ export const deny = mutation({
 export async function revokeDevice(ctx: MutationCtx, deviceId: Id<"devices">): Promise<void> {
   const now = Date.now();
   await ctx.db.patch(deviceId, { revokedAt: now, online: false, refreshTokenHash: "" });
+  // Only the running ones: a computer keeps a row for every crok that ever ran there.
   const hosts = await ctx.db
     .query("hosts")
-    .withIndex("by_device", (q) => q.eq("deviceId", deviceId))
+    .withIndex("by_device_online", (q) => q.eq("deviceId", deviceId).eq("online", true))
     .collect();
-  for (const host of hosts) {
-    if (host.online) await ctx.db.patch(host._id, { online: false });
-  }
+  for (const host of hosts) await ctx.db.patch(host._id, { online: false });
   const sessions = await ctx.db
     .query("sessions")
     .withIndex("by_device", (q) => q.eq("deviceId", deviceId))

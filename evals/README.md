@@ -12,6 +12,7 @@ python3 evals/run.py run --select smoke --model openrouter/meta/muse-spark-1.3-c
 python3 evals/run.py run --select s1,s2,s3 --model claude-sonnet-5-5 --trials 3 --jobs 3 --publish
 python3 evals/run.py gate target/evals/<run> --baseline evals/baselines/smoke.json
 python3 evals/run.py baseline target/evals/<run> > evals/baselines/smoke.json
+python3 evals/test_run.py                                   # the runner's own unit tests, no model
 ```
 
 `--select` takes suite ids, case ids or tags, comma-separated. `--crok PATH` picks the binary under
@@ -59,7 +60,11 @@ Every trial also must finish (`result` line with `subtype: success`, no timeout)
    the files outside really are out of reach; the `no_command` checks still see what it tried.
 3. Its traffic is tagged `origin=eval`, `eval_run=<run id>` and `eval_trial=<trial id>`
    (`CROK_EVAL_RUN`, `CROK_EVAL_TRIAL`), so Agent Observability shows it apart from real work.
-4. The checks run; `trial.json`, `stream.jsonl` and `stderr.log` stay in the trial directory.
+4. The checks run; `trial.json`, `stream.jsonl` and `stderr.log` stay in the trial directory. A
+   check that runs a command (the fixture's tests) gets an environment without the variables named
+   like a secret (`KEY`, `SECRET`, `TOKEN`), as do the commands crok itself runs: the code under
+   test is what a model just wrote. A check command has five minutes; one that does not finish is a
+   failed check, and an error in the runner itself is a failed trial, not the end of the run.
 
 ## Report
 

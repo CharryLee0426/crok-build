@@ -277,6 +277,10 @@ enum TeXSymbolTable {
         table[0x2212] = .bin
         table[0x2217] = .bin
         table[0x3A] = .rel
+        // Characters whose commands disagree (`\cdot` and `\cdotp`, `\lhd` and `\vartriangleleft`):
+        // the loop above keeps whichever it met last, and that differs from launch to launch.
+        table[0x22C5] = .bin
+        for scalar: UInt32 in 0x22B2...0x22B5 { table[scalar] = .rel }
         for (_, op) in largeOperators { table[op.scalar] = .op }
         return table
     }()

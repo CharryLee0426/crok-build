@@ -5,6 +5,8 @@ RUSTUP ?= rustup
 RUSTUP_CARGO := $(shell $(RUSTUP) which cargo 2>/dev/null)
 RUSTUP_BIN_DIR := $(dir $(RUSTUP_CARGO))
 CARGO ?= $(if $(strip $(RUSTUP_CARGO)),env PATH="$(RUSTUP_BIN_DIR):$$PATH" "$(RUSTUP_CARGO)",cargo)
+# Extra flags for `cargo build` (release/publish.sh passes --locked).
+CARGO_FLAGS ?=
 CARGO_TARGET_DIR ?= target
 PREFIX ?= $(HOME)/.local
 BINDIR ?= $(PREFIX)/bin
@@ -22,7 +24,7 @@ TEST_DESKTOP_ICON = $(TEST_DESKTOP_DIR)/CrokDesktopTestIcon.icns
 # Clones the main checkout's cargo cache into a linked worktree before its first build (see bin/crok-build-cache).
 SEED_CACHE = -@"$(CURDIR)/bin/crok-build-cache" seed --quiet --profile release --target-dir "$(CARGO_TARGET_DIR)"
 
-.PHONY: build deploy build-desktop deploy-desktop dmg-desktop build-test-tui build-test-desktop clients-prod clients-test import-grok-config cache-status cache-prune cache-hooks help
+.PHONY: build deploy build-desktop deploy-desktop dmg-desktop build-test-tui build-test-desktop clients-prod clients-test import-grok-config cache-status cache-prune cache-hooks check help
 
 # The relay crok signs in to (relay/environments/<name>.env, read by crates/codegen/crok-remote/build.rs): production
 # for every build here except the test builds (crok-test, Crok Desktop Test), which use the dev relay.
@@ -44,7 +46,7 @@ SIGN_TUI = if [ "$$(uname -s)" = Darwin ]; then "$(CURDIR)/release/codesign.sh" 
 # The default build and deploy commands only operate on the CLI/TUI.
 build:
 	$(SEED_CACHE)
-	CROK_RELAY_ENV=$(CROK_RELAY_ENV) $(CARGO) build -p xai-grok-pager-bin --release --target-dir "$(CARGO_TARGET_DIR)"
+	CROK_RELAY_ENV=$(CROK_RELAY_ENV) $(CARGO) build $(CARGO_FLAGS) -p xai-grok-pager-bin --release --target-dir "$(CARGO_TARGET_DIR)"
 
 deploy: build
 	@mkdir -p "$(BINDIR)"
@@ -133,6 +135,10 @@ cache-prune:
 cache-hooks:
 	@"$(CURDIR)/bin/crok-build-cache" install-git-hooks
 
+# The checks that need no build (CI's "Checks" job runs the same script).
+check:
+	@"$(CURDIR)/.github/scripts/checks.sh"
+
 help:
 	@printf '%s\n' \
 		'make / make build       Build the release CLI/TUI only (default).' \
@@ -148,6 +154,7 @@ help:
 		'make cache-status       Size and stale part of every cargo target dir of this repository.' \
 		'make cache-prune        Delete superseded and unused cargo build products in all of them.' \
 		'make cache-hooks        Seed new worktrees from this cache and prune automatically (git hooks).' \
+		'make check              Lint the scripts, run their unit tests, check generated files (no build).' \
 		'' \
 		'Overrides: CARGO, RUSTUP, CARGO_TARGET_DIR, PREFIX, BINDIR, DESKTOP_INSTALL_DIR, CROK_AGENTO11Y_BUILTIN_ENV,' \
 		'           CROK_RELAY_ENV (prod), TEST_RELAY_ENV (dev).' \

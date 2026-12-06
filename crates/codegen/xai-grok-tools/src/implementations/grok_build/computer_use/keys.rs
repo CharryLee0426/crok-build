@@ -48,6 +48,29 @@ pub fn flags(modifiers: Modifiers, shifted: bool) -> u64 {
     bits
 }
 
+/// The modifier keys a chord holds, in the order they go down: each key's code, the flags its
+/// press carries (its own bit and those of the keys already down) and the flags its release
+/// carries (the keys still down, as releases run in reverse). A release that still carried the
+/// key's own bit would leave the Mac reading the modifier as held.
+pub fn modifier_presses(modifiers: Modifiers) -> Vec<(u16, u64, u64)> {
+    let mut presses = Vec::new();
+    let mut cumulative = Modifiers::default();
+    for (on, code, name) in [
+        (modifiers.ctrl, CONTROL, "ctrl"),
+        (modifiers.alt, OPTION, "alt"),
+        (modifiers.meta, COMMAND, "cmd"),
+        (modifiers.shift, SHIFT, "shift"),
+    ] {
+        if !on {
+            continue;
+        }
+        let before = flags(cumulative, false);
+        cumulative.set(name);
+        presses.push((code, flags(cumulative, false), before));
+    }
+    presses
+}
+
 pub fn parse_sequence(text: &str) -> Result<Vec<Chord>, String> {
     let chords: Vec<Chord> = text
         .split_whitespace()
@@ -223,5 +246,28 @@ mod tests {
         assert_eq!(parse_chord("ctrl++").unwrap().key, shifted(24));
         assert_eq!(parse_sequence("Down Down Return").unwrap().len(), 3);
         assert!(parse_chord("cmd+nope").is_err());
+    }
+
+    #[test]
+    fn a_modifier_is_released_without_its_own_flag() {
+        const SHIFT_MASK: u64 = 0x0002_0000;
+        const CONTROL_MASK: u64 = 0x0004_0000;
+        const COMMAND_MASK: u64 = 0x0010_0000;
+        assert!(modifier_presses(Modifiers::default()).is_empty());
+        let one = parse_chord("cmd+s").unwrap().modifiers;
+        assert_eq!(modifier_presses(one), [(COMMAND, COMMAND_MASK, 0)]);
+        let three = parse_chord("shift+cmd+ctrl+s").unwrap().modifiers;
+        assert_eq!(
+            modifier_presses(three),
+            [
+                (CONTROL, CONTROL_MASK, 0),
+                (COMMAND, CONTROL_MASK | COMMAND_MASK, CONTROL_MASK),
+                (
+                    SHIFT,
+                    CONTROL_MASK | COMMAND_MASK | SHIFT_MASK,
+                    CONTROL_MASK | COMMAND_MASK
+                ),
+            ]
+        );
     }
 }

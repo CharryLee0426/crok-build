@@ -847,7 +847,7 @@ pub(super) fn dispatch_task_result(result: TaskResult, app: &mut AppView) -> Vec
                 && state.dir == dir
                 && state.is_loading()
             {
-                state.finish(result.map(|data| *data));
+                state.finish(result);
             }
             vec![]
         }
@@ -1875,12 +1875,10 @@ pub(super) fn dispatch_task_result(result: TaskResult, app: &mut AppView) -> Vec
                 if let Some(agent) = app.agents.get_mut(&agent_id) {
                     agent
                         .scrollback
-                        .push_block(crate::scrollback::block::RenderBlock::system(
-                            tlf(
-                                "Couldn't send your feedback: {error}",
-                                &[("error", &error)],
-                            ),
-                        ));
+                        .push_block(crate::scrollback::block::RenderBlock::system(tlf(
+                            "Couldn't send your feedback: {error}",
+                            &[("error", &error)],
+                        )));
                 }
             }
             vec![]
