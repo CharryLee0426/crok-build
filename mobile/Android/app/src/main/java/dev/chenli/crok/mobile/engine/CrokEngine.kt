@@ -94,8 +94,8 @@ data class RefreshOutcome(val asked: Int, val offline: Int, val pending: List<St
  * One signed-in account (Telegram's AccountInstance / iOS TelegramEngine): owns the relay connection and exposes typed
  * facades. Screens get everything through it; signing out closes it and everything it started.
  *
- * [connect] makes a relay transport; the engine makes a new one whenever the current one stops answering (relay/
- * DESIGN.md §5, "Staying connected", in [RelayConnection]), told by [foreground] (the app came back to the front),
+ * [connect] makes a relay transport; the engine makes a new one whenever the current one stops answering
+ * (in [RelayConnection]), told by [foreground] (the app came back to the front),
  * [network] and [networkChanges] (the network came back or changed).
  */
 class CrokEngine(
@@ -478,7 +478,7 @@ class CrokEngine(
         fun transcript(sessionDocId: String, range: TranscriptRange): Flow<Result<TranscriptChunk>> =
             live("sessions:transcript", TranscriptWindow.args(sessionDocId, range), TranscriptChunk.serializer())
 
-        /** The bottom-anchored transcript, as a window of live parts (relay/DESIGN.md §3 "Loading long transcripts"). */
+        /** The bottom-anchored transcript, as a window of live parts. */
         fun window(
             sessionDocId: String,
             scope: CoroutineScope,
@@ -592,7 +592,7 @@ class CrokEngine(
     }
 
     /**
-     * The o11y tab's pages (relay/DESIGN.md §3 "o11y"): the cached page, and a request for a newer one that arrives
+     * The o11y tab's pages: the cached page, and a request for a newer one that arrives
      * through the same subscription.
      */
     inner class O11y {
@@ -611,7 +611,7 @@ class CrokEngine(
             act("o11y:refresh", args(page, range, lang) + ("force" to force), O11yDecode.RefreshStrategy)
     }
 
-    /** Photos and files for prompts (relay/DESIGN.md §2 "Photos and files"): each upload gets a URL of its own. */
+    /** Photos and files for prompts: each upload gets a URL of its own. */
     inner class Files : AttachmentUploader {
         suspend fun uploadUrl(): String = call("files:uploadUrl", emptyMap(), UploadUrl.serializer()).url
 

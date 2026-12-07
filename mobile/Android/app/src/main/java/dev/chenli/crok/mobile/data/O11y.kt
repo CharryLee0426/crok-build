@@ -10,7 +10,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.doubleOrNull
 
-// The o11y tab's pages (mobile/DESIGN.md "o11y", relay/DESIGN.md §3 "o11y"): the relay builds them from its owner's
+// The o11y tab's pages (mobile/DESIGN.md "o11y"): the relay builds them from its owner's
 // Grafana stack and sends finished blocks; the app only draws them. Text arrives in the page's language, numbers raw
 // with a unit (logic/O11yFormat). Decoded by hand from the JSON, so a block kind this build does not know is skipped
 // (`Unknown`) rather than failing the page.
@@ -131,7 +131,7 @@ sealed interface O11yBlock {
     /** A kind this build does not know (a newer relay): drawn as nothing. */
     data object Unknown : O11yBlock
 
-    /** Wide layouts give stats and charts the whole width and pair the rest (mobile/DESIGN.md "Layout"). */
+    /** Wide layouts give stats and charts the whole width and pair the rest. */
     val spansWidth: Boolean get() = this is Stats || this is Chart
 }
 

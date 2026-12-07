@@ -27,7 +27,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-/** The Sessions tab: the selected computer's projects (mobile/DESIGN.md "Sessions tab"). */
+/** The Sessions tab: the selected computer's projects. */
 data class SessionsUiState(
     val connection: ConnectionState = ConnectionState.Connecting,
     val computers: List<ComputerAccount> = emptyList(),

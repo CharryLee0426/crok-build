@@ -1,4 +1,4 @@
-//! Photos and files sent with prompts (relay/DESIGN.md §2, "Photos and files"): downloading what another device
+//! Photos and files sent with prompts: downloading what another device
 //! uploaded for a prompt, uploading the images of a prompt typed here, and the folder their files are saved in.
 
 use std::path::PathBuf;

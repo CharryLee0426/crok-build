@@ -2,7 +2,7 @@ import XCTest
 
 @testable import Crok
 
-/// The grouped list's order rules (relay/DESIGN.md §2 "Projects and order"), search, and the engine's optimistic moves.
+/// The grouped list's order rules, search, and the engine's optimistic moves.
 final class ProjectOrderTests: XCTestCase {
     static func row(
         _ id: String, project: String = "/src/app", device: String = "mac", pinned: Bool = false, at: Double = 0,

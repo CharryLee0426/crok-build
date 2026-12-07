@@ -83,7 +83,7 @@ extension CommandsAPI {
     }
 }
 
-/// Uploads for photos and files (relay/DESIGN.md §3 "Files"): `files:uploadUrl`, then a `POST` of the bytes.
+/// Uploads for photos and files: `files:uploadUrl`, then a `POST` of the bytes.
 protocol FilesAPI: Sendable {
     /// Uploads one file and returns its storage id; `progress` gets the share sent (0…1) as it goes.
     func upload(_ data: Data, contentType: String, progress: @escaping @Sendable (Double) -> Void) async throws -> String
@@ -114,7 +114,7 @@ protocol AccountAPI: Sendable {
     func deny(userCode: String) async throws
 }
 
-/// The o11y tab's pages (relay/DESIGN.md §3 "o11y"): the cached page, and a request for a newer one that arrives
+/// The o11y tab's pages: the cached page, and a request for a newer one that arrives
 /// through the same subscription.
 protocol O11yAPI: Sendable {
     func page(_ id: String, range: String?, lang: String) -> RelayStream<O11yPageState>

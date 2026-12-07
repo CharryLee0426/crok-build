@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Builds the phones' o11y pages (convex/lib/o11y) against the live Grafana stack through gcx's sign-in, with no
-// relay and no token: what a page will say before it is deployed (relay/DESIGN.md §3 "o11y").
+// relay and no token: what a page will say before it is deployed.
 //
 //   gcx login <stack> --server https://<stack>.grafana.net --oauth      (once)
 //   node scripts/o11y-preview.mjs                    # every page at its default range, a summary each

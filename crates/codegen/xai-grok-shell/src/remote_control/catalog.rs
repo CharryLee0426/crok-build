@@ -1,5 +1,5 @@
 //! The catalog: every session on this computer's disk, so phones and the web list all of them, not only the ones a
-//! running crok mirrors (`relay/DESIGN.md` §2, "Every session, not only running ones").
+//! running crok mirrors.
 
 use std::path::{Path, PathBuf};
 

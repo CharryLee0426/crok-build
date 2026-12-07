@@ -1,6 +1,6 @@
 import Foundation
 
-/// A change to the order of the session list (relay/DESIGN.md §2 "Projects and order"). The engine applies it at once
+/// A change to the order of the session list. The engine applies it at once
 /// and keeps applying it over whatever the relay sends until the relay has it, so a move never jumps back.
 enum ListReorder: Equatable, Sendable {
     /// Some project keys (the ones a tab shows) in their new order: `sessions:reorderProjects`.

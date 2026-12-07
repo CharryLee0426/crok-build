@@ -1,6 +1,6 @@
 import XCTest
 
-/// relay/DESIGN.md §5 "Staying connected", against a real relay behind a proxy that can freeze. Skipped unless
+/// Staying connected, against a real relay behind a proxy that can freeze. Skipped unless
 /// `CROK_LIVE_RECONNECT=1` (pass `TEST_RUNNER_CROK_LIVE_RECONNECT=1` to xcodebuild).
 ///
 /// Setup: a local relay with `node scripts/fake-computer.mjs` running (its session "Fix the login redirect" answers

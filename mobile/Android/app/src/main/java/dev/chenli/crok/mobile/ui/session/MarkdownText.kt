@@ -161,7 +161,7 @@ private val TABLE_COLUMN_CAP = 260.dp
 private val TABLE_COLUMN_MIN = 36.dp
 
 /**
- * Renders an assistant reply (relay/DESIGN.md §5 "Replies in Markdown"). Parsing is remembered per text, so a streaming
+ * Renders an assistant reply. Parsing is remembered per text, so a streaming
  * reply reparses only when it grows; code highlighting and math bitmaps are cached. Wide code, tables and display math
  * scroll sideways inside the bubble.
  */

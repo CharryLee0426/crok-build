@@ -216,7 +216,7 @@ object CrokIcons {
             "-5,-5z",
     )
 
-    // Photos and files in prompts (relay/DESIGN.md §5).
+    // Photos and files in prompts.
     val AttachFile = icon(
         "AttachFile",
         "M16.5,6v11.5c0,2.21 -1.79,4 -4,4s-4,-1.79 -4,-4V5c0,-1.38 1.12,-2.5 2.5,-2.5s2.5,1.12 2.5,2.5v10.5c0,0.55 " +

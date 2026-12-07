@@ -292,7 +292,7 @@ extension DemoWorld {
             listed("lexer", 2, .assistant, "Started with the number literals.", at: t - 4 * day),
         ]
 
-        // 9. Photos and files (relay/DESIGN.md §5 "Photos and files in prompts"): a prompt with two mockups and a PDF,
+        // 9. Photos and files: a prompt with two mockups and a PDF,
         // then a photo alone.
         var mockups = Session(
             detail: detail(

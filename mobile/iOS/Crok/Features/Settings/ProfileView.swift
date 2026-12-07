@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Profile (mobile/DESIGN.md "Profile", Telegram's Settings): the account, its computers (the accounts under it, one
+/// Profile: the account, its computers (the accounts under it, one
 /// selected), devices, appearance, language, the version and the developer's links, sign out.
 struct ProfileView: View {
     @Environment(AppModel.self) private var app

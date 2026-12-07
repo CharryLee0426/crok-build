@@ -1,6 +1,5 @@
 //! The agent's questions (`ask_user_question`) on the relay: what a question request looks like there, and how an
-//! answer from a phone, the web or another computer becomes the agent's answer (`relay/DESIGN.md` §2, "Questions from
-//! any device").
+//! answer from a phone, the web or another computer becomes the agent's answer.
 //!
 //! The request reaches a front end as the `x.ai/ask_user_question` ext method ([`QUESTION_METHOD`]). The relay shows
 //! it as a pending request of kind `question`; a device answers with `commands:answer`, whose `text` the bridge reads

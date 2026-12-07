@@ -1,6 +1,6 @@
 //! Sessions other devices start on this computer (a phone, the web, another computer). Its crok opens them hidden
 //! from this TUI, so while the TUI is connected to the relay it keeps `x.ai/remote/sessions {watch: true}` going and
-//! says when one starts; `/resume` and the Remote panel ("This computer") open it here. relay/DESIGN.md §5.
+//! says when one starts; `/resume` and the Remote panel ("This computer") open it here.
 
 use std::collections::HashSet;
 use std::time::Duration;

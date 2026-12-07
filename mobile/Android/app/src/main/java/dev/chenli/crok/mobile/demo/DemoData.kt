@@ -129,7 +129,7 @@ object DemoData {
     /** Listed from the MacBook's disk, never opened on the relay: opening it loads the history from the computer. */
     const val CATALOG_SESSION = "demo-s8"
 
-    /** Prompts with photos and files: two mock-ups and a PDF, then a photo alone (relay/DESIGN.md §5 "Demo and previews"). */
+    /** Prompts with photos and files: two mock-ups and a PDF, then a photo alone. */
     const val ATTACHMENTS_SESSION = "demo-s13"
 
     /** On the Linux box, which is offline: its history cannot load until crok runs there. */

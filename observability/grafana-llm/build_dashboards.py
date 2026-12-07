@@ -32,7 +32,8 @@ What the queries rely on, checked against Grafana Cloud Traces on 2026-10-15:
   whole result. So each Claude price group is its own query, and Grafana adds them up. The join
   is made at every time step of a range query too.
 - sum_over_time comes out too low when some selected spans lack the attribute it adds up, so
-  every such sum also requires the attribute (see guarded).
+  every such sum also requires the attribute (see guarded). Arithmetic inside sum_over_time does
+  not parse.
 - The Tempo datasource ignores legendFormat and overwrites each frame's refId with the series
   name, so neither legends nor per-query overrides can name a series. A series is named by its
   group-by values; see CONSTANT_GROUPS for queries that need a fixed name.

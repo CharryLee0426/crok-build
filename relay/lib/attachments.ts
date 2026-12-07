@@ -1,5 +1,5 @@
 /**
- * Photos and files in prompts (relay/DESIGN.md §5 "Photos and files in prompts"): the rules the composer and the
+ * Photos and files in prompts: the rules the composer and the
  * transcript share — limits, which files are images, how big an upload is drawn, what it is called, how sizes read —
  * without the browser APIs, so `scripts/attachments-check.mjs` checks them in node.
  */

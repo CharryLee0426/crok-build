@@ -15,7 +15,7 @@
 # signs in to the production relay (relay/environments/prod.env; CROK_RELAY_ENV is forced to prod).
 #
 # Options:
-#   --notes FILE     Release notes (English first, then the five translations; see the README).
+#   --notes FILE     Release notes (English first, then the five translations; release/notes/check.sh checks them).
 #   --dry-run        Build, sign and verify, but create no tag and no release.
 #   --skip-build     Reuse the images and tarball already in desktop/macOS/dist/v<version>.
 #   --allow-dirty    Build from a tree with uncommitted changes.

@@ -17,7 +17,7 @@ final class CrokEngine {
     private(set) var localPrompts: [DocID: [LocalPrompt]] = [:]
     /// Moves sent to the relay and not confirmed yet; `groups` applies them over every value the relay sends meanwhile.
     private(set) var pendingReorders: [PendingReorder] = []
-    /// The computer the Sessions tab shows, as picked on this phone (mobile/DESIGN.md "The computer switcher");
+    /// The computer the Sessions tab shows, as picked on this phone;
     /// `selectedComputerId` falls back to a default while it is nil or no longer linked.
     private(set) var rememberedComputer: DocID?
     /// Sessions this phone started (`sessions:create`), by client id.
@@ -36,7 +36,7 @@ final class CrokEngine {
     @ObservationIgnored private var attachmentDrafts: [String: AttachmentDraft] = [:]
     @ObservationIgnored private let selectedStore: SelectedComputerStore
     @ObservationIgnored private let cache: SessionListCache?
-    /// Network, sync and the recovery steps (relay/DESIGN.md §5 "Staying connected").
+    /// Network, sync and the recovery steps.
     @ObservationIgnored private(set) var keeper: ConnectionKeeper
     @ObservationIgnored private var socketConnected = false
     @ObservationIgnored private var connectionTask: Task<Void, Never>?

@@ -3,7 +3,7 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-// Photos and files in prompts (relay/DESIGN.md §2 "Photos and files", §5 "Photos and files in prompts"): what the relay
+// Photos and files in prompts: what the relay
 // says about them, what the phone sends, and how an image is prepared before its upload.
 
 enum AttachmentKind: String, LenientStringEnum {

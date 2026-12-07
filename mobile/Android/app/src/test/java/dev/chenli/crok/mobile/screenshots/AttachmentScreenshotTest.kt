@@ -50,7 +50,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * Photos and files in prompts (relay/DESIGN.md §5): media bubbles, the composer's strip, the viewer, files only on the
+ * Photos and files in prompts: media bubbles, the composer's strip, the viewer, files only on the
  * computer. Written when recording: `./gradlew :app:recordRoborazziDebug` → app/build/outputs/roborazzi/.
  */
 @RunWith(RobolectricTestRunner::class)

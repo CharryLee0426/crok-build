@@ -13,7 +13,7 @@ import kotlin.math.roundToInt
 
 /** The Photo session theme's picture: copied out of the photo picker's grant into the app's own files, downscaled. */
 object PhotoImport {
-    /** The longest side kept (mobile/DESIGN.md "Appearance"). */
+    /** The longest side kept. */
     const val MAX_SIDE = 2048
 
     /** The target size for a [width] × [height] picture: the same when it fits, else scaled so its longest side fits. */

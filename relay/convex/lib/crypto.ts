@@ -83,7 +83,7 @@ export async function signDeviceJwt(deviceId: string, now: number): Promise<{ to
   const pem = process.env.DEVICE_JWT_PRIVATE_KEY;
   const kid = process.env.DEVICE_JWT_KID;
   if (!pem || !kid) {
-    throw new Error("DEVICE_JWT_PRIVATE_KEY and DEVICE_JWT_KID are not set; run `npm run keys` (see relay/README.md)");
+    throw new Error("DEVICE_JWT_PRIVATE_KEY and DEVICE_JWT_KID are not set; run `npm run keys`");
   }
   const key = await crypto.subtle.importKey(
     "pkcs8",

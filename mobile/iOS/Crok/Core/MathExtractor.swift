@@ -16,7 +16,7 @@ struct MathExtraction: Equatable, Sendable {
     let spans: [MathSpan]
 }
 
-/// Finds math before Markdown parsing (relay/DESIGN.md §5 "Replies in Markdown", rules 1–7): otherwise `\(` would lose
+/// Finds math before Markdown parsing: otherwise `\(` would lose
 /// its backslash and `_` / `*` in TeX would turn into emphasis. Each span becomes a placeholder the parser treats as an
 /// ordinary word — inline `U+E000 <index> U+E001`, display `U+E002 <index> U+E003` — which the renderer swaps back.
 /// The web (relay/lib) and Android implement the same scanner.

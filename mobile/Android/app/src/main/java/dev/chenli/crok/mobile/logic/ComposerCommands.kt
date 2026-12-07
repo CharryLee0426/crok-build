@@ -4,7 +4,7 @@ import dev.chenli.crok.mobile.data.EffortChoice
 import dev.chenli.crok.mobile.data.ModelChoice
 import dev.chenli.crok.mobile.data.SlashCommand
 
-/** The phone's own commands, handled on the phone (relay/DESIGN.md §5, "Commands in the composer"). */
+/** The phone's own commands, handled on the phone. */
 enum class LocalCommand(val command: String, val takesArguments: Boolean) {
     /** `/new [prompt]`: a new session in this project. */
     New("new", true),

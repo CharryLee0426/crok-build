@@ -1,5 +1,5 @@
 /**
- * New sessions from the web (DESIGN.md §5 "New sessions"): the new-session screen's address, and the two hand-overs
+ * New sessions from the web: the new-session screen's address, and the two hand-overs
  * that keep a prompt on screen across navigations. Module state is enough: both happen within one page load.
  */
 import { newClientId } from "./browser";

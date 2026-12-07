@@ -13,7 +13,7 @@ function first(value: string | string[] | undefined): string {
   return (Array.isArray(value) ? value[0] : value) ?? "";
 }
 
-/** `/new?device=<deviceId>&path=<folder>`: a new session in that folder of that computer (DESIGN.md §5). */
+/** `/new?device=<deviceId>&path=<folder>`: a new session in that folder of that computer. */
 export default async function NewSessionPage({ searchParams }: { searchParams: SearchParams }) {
   await auth.protect();
   const params = await searchParams;

@@ -1,5 +1,4 @@
-//! Sessions on the person's other computers, opened in this crok as if they ran here (`relay/DESIGN.md` §4,
-//! "Sessions on other computers").
+//! Sessions on the person's other computers, opened in this crok as if they ran here.
 //!
 //! A front end (the TUI, a Crok Desktop task) names such a session `relay:<sessionDocId>`, and
 //! [`super::ObservedAgent`] hands every call for it here instead of to the agent:

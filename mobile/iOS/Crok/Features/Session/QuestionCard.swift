@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The agent's questions the session waits on (`ask_user_question`, relay/DESIGN.md §2 "Questions from any device"):
+/// The agent's questions the session waits on (`ask_user_question`):
 /// each question with its choices (one pick, or several for `multiSelect`) and a field for the person's own words, then
 /// Skip and Send. Any of the person's devices may answer; the first answer counts, and the card goes once the computer
 /// has it.

@@ -16,7 +16,7 @@ import kotlin.math.max
 import kotlin.math.pow
 
 /**
- * The o11y number rules (mobile/DESIGN.md "Numbers"), the same as the iOS app's O11yFormat: the locale's decimal
+ * The o11y number rules, the same as the iOS app's O11yFormat: the locale's decimal
  * separator, K / M / B in every language.
  */
 object O11yFormat {
@@ -189,7 +189,7 @@ object O11yFormat {
     }
 }
 
-/** mobile/DESIGN.md "Loading and refresh": a page older than 90 s is stale; a visible screen checks every 60 s. */
+/** A page older than 90 s is stale; a visible screen checks every 60 s. */
 object O11yRefreshPolicy {
     const val STALE_AFTER_MS = 90_000L
     const val CHECK_EVERY_MS = 60_000L
@@ -212,7 +212,7 @@ object O11yLanguage {
     }
 }
 
-/** How sections sit on a wide screen: stats and charts across, the rest two by two (mobile/DESIGN.md "Layout"). */
+/** How sections sit on a wide screen: stats and charts across, the rest two by two. */
 object O11yLayout {
     sealed interface Row {
         val id: Int

@@ -2,7 +2,7 @@ import type { Doc } from "../_generated/dataModel";
 import { isStarting } from "./starting";
 
 /**
- * Refresh (relay/DESIGN.md §2, "Every session, not only running ones"): someone asked for a fresh listing after the
+ * Refresh: someone asked for a fresh listing after the
  * computer's last catalog upload began, so the next crok there to ask (`bridge:beginCatalog`) lists every session again
  * at once, whichever crok holds the catalog and however recently it listed them.
  */

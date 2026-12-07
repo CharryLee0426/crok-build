@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // End-to-end check of new sessions from any device, model and thinking-level changes, and slash command lists
-// (relay/DESIGN.md §2) against a running deployment (by default the local one in .env.local). Like scripts/e2e.mjs,
+// against a running deployment (by default the local one in .env.local). Like scripts/e2e.mjs,
 // `npx convex run --identity` stands in for the Clerk user who approves the sign-ins.
 //
 //   npx convex dev            # in another terminal

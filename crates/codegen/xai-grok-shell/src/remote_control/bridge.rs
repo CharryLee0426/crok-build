@@ -427,7 +427,7 @@ fn usage_fields(info: Option<&Value>, usage: Option<&Value>) -> SessionUsage {
     }
 }
 
-/// What a phone's info request gets back (`relay/DESIGN.md`, "An info result").
+/// What a phone's info request gets back.
 fn info_result(
     session_id: &str,
     cwd: &str,

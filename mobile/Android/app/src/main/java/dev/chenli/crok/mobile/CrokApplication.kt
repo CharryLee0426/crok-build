@@ -47,7 +47,7 @@ class AppGraph(val context: Context) {
     val o11yRanges = O11yRangeStore(PrefsKeyValueStore(context, "crok_o11y"))
 
     /**
-     * The composer's photos and files per draft, prepared and uploaded while the app runs (relay/DESIGN.md §5); what
+     * The composer's photos and files per draft, prepared and uploaded while the app runs; what
      * was uploaded goes into the phone's file cache, so the sent bubble shows the relay's copy at once.
      */
     val attachments: AttachmentDrafts by lazy {

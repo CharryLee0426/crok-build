@@ -38,7 +38,7 @@ struct PickedFiles: Sendable {
     }
 }
 
-/// The photos and files waiting in a composer (relay/DESIGN.md §5 "Photos and files in prompts"): each is prepared and
+/// The photos and files waiting in a composer: each is prepared and
 /// uploaded as soon as it is attached, shows its progress, and retries on tap when the upload failed. Kept per
 /// session draft while the app runs (`CrokEngine.attachments(for:)`), not across a restart.
 @MainActor

@@ -28,7 +28,7 @@ export type SessionStatus = SessionRow["status"];
 export type SessionId = Id<"sessions">;
 export type CommandId = Id<"commands">;
 
-/** `commands:requestInfo` result (DESIGN.md §3); every field may be missing. */
+/** `commands:requestInfo` result; every field may be missing. */
 export type SessionInfoResult = {
   model?: string;
   effort?: string;

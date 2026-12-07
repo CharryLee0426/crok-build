@@ -32,7 +32,7 @@ enum class AttachNotice { TooMany, TooBig }
 
 /**
  * The composer's photos and files per draft (a session, or a new-session screen), for as long as the app runs
- * (relay/DESIGN.md §5 "The attachment strip"): each one is prepared and uploaded as soon as it was attached, on
+ *: each one is prepared and uploaded as soon as it was attached, on
  * [scope], so leaving the session keeps the strip and its uploads going. [keep] copies what was uploaded into the
  * phone's file cache under its storage id.
  */

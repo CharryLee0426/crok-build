@@ -23,7 +23,7 @@ export type SessionActions = {
   markRead: (ids: string[]) => void;
 };
 
-/** The hand-placed order (DESIGN.md §2): every client shares it through the relay. */
+/** The hand-placed order: every client shares it through the relay. */
 export type OrderActions = {
   /** Some project keys (one computer's) in their new order. */
   reorderProjects: (keys: string[]) => void;

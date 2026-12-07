@@ -3,7 +3,7 @@ package dev.chenli.crok.mobile.logic
 import androidx.collection.LruCache
 import java.util.regex.Pattern
 
-/** What a piece of code is, for colouring (relay/DESIGN.md §5 "Replies in Markdown", token classes). */
+/** What a piece of code is, for colouring. */
 enum class CodeToken { Comment, Keyword, Str, Number, Literal, Function, Type, Builtin, Property, Tag, Variable, Meta, Regex, Inserted, Deleted, Section }
 
 /** A coloured range of code, `[start, end)`. */

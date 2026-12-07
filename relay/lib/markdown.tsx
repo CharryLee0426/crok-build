@@ -22,7 +22,7 @@ import { extractMath, PLACEHOLDER, restoreMathSource } from "@/lib/math";
 import type { MathSpan } from "@/lib/math";
 
 /**
- * Assistant replies as GitHub-flavoured Markdown with math (relay/DESIGN.md §5 "Replies in Markdown"): react-markdown
+ * Assistant replies as GitHub-flavoured Markdown with math: react-markdown
  * with remark-gfm and remark-breaks (a single newline stays a line break, as in the terminal and Crok Desktop),
  * highlight.js for fenced code in a language it knows, KaTeX for math found by `extractMath` before parsing. It builds
  * React elements only; raw HTML in a reply shows as its text (`<br>` excepted), the one HTML string is KaTeX's own

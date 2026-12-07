@@ -1,5 +1,5 @@
 /**
- * The photo chosen as the session background (mobile/DESIGN.md "Appearance", "Web"): downscaled to 2048 px on its
+ * The photo chosen as the session background: downscaled to 2048 px on its
  * longest side, kept as a JPEG in this browser's IndexedDB. Every access is guarded: private windows and blocked
  * storage simply keep no photo.
  */

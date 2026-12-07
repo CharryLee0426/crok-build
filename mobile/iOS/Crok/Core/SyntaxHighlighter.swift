@@ -1,6 +1,6 @@
 import Foundation
 
-/// Token classes of the code highlighter (relay/DESIGN.md §5 "Replies in Markdown"); `Theme.syntax` colours them.
+/// Token classes of the code highlighter; `Theme.syntax` colours them.
 enum CodeToken: String, Sendable, CaseIterable {
     case comment, keyword, string, number, literal, function, type, builtin, property, tag, variable, meta, regex
     case inserted, deleted, section

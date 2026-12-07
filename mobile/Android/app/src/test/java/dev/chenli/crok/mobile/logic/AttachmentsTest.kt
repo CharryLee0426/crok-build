@@ -15,7 +15,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** relay/DESIGN.md §5 "Photos and files in prompts": limits, preparation, names, labels, and how items show. */
+/** Photos and files in prompts: limits, preparation, names, labels, and how items show. */
 class AttachmentsTest {
     @Test
     fun imagesAreScaledToTheirLongerSide() {

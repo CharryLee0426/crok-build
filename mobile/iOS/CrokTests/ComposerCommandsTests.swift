@@ -2,7 +2,7 @@ import XCTest
 
 @testable import Crok
 
-/// The composer's commands, bot cards and new sessions (relay/DESIGN.md §5 "Commands in the composer", "New sessions").
+/// The composer's commands, bot cards and new sessions.
 @MainActor
 final class ComposerCommandsTests: XCTestCase {
     func testThePhonesCommandsComeFirstAndFollowTheSession() {

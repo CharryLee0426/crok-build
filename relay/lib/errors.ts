@@ -1,6 +1,6 @@
 import { ConvexError } from "convex/values";
 
-/** The relay's error codes (DESIGN.md §3). */
+/** The relay's error codes. */
 export type RelayErrorCode =
   | "UNAUTHENTICATED"
   | "REVOKED"

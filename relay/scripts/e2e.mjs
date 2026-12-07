@@ -4,7 +4,7 @@
 // sends a prompt, a stop and an info request, the computer handles them, and finally the phone signs the computer out.
 //
 // Approving a sign-in needs a signed-in person. Here `npx convex run --identity` stands in for the Clerk user, so the
-// deployment needs CLERK_JWT_ISSUER_DOMAIN set (any value works for this script; see relay/README.md).
+// deployment needs CLERK_JWT_ISSUER_DOMAIN set (any value works for this script).
 //
 //   npx convex dev            # in another terminal
 //   node scripts/e2e.mjs
@@ -197,7 +197,7 @@ await computer.mutation("bridge:completeCommand", {
   hostId,
   commandId: infoId,
   status: "done",
-  // The shape the crok bridge sends (relay/DESIGN.md, "An info result").
+  // The shape the crok bridge sends.
   result: {
     model: "grok-code",
     cwd: "/Users/e2e/project",

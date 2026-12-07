@@ -40,7 +40,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
-/** Photos and files from the composer to the relay (relay/DESIGN.md §5 "Sending"), against the demo relay. */
+/** Photos and files from the composer to the relay, against the demo relay. */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 class SessionAttachmentsTest {

@@ -21,7 +21,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
- * The relay's photos and files on this phone (relay/DESIGN.md §5 "Photos and files in prompts"): a disk cache keyed by
+ * The relay's photos and files on this phone: a disk cache keyed by
  * storage id (a thumbnail by its own id), downloads and uploads with progress, decoded pictures in memory, and the
  * demo's `demo:` URLs. Storage URLs are stable, so a cached copy never needs checking again.
  */

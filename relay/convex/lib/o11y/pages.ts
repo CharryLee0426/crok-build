@@ -1,5 +1,5 @@
 /**
- * The o11y pages (relay/DESIGN.md §3 "o11y"): what each shows and where it comes from. Dashboard pages name panels of
+ * The o11y pages: what each shows and where it comes from. Dashboard pages name panels of
  * the live LLM Observability dashboards (observability/grafana-llm); the evaluation and Agent Observability pages run
  * their own PromQL and TraceQL and read the Agent Observability, SLO and alerting APIs. Text goes through `t`.
  */

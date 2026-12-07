@@ -1,6 +1,6 @@
 #!/bin/bash
 # Puts DotSlash on the rest of a macOS job's PATH. The proto build scripts run bin/protoc, a DotSlash file
-# that fetches the pinned protoc (README.md, "Building from source"), so every crok build needs it.
+# that fetches the pinned protoc, so every crok build needs it.
 #
 #   .github/scripts/install-dotslash.sh
 set -euo pipefail

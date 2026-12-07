@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Profile and its pages in the left column (mobile/DESIGN.md "Profile", "Appearance", "Web"): the account, its
+ * Profile and its pages in the left column: the account, its
  * computers, Devices, Appearance (session themes, a photo, color mode), Language, the version, the developer's links,
  * Sign Out. Telegram's Settings layout: grouped rows with coloured square icons.
  */

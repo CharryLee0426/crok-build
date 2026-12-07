@@ -47,7 +47,7 @@ function StartsIn({ path, computer }: { path: string; computer: string }) {
 }
 
 /**
- * The new-session screen, shaped like a session (DESIGN.md §5, mobile/DESIGN.md "Web"): header "New session" with the
+ * The new-session screen, shaped like a session (mobile/DESIGN.md "Web"): header "New session" with the
  * project and computer, the theme's background with where it will run, the composer with the setup row (Default until
  * a model or level is picked from that computer's `devices:models`). The first prompt shows at once while the relay
  * adds the session; then the screen becomes that session. Pure: the live screen and the dev preview hand in the data.
