@@ -49,7 +49,7 @@ SECONDS, PERCENT = 1000, 0.01  # a value in seconds as milliseconds; a quality o
 # One number, several copies: what -> {file: name or pattern, or (either, factor)}. A name is a constant the file
 # declares once; a pattern's first group is the value. Times are compared in milliseconds.
 NUMBERS: dict[str, dict[str, object]] = {
-    # Photos and files in prompts (relay/DESIGN.md §5).
+    # Photos and files in prompts.
     "photos and files per prompt": {W_FILES: "MAX_ATTACHMENTS", R_FILES: "MAX_ATTACHMENTS", I_FILES: "maxCount", K_FILES: "MAX_COUNT"},
     "bytes per file": {W_FILES: "MAX_FILE_BYTES", R_FILES: "MAX_FILE_BYTES", REMOTE: "MAX_FILE_BYTES", I_FILES: "maxFileBytes",
                        K_FILES: "MAX_FILE_BYTES"},
@@ -64,7 +64,7 @@ NUMBERS: dict[str, dict[str, object]] = {
     "gap between a phone bubble's images": {I_FILES: "gap", K_BUBBLE: "MediaGap"},
     "longer side of the session photo": {W_PHOTO: "MAX_SIDE", I_THEMES: r"kCGImageSourceThumbnailMaxPixelSize: (\d+)", K_PHOTO: "MAX_SIDE"},
     "characters per prompt": {CONVEX + "commands.ts": "MAX_PROMPT", R_SESSIONS: "MAX_PROMPT"},
-    # The phones' transcript window (relay/DESIGN.md §3 "Loading long transcripts").
+    # The phones' transcript window.
     "transcript items a session opens on": {R_SESSIONS: "TRANSCRIPT_DEFAULT_ITEMS", K_WINDOW: "OPEN_LIMIT",
                                             I_WINDOW: r"static var openLimit: Int \{ pageSizeOverride \?\? (\d+) \}"},
     "transcript items per older part": {I_WINDOW: r"static var olderLimit: Int \{ pageSizeOverride \?\? (\d+) \}", K_WINDOW: "OLDER_LIMIT"},
@@ -77,7 +77,7 @@ NUMBERS: dict[str, dict[str, object]] = {
     "time a refreshed socket has to sync": {I_LINK: ("syncWindow", SECONDS), K_LINK: "syncTimeoutMs"},
     "longest wait of a session list Refresh": {W_LIST: "REFRESH_WAIT_MS", I_ENGINE: "refreshTimeout", K_ENGINE: "REFRESH_WAIT_MS"},
     "shortest show of a session list Refresh": {W_LIST: "REFRESH_MIN_MS", I_ENGINE: "refreshMinimum", K_ENGINE: "REFRESH_MIN_MS"},
-    # o11y (mobile/DESIGN.md "Loading and refresh", "Layout").
+    # o11y: loading, refresh and layout.
     "age at which an o11y page is stale": {CONVEX + "o11y.ts": "FRESH_MS", I_O11Y: ("staleAfter", SECONDS), K_O11Y: "STALE_AFTER_MS"},
     "time between o11y staleness checks": {I_O11Y: "checkEvery", K_O11Y: "CHECK_EVERY_MS"},
     "least time between o11y asks": {I_O11Y: ("minimumGap", SECONDS), K_O11Y: "MINIMUM_GAP_MS"},
