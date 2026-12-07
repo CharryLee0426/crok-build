@@ -198,6 +198,16 @@ jobs:
           node scripts/attachments-check.mjs
           node scripts/functions-check.mjs
 
+      - name: Telemetry bridge bundle, types and tests
+        # The committed dist/agento11y-bridge.mjs is what bridge/src builds, the sources type-check,
+        # and the bridge's own tests pass (a stand-in exporter, no network).
+        working-directory: crates/codegen/xai-grok-agento11y/bridge
+        run: |
+          npm ci --no-audit --no-fund
+          npm run check
+          npm run typecheck
+          npm test
+
   # The one required check. It fails unless every job above succeeded, so a failed, skipped or
   # cancelled job cannot pass for a green one. `always()`, not `!cancelled()`: a job that is skipped
   # satisfies a required check, so a run cancelled by hand would leave its commit mergeable.

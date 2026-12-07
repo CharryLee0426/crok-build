@@ -59,12 +59,30 @@ PY
 }
 step "Python compiles (${#python_files[@]} files)" compile_python "${python_files[@]}"
 
+# A .gitignore rule does not untrack what was committed before it, and `git add -A` in a checkout
+# without the rule commits whatever a test run left behind.
+no_leftovers() {
+    local found
+    found="$(git ls-files | grep -E '(^|/)__pycache__/|\.py[co]$|(^|/)\.DS_Store$|(^|/)node_modules/' || true)"
+    [[ -z "$found" ]] && return 0
+    printf 'tracked, but a build or a test run made it: %s\n' $found
+    return 1
+}
+step "no build leftovers are tracked" no_leftovers
+
 # The scripts' own tests: no model, no network, no crok.
 export PYTHONDONTWRITEBYTECODE=1
 step "eval runner tests" python3 evals/test_run.py
+# Every eval case fails as given and passes with its reference fix (python3 and git only).
+step "eval cases against their reference fixes" python3 evals/run.py selftest
 step "observability stack tests" python3 observability/agento11y/test_stack.py
 
 step "desktop tutorial matches the terminal's pages" python3 desktop/macOS/scripts/gen-tutorial.py --check
+
+# One thing kept in several places, compared from the sources: nothing here builds or runs the code.
+step "desktop commands follow the terminal's" python3 desktop/macOS/scripts/check-commands.py
+step "documents and comments point at what exists" python3 .github/scripts/check-doc-refs.py
+step "web, relay, bridge, iOS and Android agree on what they share" python3 .github/scripts/check-parity.py
 
 # rustfmt reads the sources only (no build, no network), and rust-toolchain.toml pins its version,
 # so the answer is the same everywhere. The pinned toolchain's cargo is asked for through rustup, as
