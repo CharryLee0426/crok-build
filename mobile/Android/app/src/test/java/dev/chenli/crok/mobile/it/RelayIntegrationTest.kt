@@ -388,7 +388,7 @@ class RelayIntegrationTest {
     }
 
     /**
-     * New sessions from the phone, the model and thinking level, and slash commands (relay/DESIGN.md §2): a computer
+     * New sessions from the phone, the model and thinking level, and slash commands: a computer
      * whose crok can open sessions publishes its models and a session's commands; the phone starts a session there,
      * reads it while it is `starting`, sees it bound, and changes its thinking level.
      */

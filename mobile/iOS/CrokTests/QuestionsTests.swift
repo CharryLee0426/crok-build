@@ -2,7 +2,7 @@ import XCTest
 
 @testable import Crok
 
-/// The agent's questions from any device (relay/DESIGN.md §2 "Questions from any device"): decoding a question
+/// The agent's questions from any device: decoding a question
 /// request, the card's draft (picks, words, when Send is enabled), the `commands:answer` payload, and answering from
 /// the session screen against the demo relay.
 @MainActor

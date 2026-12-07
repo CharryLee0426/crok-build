@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Slash commands in the composer, built from Telegram's bot UI (DESIGN.md §5 "Commands in the composer"): the command
+ * Slash commands in the composer, built from Telegram's bot UI: the command
  * list above the composer, and the local "bot cards" with an inline keyboard that `/model` and `/think` answer with.
  * No Convex here: the live screen and the dev preview hand in what to do.
  */

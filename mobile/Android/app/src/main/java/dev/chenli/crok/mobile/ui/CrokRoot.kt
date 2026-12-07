@@ -465,7 +465,7 @@ data class HomeTabActions(
 const val O11Y_TAB = 2
 
 /**
- * The two tabs, Sessions and Profile, under a floating Liquid Glass tab bar (mobile/DESIGN.md "Tabs"), and o11y in
+ * The two tabs, Sessions and Profile, under a floating Liquid Glass tab bar, and o11y in
  * dev builds ([showO11y]). Sessions shows the selected computer's unread count, and a long press offers Mark All as
  * Read; Profile shows the account picture (ringed while selected) and the other computers' unread count, and a long
  * press opens the computer switcher. o11y has no badge and no menu.

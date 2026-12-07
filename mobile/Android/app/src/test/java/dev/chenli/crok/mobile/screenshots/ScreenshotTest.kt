@@ -519,7 +519,7 @@ class ScreenshotTest {
         SessionContent(waitingSession(answering = true), draft = "", now = now, actions = SessionActions())
     }
 
-    // The agent's questions any device can answer (relay/DESIGN.md §2 "Questions from any device", §6).
+    // The agent's questions any device can answer.
 
     @Test
     fun questionRequest() = shoot("26b-session-question") {
@@ -550,7 +550,7 @@ class ScreenshotTest {
         SessionContent(questionSession(answering = true), draft = "", now = now, actions = SessionActions())
     }
 
-    // New sessions from the phone (relay/DESIGN.md §5, "New sessions").
+    // New sessions from the phone.
 
     private val crokSite = NewSessionTarget(DemoData.MACBOOK_ID, "/Users/chen/code/crok-site", "MacBook Pro", "crok-site")
 
@@ -630,7 +630,7 @@ class ScreenshotTest {
         }
     }
 
-    // Commands in the composer (relay/DESIGN.md §5): the Menu button, the command list, bot cards.
+    // Commands in the composer: the Menu button, the command list, bot cards.
 
     private fun commandSession(cards: List<BotCard> = emptyList(), sessionId: String = DemoData.RUNNING_SESSION, models: Boolean = true): SessionUiState {
         val session = DemoData.sessions(now).first { it.id == sessionId }

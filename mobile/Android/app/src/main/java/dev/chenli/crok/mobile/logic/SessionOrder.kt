@@ -13,7 +13,7 @@ sealed interface OrderChange {
 }
 
 /**
- * The ordering rules of relay/DESIGN.md §2 "Projects and order", on the phone: what a reorder does to the list before
+ * The ordering rules on the phone: what a reorder does to the list before
  * the relay confirms it, and the orders the Move up / Move down and "Sort by recent activity" menus send.
  */
 object SessionOrder {

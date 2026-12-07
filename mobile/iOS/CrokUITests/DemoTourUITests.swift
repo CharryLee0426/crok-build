@@ -503,7 +503,7 @@ final class DemoTourUITests: XCTestCase {
         snap("05h-session-question-answered")
     }
 
-    /// New sessions (relay/DESIGN.md §5 "New sessions"): a project's compose button, the list's project picker, the
+    /// New sessions: a project's compose button, the list's project picker, the
     /// new-session screen turning into the session, and `/new <prompt>` inside a session.
     func testNewSessions() {
         let app = launch()
@@ -562,7 +562,7 @@ final class DemoTourUITests: XCTestCase {
         XCTAssertFalse(element(app, "newSessionInProject").isEnabled, "Studio is offline")
     }
 
-    /// The composer's commands (relay/DESIGN.md §5 "Commands in the composer"): the Menu button and command list, `/`
+    /// The composer's commands: the Menu button and command list, `/`
     /// filtering, bot cards for `/model` and `/think` with inline keyboards, arguments, and a session command sent as
     /// a prompt.
     func testComposerCommands() {

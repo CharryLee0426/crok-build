@@ -235,7 +235,7 @@
     <string name="cd_more_options">その他のオプション</string>
     <string name="cd_drag_to_reorder">ドラッグして並べ替え</string>
 
-    <!-- New sessions, composer commands (relay/DESIGN.md §5) -->
+    <!-- New sessions, composer commands -->
     <string name="new_session_title">新しいセッション</string>
     <string name="new_session_subtitle">%1$s · %2$s</string>
     <string name="new_session_starts_in">%2$s の %1$s で始まります</string>
@@ -353,7 +353,7 @@
     <string name="o11y_status_ok">OK</string>
     <string name="o11y_status_warning">警告</string>
 
-    <!-- Photos and files in prompts (relay/DESIGN.md §5) -->
+    <!-- Photos and files in prompts -->
     <string name="attach">添付</string>
     <string name="attach_photos">写真</string>
     <string name="attach_camera">カメラ</string>

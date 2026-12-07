@@ -2,7 +2,7 @@ import XCTest
 
 @testable import Crok
 
-/// The transcript window over `sessions:transcript` (relay/DESIGN.md §3 "Loading long transcripts"): opening on the
+/// The transcript window over `sessions:transcript`: opening on the
 /// newest items, the live end, splitting it, older parts, and starting over after a burst or a replaced transcript.
 @MainActor
 final class TranscriptWindowTests: XCTestCase {

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Lets a relay deployment read its owner's Grafana Cloud stack for the phones' o11y tab (relay/DESIGN.md §3 "o11y"):
+# Lets a relay deployment read its owner's Grafana Cloud stack for the phones' o11y tab:
 # a Viewer service account "crok-relay-o11y" on the stack gcx is signed in to, a token of it for this deployment, and
 # the deployment's GRAFANA_URL, GRAFANA_TOKEN and O11Y_VIEWERS.
 #

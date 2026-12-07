@@ -31,7 +31,7 @@ struct CrokApp: App {
                 .tint(Theme.accent)
         }
         .onChange(of: scenePhase) { _, phase in
-            // Back from the background: check the connection at once (relay/DESIGN.md §5 "Staying connected").
+            // Back from the background: check the connection at once.
             switch phase {
             case .active: model.engine?.scenePhaseChanged(active: true)
             case .background: model.engine?.scenePhaseChanged(active: false)

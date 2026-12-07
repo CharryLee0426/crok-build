@@ -249,7 +249,7 @@
     <string name="cd_more_options">Más opciones</string>
     <string name="cd_drag_to_reorder">Arrastra para reordenar</string>
 
-    <!-- New sessions, composer commands (relay/DESIGN.md §5) -->
+    <!-- New sessions, composer commands -->
     <string name="new_session_title">Nueva sesión</string>
     <string name="new_session_subtitle">%1$s · %2$s</string>
     <string name="new_session_starts_in">Empieza en %1$s en %2$s</string>
@@ -373,7 +373,7 @@
     <string name="o11y_status_ok">OK</string>
     <string name="o11y_status_warning">Advertencia</string>
 
-    <!-- Photos and files in prompts (relay/DESIGN.md §5) -->
+    <!-- Photos and files in prompts -->
     <string name="attach">Adjuntar</string>
     <string name="attach_photos">Fotos</string>
     <string name="attach_camera">Cámara</string>

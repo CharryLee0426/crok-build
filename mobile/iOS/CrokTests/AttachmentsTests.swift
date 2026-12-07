@@ -5,7 +5,7 @@ import XCTest
 
 @testable import Crok
 
-/// Photos and files in prompts (relay/DESIGN.md §2 "Photos and files", §5 "Photos and files in prompts").
+/// Photos and files in prompts.
 final class AttachmentsTests: XCTestCase {
     // MARK: Relay data
 

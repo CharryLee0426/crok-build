@@ -1,8 +1,8 @@
 import SwiftUI
 import UIKit
 
-/// Renders an assistant reply: CommonMark + GFM with LaTeX math, drawn natively (relay/DESIGN.md §5 "Replies in
-/// Markdown"). Wide content never leaves the bubble: code blocks, tables and display math scroll sideways in place.
+/// Renders an assistant reply: CommonMark + GFM with LaTeX math, drawn natively.
+/// Wide content never leaves the bubble: code blocks, tables and display math scroll sideways in place.
 struct MarkdownText: View {
     let text: String
     var foreground: Color = Theme.agentBubbleText

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Long transcripts over `sessions:transcript` (relay/DESIGN.md §3, "Loading long transcripts"), against a running
+// Long transcripts over `sessions:transcript`, against a running
 // deployment (by default the local one in .env.local): a computer mirrors a session of ROUNDS turns (each a prompt, a
 // long thought, a tool call with output, a reply and an end-of-turn marker); a phone opens it, walks it back to the
 // beginning in parts, and watches the live end while a reply streams. Prints what each way of loading costs.

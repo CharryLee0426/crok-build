@@ -187,7 +187,7 @@ pub enum AttachmentKind {
     File,
 }
 
-/// A photo or file sent with a prompt (relay/DESIGN.md §2, "Photos and files"). `storage_id` names the upload in the
+/// A photo or file sent with a prompt. `storage_id` names the upload in the
 /// relay's file storage; a file only on this computer (attached here) has none and is shown by name. The inbox adds
 /// the download `url` (and `thumb_url`), which never go back to the relay.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -349,7 +349,7 @@ pub struct PendingQuestion {
 }
 
 /// A request waiting for an answer from any of the person's devices (`bridge:setPending`): a permission request, or
-/// the agent's questions (`relay/DESIGN.md` §2, "Questions from any device").
+/// the agent's questions.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PendingInteraction {

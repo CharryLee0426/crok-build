@@ -795,7 +795,7 @@ export function fakePhotoUrl(): string {
   return canvas.toDataURL("image/jpeg", 0.85);
 }
 
-// ---- Photos and files in prompts (relay/DESIGN.md §5 "Photos and files in prompts") ----
+// ---- Photos and files in prompts ----
 
 /** A small picture drawn on a canvas (no network): `kind` picks the subject, `width`×`height` its shape. */
 export function fakeImageUrl(kind: "screen" | "desk" | "plant" | "chart", width: number, height: number): string {

@@ -22,7 +22,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The transcript window over `sessions:transcript` (relay/DESIGN.md §3 "Loading long transcripts"), against a relay
+ * The transcript window over `sessions:transcript`, against a relay
  * that answers like the real one: opening on the newest items, the live end, splitting it, older parts, and starting
  * over after a burst or a replaced transcript. The same cases as the iOS app's TranscriptWindowTests.
  */

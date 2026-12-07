@@ -65,7 +65,7 @@ import dev.chenli.crok.mobile.ui.theme.SessionTheme
 import dev.chenli.crok.mobile.ui.theme.SessionThemeSpec
 import dev.chenli.crok.mobile.ui.theme.SessionThemes
 
-/** Profile › Appearance (mobile/DESIGN.md "Appearance"). */
+/** Profile › Appearance. */
 data class AppearanceUiState(
     val mode: ThemeMode = ThemeMode.System,
     val appearance: SessionAppearance = SessionAppearance(),

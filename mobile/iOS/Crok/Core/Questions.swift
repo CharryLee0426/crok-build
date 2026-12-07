@@ -17,7 +17,7 @@ struct PendingQuestionOption: Codable, Hashable, Sendable {
     }
 }
 
-/// One of the agent's questions (`ask_user_question`, relay/DESIGN.md §2 "Questions from any device"): a few choices,
+/// One of the agent's questions (`ask_user_question`): a few choices,
 /// one pick or several (`multiSelect`), and room for the person's own words.
 struct PendingQuestion: Codable, Hashable, Sendable {
     var question: String
@@ -59,7 +59,7 @@ struct QuestionAnswer: Hashable, Sendable {
 /// What the person has picked and written on a question card so far, by question index. Belongs to one pending
 /// request (`requestId`); a new request starts a new draft.
 struct QuestionDraft: Equatable, Sendable {
-    /// The relay refuses longer words (relay/DESIGN.md §2).
+    /// The relay refuses longer words.
     static let maxTextLength = 4_000
 
     var requestId: String?

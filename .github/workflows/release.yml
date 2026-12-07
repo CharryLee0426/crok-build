@@ -4,7 +4,7 @@
 # Français and Deutsch (release/notes/v<version>/).
 #
 # Before anything is published, the eval smoke suite runs the release crok over fixture repositories
-# and stops the release on a regression against evals/baselines/smoke.json (evals/README.md).
+# and stops the release on a regression against evals/baselines/smoke.json.
 #
 # A merge that leaves VERSION at a released number makes no release. Every build is signed and checked
 # the way release/publish.sh does it on a Mac, and SHA256SUMS.txt over all the files is signed with the

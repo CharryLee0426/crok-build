@@ -3,8 +3,8 @@ package dev.chenli.crok.mobile.logic
 import dev.chenli.crok.mobile.data.PendingQuestion
 
 /**
- * One answer to one of the agent's questions, as `commands:answer` takes it (relay/DESIGN.md §2, "Questions from any
- * device"): the labels of the picked choices, in the question's order, and the person's own words.
+ * One answer to one of the agent's questions, as `commands:answer` takes it:
+ * the labels of the picked choices, in the question's order, and the person's own words.
  */
 data class QuestionAnswer(
     val question: String,

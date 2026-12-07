@@ -235,7 +235,7 @@
     <string name="cd_more_options">更多选项</string>
     <string name="cd_drag_to_reorder">拖动以调整顺序</string>
 
-    <!-- New sessions, composer commands (relay/DESIGN.md §5) -->
+    <!-- New sessions, composer commands -->
     <string name="new_session_title">新会话</string>
     <string name="new_session_subtitle">%1$s · %2$s</string>
     <string name="new_session_starts_in">将在 %2$s 的 %1$s 中开始</string>
@@ -353,7 +353,7 @@
     <string name="o11y_status_ok">好</string>
     <string name="o11y_status_warning">警告</string>
 
-    <!-- Photos and files in prompts (relay/DESIGN.md §5) -->
+    <!-- Photos and files in prompts -->
     <string name="attach">附件</string>
     <string name="attach_photos">照片</string>
     <string name="attach_camera">相机</string>

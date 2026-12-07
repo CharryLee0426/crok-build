@@ -3,9 +3,9 @@ import XCTest
 
 @testable import Crok
 
-/// The math scanner against relay/DESIGN.md §5 "Replies in Markdown" (the same vectors as the web and Android).
+/// The math scanner (the same vectors as the web and Android).
 final class MathExtractorTests: XCTestCase {
-    /// `I(tex)` / `D(tex)` for every span found, as DESIGN.md writes them.
+    /// `I(tex)` / `D(tex)` for every span found.
     private func found(_ input: String) -> [String] {
         MathExtractor.extract(input).spans.map { "\($0.display ? "D" : "I")(\($0.tex))" }
     }

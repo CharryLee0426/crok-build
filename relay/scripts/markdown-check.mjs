@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 /**
- * Checks the web's Markdown rendering (relay/DESIGN.md §5 "Replies in Markdown") without a browser:
+ * Checks the web's Markdown rendering without a browser:
  *
  *   node scripts/markdown-check.mjs        (in relay/, after npm install)
  *
- * 1. The math test vectors from DESIGN.md against lib/math.ts (the scanner the phones implement too).
+ * 1. The math test vectors against lib/math.ts (the scanner the phones implement too).
  * 2. scripts/markdown-showcase.md rendered to static HTML through lib/markdown.tsx: every labelled code block
  *    highlighted, every formula typeset by KaTeX (and the unsupported one shown as its source), tables in their
  *    scroller, no <img>, raw HTML as text, unsafe links as text.
@@ -77,9 +77,9 @@ function check(name, ok, detail = "") {
   }
 }
 
-// ---- 1. Math test vectors (DESIGN.md) ----
+// ---- 1. Math test vectors ----
 
-console.log("Math scanner (DESIGN.md test vectors)");
+console.log("Math scanner (test vectors)");
 const I = (tex) => ({ tex, display: false });
 const D = (tex) => ({ tex, display: true });
 const vectors = [

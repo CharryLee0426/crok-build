@@ -30,8 +30,8 @@ class MathExtraction(val text: String, val spans: List<MathSpan>) {
 }
 
 /**
- * Finds the math in a reply before it goes to the Markdown parser (relay/DESIGN.md §5 "Replies in Markdown", rules
- * 1–7), so `\(` keeps its backslash and `_` / `*` inside TeX never become emphasis. `$…$` and `\(…\)` are inline,
+ * Finds the math in a reply before it goes to the Markdown parser,
+ * so `\(` keeps its backslash and `_` / `*` inside TeX never become emphasis. `$…$` and `\(…\)` are inline,
  * `$$…$$` and `\[…\]` display; code (fences and spans) is copied untouched; a single `$` follows the pandoc rule, so
  * dollars in prose about money or shells stay dollars. Each span becomes a placeholder the parser treats as a word.
  */

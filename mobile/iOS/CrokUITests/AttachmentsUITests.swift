@@ -1,6 +1,6 @@
 import XCTest
 
-/// Photos and files in prompts (relay/DESIGN.md §5) in demo mode: the media bubbles of "Match the settings mockups"
+/// Photos and files in prompts in demo mode: the media bubbles of "Match the settings mockups"
 /// (two mockups and a PDF, then a photo alone), the viewer, and attaching sample photos through the paperclip and
 /// sending them. Screenshots as in `DemoTourUITests` (`TEST_RUNNER_CROK_SCREENSHOT_DIR`).
 @MainActor

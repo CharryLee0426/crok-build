@@ -120,7 +120,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-// Photos and files in prompts (relay/DESIGN.md §5 "Photos and files in prompts"; Telegram's attach menu, media bubbles
+// Photos and files in prompts (Telegram's attach menu, media bubbles
 // and photo viewer).
 
 /** The app's language (observed, so a language change redraws the rows). */

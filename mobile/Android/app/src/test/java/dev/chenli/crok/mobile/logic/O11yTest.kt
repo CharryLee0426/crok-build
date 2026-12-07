@@ -104,7 +104,7 @@ class O11yTest {
         }
     }
 
-    // ---- Numbers (mobile/DESIGN.md "Numbers") ----
+    // ---- Numbers ----
 
     private fun v(value: Double?, unit: O11yUnit, locale: Locale = en) = O11yFormat.value(value, unit, locale)
 

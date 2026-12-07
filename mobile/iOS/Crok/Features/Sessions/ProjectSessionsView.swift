@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// A project's sessions (Telegram's topic list of a group, mobile/DESIGN.md "Project screen"), in the project's order
+/// A project's sessions (Telegram's topic list of a group), in the project's order
 /// with pinned ones first, searchable; Reorder moves them.
 struct ProjectSessionsView: View {
     let projectKey: String

@@ -44,7 +44,7 @@ import dev.chenli.crok.mobile.ui.theme.CrokColors
 import dev.chenli.crok.mobile.ui.theme.CrokTheme
 
 /**
- * The Android side of iOS 26's Liquid Glass (relay/DESIGN.md §5, "Look"): bars and controls are glass over the content
+ * The Android side of iOS 26's Liquid Glass: bars and controls are glass over the content
  * that scrolls beneath them — the content is blurred and saturated, bent at the glass's edge (a lens), lit by a thin
  * rim and a specular highlight, under a light tint that keeps text readable. Kyant's backdrop library draws it: the
  * screen's content records itself into a layer ([glassContent]) and every glass surface draws that layer behind itself

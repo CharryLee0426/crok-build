@@ -1,4 +1,4 @@
-//! Photos and files of prompts (relay/DESIGN.md §2 and §4, "Photos and files"). A prompt from another device names
+//! Photos and files of prompts. A prompt from another device names
 //! uploads on the relay: they are downloaded into image blocks and files on disk before it runs. The images of a
 //! prompt typed here, or read back from disk, go the other way, into the relay's storage, so every device's
 //! transcript shows them.

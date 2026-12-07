@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 /// Crok's semantic colours in one place (Telegram's PresentationTheme idea): screens ask for a role, never a hex
-/// value, so light and dark stay consistent. Palette (relay/DESIGN.md §5 "Look"): Telegram blue accent `#3390EC` /
+/// value, so light and dark stay consistent. Palette: Telegram blue accent `#3390EC` /
 /// `#3E88F7` for links, buttons, switches, selection, unread badges, the Menu pill and ticks; the person's own bubbles
 /// `#E1EFFD` / `#2B5278`; Crok Day `#EEEEEE`, Crok Night `#141414`. Online dots stay green.
 enum Theme {
@@ -45,7 +45,7 @@ enum Theme {
     static let tableBorder = dynamic(0x000000, 0xFFFFFF, lightAlpha: 0.14, darkAlpha: 0.16)
     static let tableHeader = dynamic(0xF0F2F0, 0x2F322F)
 
-    /// Code highlighting, GitHub's colours (relay/DESIGN.md §5 "Replies in Markdown").
+    /// Code highlighting, GitHub's colours.
     static func syntax(_ token: CodeToken) -> Color {
         switch token {
         case .comment: syntaxComment

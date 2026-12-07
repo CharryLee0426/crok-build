@@ -19,7 +19,7 @@ struct O11yTab: View {
     }
 }
 
-/// One page: its cached copy at once, a newer one asked for when it is stale (mobile/DESIGN.md "Loading and refresh").
+/// One page: its cached copy at once, a newer one asked for when it is stale.
 @MainActor
 @Observable
 final class O11yPageModel {
@@ -112,7 +112,7 @@ final class O11yPageModel {
     }
 }
 
-/// How sections sit on a wide screen: stats and charts across, the rest two by two (mobile/DESIGN.md "Layout").
+/// How sections sit on a wide screen: stats and charts across, the rest two by two.
 enum O11yLayout {
     enum Row: Identifiable {
         case single(O11ySection)

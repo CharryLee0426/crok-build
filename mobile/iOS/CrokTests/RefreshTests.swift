@@ -2,7 +2,7 @@ import XCTest
 
 @testable import Crok
 
-/// Refresh of the session list (relay/DESIGN.md §3 `sessions:refresh` / `sessions:refreshState`): the answers, the
+/// Refresh of the session list: the answers, the
 /// keeper's manual trigger, and the engine's wait.
 final class RefreshDecodingTests: XCTestCase {
     func testRefreshAnswerDecodesFloats() throws {

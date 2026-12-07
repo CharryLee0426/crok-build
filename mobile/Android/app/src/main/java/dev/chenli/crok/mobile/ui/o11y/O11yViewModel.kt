@@ -47,8 +47,8 @@ data class O11yUi(
 private data class Answer(val state: O11yPageState? = null, val error: String? = null, val missing: Boolean = false)
 
 /**
- * One page: its cached copy at once, a newer one asked for when it is stale (mobile/DESIGN.md "Loading and refresh",
- * O11yPageModel on iOS). Everything runs only while the screen collects [state].
+ * One page: its cached copy at once, a newer one asked for when it is stale
+ * (O11yPageModel on iOS). Everything runs only while the screen collects [state].
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class O11yPageViewModel(

@@ -3,7 +3,7 @@ package dev.chenli.crok.mobile.logic
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** relay/DESIGN.md §5 "Replies in Markdown": the test vectors every client checks. */
+/** The math scanner: the test vectors every client checks. */
 class MathExtractorTest {
     private fun found(input: String): List<String> =
         MathExtractor.extract(input).spans.map { (if (it.display) "D(" else "I(") + it.tex + ")" }

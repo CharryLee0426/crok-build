@@ -1,6 +1,5 @@
 #!/usr/bin/env node
-// Every device's list of sessions stays current (relay/DESIGN.md §2 "Every session, not only running ones", §4
-// "Sessions on other computers"). Two computers, A and B, each a CROK_HOME signed in with `crok remote login`, run real
+// Every device's list of sessions stays current. Two computers, A and B, each a CROK_HOME signed in with `crok remote login`, run real
 // `crok agent stdio` processes; a "phone" watches `sessions:groups`.
 //
 //   1. B's sessions reach the phone as they run, and A's remote host (what Crok Desktop runs in the background) gets

@@ -82,7 +82,7 @@ import kotlinx.serialization.json.JsonObject
 enum class SessionPhase { Working, Waiting, Idle, Offline, Error }
 
 /**
- * Where a new session will start (relay/DESIGN.md §5, "New sessions"): a folder on a computer. The new-session screen is
+ * Where a new session will start: a folder on a computer. The new-session screen is
  * shaped like a session and becomes that session once the first prompt created it.
  */
 data class NewSessionTarget(
@@ -171,7 +171,7 @@ data class SessionUiState(
     val choice: SetupChoice = SetupChoice(),
     /** A model or thinking-level change on its way to the computer. */
     val changing: SetupChange = SetupChange(),
-    /** The composer's photos and files (relay/DESIGN.md §5 "The attachment strip"). */
+    /** The composer's photos and files. */
     val attachments: List<DraftAttachment> = emptyList(),
     /** This phone can attach (false in tests and previews without a store). */
     val canAttach: Boolean = false,

@@ -7,8 +7,8 @@ import kotlinx.serialization.json.JsonElement
 /**
  * One connection to the relay: realtime queries and mutations by function name. [ConvexTransport] is the Convex
  * Android client; the demo uses an in-memory relay with the same function names, so every screen runs the same
- * decoding and state code in both. The engine makes a new one whenever the old one stopped answering (relay/DESIGN.md
- * §5, "Staying connected") and closes the old one.
+ * decoding and state code in both. The engine makes a new one whenever the old one stopped answering
+ * and closes the old one.
  *
  * Arguments are plain maps of String / Boolean / Double / null / Map / List. Numbers must be Doubles: Convex reads
  * Kotlin Ints and Longs as int64, and the relay's arguments are float64.

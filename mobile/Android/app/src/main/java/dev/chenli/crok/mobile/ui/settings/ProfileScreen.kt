@@ -54,7 +54,7 @@ import dev.chenli.crok.mobile.ui.sessions.computerStatus
 import dev.chenli.crok.mobile.ui.theme.CrokTheme
 import java.util.Locale
 
-/** Profile (mobile/DESIGN.md "Profile"): the person, their computers, settings, about. */
+/** Profile: the person, their computers, settings, about. */
 data class ProfileUiState(
     val account: AccountInfo,
     val computers: List<ComputerAccount> = emptyList(),

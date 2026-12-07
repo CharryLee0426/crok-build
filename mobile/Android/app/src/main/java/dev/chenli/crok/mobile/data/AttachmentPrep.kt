@@ -49,7 +49,7 @@ sealed interface PrepOutcome {
 }
 
 /**
- * Reads a pick and makes what is uploaded (relay/DESIGN.md §5 "Preparing an upload"): an image upright, at most 2048 px,
+ * Reads a pick and makes what is uploaded: an image upright, at most 2048 px,
  * without metadata, as JPEG 0.85 (PNG for a PNG or one with transparency; a GIF up to 10 MB as it is), plus a 480 px
  * JPEG thumbnail on white; any other file as it is. The results go under the cache's `outbox`.
  */

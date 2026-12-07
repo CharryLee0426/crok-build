@@ -24,7 +24,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
-/** The composer's strip: prepare, upload, limits, failures and retries (relay/DESIGN.md §5 "The attachment strip"). */
+/** The composer's strip: prepare, upload, limits, failures and retries. */
 @RunWith(RobolectricTestRunner::class)
 class AttachmentDraftsTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)

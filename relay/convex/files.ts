@@ -9,7 +9,7 @@ import type { attachmentInput } from "./schema";
 import { attachment } from "./schema";
 
 /**
- * Photos and files sent with prompts (relay/DESIGN.md §2, "Photos and files"). A client uploads each file straight to
+ * Photos and files sent with prompts. A client uploads each file straight to
  * the relay's file storage (`uploadUrl`, then `POST` the bytes), then names the uploads in `commands:sendPrompt` or
  * `sessions:create`, which claim them for the session. The computer downloads them from the URLs in its inbox; every
  * viewer reads them from the URLs on the transcript item.

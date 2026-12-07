@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * The left column's rows (mobile/DESIGN.md "Sessions tab", "Project screen", "Archived screen"): a project as a group
+ * The left column's rows: a project as a group
  * with topics (Telegram's forum row), a session as a topic, and the Archived Sessions row. The phones' swipe actions
  * are hover buttons here, and their long press is a ⋯ button or a right click.
  */

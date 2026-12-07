@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// End-to-end check of photos and files through a real computer (relay/DESIGN.md §2 and §4, "Photos and files"): a
+// End-to-end check of photos and files through a real computer: a
 // `crok agent stdio` signed in to the relay uploads the image of a prompt typed there; a phone's photo and text file
 // reach the model; a session started from the phone with a photo alone runs it.
 //

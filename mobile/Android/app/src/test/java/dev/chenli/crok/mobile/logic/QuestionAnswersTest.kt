@@ -10,7 +10,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The agent's questions on the phone (relay/DESIGN.md §2 "Questions from any device", §6 the question card). */
+/** The agent's questions on the phone. */
 class QuestionAnswersTest {
     private val request = DemoData.questionRequest(0)
     private val questions = request.questions!!

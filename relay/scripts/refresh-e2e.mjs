@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Refresh (relay/DESIGN.md §2 "Every session, not only running ones", §3 `sessions:refresh`): a viewer asks every
+// Refresh: a viewer asks every
 // online computer to list all its sessions again now, rather than at the holder's next 30 s check. Two computers, A and
 // B, each a CROK_HOME signed in with `crok remote login`, run real `crok agent stdio` processes; a "phone" presses
 // Refresh.

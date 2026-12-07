@@ -1,4 +1,4 @@
-//! Remote control: this computer's link to the crok relay (a Convex deployment, see `relay/DESIGN.md`).
+//! Remote control: this computer's link to the crok relay (a Convex deployment, see `).
 //!
 //! - [`login`] signs the computer in with the device flow and [`credentials`] keeps the result in
 //!   `$CROK_HOME/remote/credentials.json` (0600; `credentials-dev.json` in test builds, see `relay/environments`).

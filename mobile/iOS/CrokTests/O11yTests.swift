@@ -72,7 +72,7 @@ final class O11yTests: XCTestCase {
         XCTAssertNotNil(fixture.strings["Spend by model"]?["zh"])
     }
 
-    // MARK: Numbers (mobile/DESIGN.md "Numbers")
+    // MARK: Numbers
 
     func testDollars() {
         XCTAssertEqual(O11yFormat.value(0, .usd, locale: en), "$0")

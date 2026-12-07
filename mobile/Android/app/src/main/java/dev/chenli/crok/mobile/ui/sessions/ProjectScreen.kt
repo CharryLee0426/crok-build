@@ -77,7 +77,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-/** A project's screen: its sessions as the group's topics (mobile/DESIGN.md "Project screen"). */
+/** A project's screen: its sessions as the group's topics. */
 data class ProjectUiState(
     val connection: ConnectionState = ConnectionState.Connected,
     /** The project; null once it has no sessions left (all archived, or gone). */

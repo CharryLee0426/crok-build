@@ -3,7 +3,7 @@ import XCTest
 
 @testable import Crok
 
-/// relay/DESIGN.md §5 "Staying connected": the keeper's rules, step by step.
+/// Staying connected: the keeper's rules, step by step.
 final class ConnectionKeeperTests: XCTestCase {
     let t0 = Date(timeIntervalSince1970: 1_000_000)
 

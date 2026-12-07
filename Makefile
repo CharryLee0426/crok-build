@@ -24,7 +24,7 @@ TEST_DESKTOP_ICON = $(TEST_DESKTOP_DIR)/CrokDesktopTestIcon.icns
 # Clones the main checkout's cargo cache into a linked worktree before its first build (see bin/crok-build-cache).
 SEED_CACHE = -@"$(CURDIR)/bin/crok-build-cache" seed --quiet --profile release --target-dir "$(CARGO_TARGET_DIR)"
 
-.PHONY: build deploy build-desktop deploy-desktop dmg-desktop build-test-tui build-test-desktop clients-prod clients-test import-grok-config cache-status cache-prune cache-hooks check help
+.PHONY: build deploy build-desktop deploy-desktop dmg-desktop build-test-tui build-test-desktop clients-prod clients-test import-grok-config cache-status cache-prune cache-hooks check test-shell help
 
 # The relay crok signs in to (relay/environments/<name>.env, read by crates/codegen/crok-remote/build.rs): production
 # for every build here except the test builds (crok-test, Crok Desktop Test), which use the dev relay.
@@ -139,6 +139,11 @@ cache-hooks:
 check:
 	@"$(CURDIR)/.github/scripts/checks.sh"
 
+# The whole xai-grok-shell suite. Some of its tests overflow the default 2 MiB stack in a debug build, and others
+# read whatever the real ~/.crok is signed in to, so it runs with a larger stack and a home of its own.
+test-shell:
+	RUST_MIN_STACK=67108864 GROK_HOME="$$(mktemp -d)" $(CARGO) test -p xai-grok-shell --lib
+
 help:
 	@printf '%s\n' \
 		'make / make build       Build the release CLI/TUI only (default).' \
@@ -155,6 +160,7 @@ help:
 		'make cache-prune        Delete superseded and unused cargo build products in all of them.' \
 		'make cache-hooks        Seed new worktrees from this cache and prune automatically (git hooks).' \
 		'make check              Lint the scripts, run their unit tests, check generated files (no build).' \
+		'make test-shell         Run the whole xai-grok-shell suite (larger stack, a home of its own).' \
 		'' \
 		'Overrides: CARGO, RUSTUP, CARGO_TARGET_DIR, PREFIX, BINDIR, DESKTOP_INSTALL_DIR, CROK_AGENTO11Y_BUILTIN_ENV,' \
 		'           CROK_RELAY_ENV (prod), TEST_RELAY_ENV (dev).' \

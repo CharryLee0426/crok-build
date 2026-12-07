@@ -19,7 +19,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The composer's command list, argument matching and bot cards (relay/DESIGN.md §5, "Commands in the composer"). */
+/** The composer's command list, argument matching and bot cards. */
 class ComposerCommandsTest {
     private val local = ComposerCommands.local(running = true, hasThinking = true).map { CommandEntry(it.command, it) }
     private val session = listOf(

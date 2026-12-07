@@ -66,7 +66,7 @@ struct NewSessionPicker: View {
     }
 }
 
-/// A session about to start (relay/DESIGN.md §5 "New sessions"): the composer, where it will run, and the model and
+/// A session about to start: the composer, where it will run, and the model and
 /// thinking level to start on (the computer's `devices:models`; Default until picked, kept on this screen only).
 /// Sending calls `sessions:create` with the prompt shown at once; the screen then becomes that session.
 @MainActor

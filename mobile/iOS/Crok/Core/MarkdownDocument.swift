@@ -1,7 +1,7 @@
 import Foundation
 import Markdown
 
-/// An assistant reply parsed for rendering (relay/DESIGN.md §5 "Replies in Markdown"): math is found first
+/// An assistant reply parsed for rendering: math is found first
 /// (`MathExtractor`), then swift-markdown (cmark-gfm) parses CommonMark + GFM, and the tree is turned into these few
 /// value types, which the views draw and the tests check.
 struct MDDocument: Equatable, Sendable {

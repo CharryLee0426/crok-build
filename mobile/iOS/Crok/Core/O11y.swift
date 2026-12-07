@@ -1,6 +1,6 @@
 import Foundation
 
-// The o11y tab's pages (mobile/DESIGN.md "o11y", relay/DESIGN.md §3 "o11y"): the relay builds them from its owner's
+// The o11y tab's pages (mobile/DESIGN.md "o11y"): the relay builds them from its owner's
 // Grafana stack and sends finished blocks; the app only draws them. Text arrives in the page's language, numbers raw
 // with a unit (`O11yFormat`).
 
@@ -184,7 +184,7 @@ enum O11yBlock: Sendable, Equatable, Decodable {
         }
     }
 
-    /// Wide layouts give stats and charts the whole width and pair the rest (mobile/DESIGN.md "Layout").
+    /// Wide layouts give stats and charts the whole width and pair the rest.
     var spansWidth: Bool {
         switch self {
         case .stats, .chart: true
@@ -302,7 +302,7 @@ struct O11yRefreshResult: Sendable, Equatable, Decodable {
 
 // MARK: - When to ask for a new page
 
-/// mobile/DESIGN.md "Loading and refresh": a page older than 90 s is stale; a visible screen checks every 60 s.
+/// A page older than 90 s is stale; a visible screen checks every 60 s.
 enum O11yRefreshPolicy {
     static let staleAfter: TimeInterval = 90
     static let checkEvery: Duration = .seconds(60)
@@ -331,7 +331,7 @@ enum O11yLanguage {
 
 // MARK: - Numbers
 
-/// The o11y number rules (mobile/DESIGN.md "Numbers"), the same in both apps: the locale's decimal separator, K / M / B
+/// The o11y number rules, the same in both apps: the locale's decimal separator, K / M / B
 /// in every language.
 enum O11yFormat {
     static func value(_ v: Double?, _ unit: O11yUnit, locale: Locale = .current) -> String {

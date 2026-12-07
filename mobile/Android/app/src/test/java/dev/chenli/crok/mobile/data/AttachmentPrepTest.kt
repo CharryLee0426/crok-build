@@ -18,7 +18,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** Preparing picks for upload (relay/DESIGN.md §5 "Preparing an upload"), on Robolectric's native graphics. */
+/** Preparing picks for upload, on Robolectric's native graphics. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [36])

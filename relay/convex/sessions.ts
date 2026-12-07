@@ -371,8 +371,8 @@ function slimEvent(event: Doc<"events">) {
 }
 
 /**
- * A window of the transcript, newest first, for clients that keep a long transcript in parts (relay/DESIGN.md §3,
- * "Loading long transcripts"): items with `afterSeq < seq <= throughSeq` (either bound optional), the newest `limit`
+ * A window of the transcript, newest first, for clients that keep a long transcript in parts:
+ * items with `afterSeq < seq <= throughSeq` (either bound optional), the newest `limit`
  * of them (default 40, at most 200) and at most about 400 000 characters of text. `more`: the range holds older items
  * than the ones returned. Thoughts and tool calls come without their text.
  *
