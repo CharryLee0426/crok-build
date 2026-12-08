@@ -1,5 +1,5 @@
 /**
- * The composer's photos and files in the browser (relay/DESIGN.md §5 "Photos and files in prompts"): each draft's
+ * The composer's photos and files in the browser: each draft's
  * attachment strip, kept per draft for as long as the page runs, and the work behind it — an image is decoded, drawn
  * upright at most 2048 px on a canvas and re-encoded without its metadata, with a 480 px thumbnail; then everything is
  * uploaded to the relay's file storage (`files:uploadUrl`, then a POST with its type) one at a time, with progress.

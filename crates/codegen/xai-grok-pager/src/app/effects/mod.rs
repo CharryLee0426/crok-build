@@ -1236,7 +1236,7 @@ pub(crate) fn execute(
                                     .and_then(|id| crate::trace_cmd::find_session_dir(id).ok())
                                     .unwrap_or(source)
                             };
-                            crate::trace_view::tui::load_session(&source).map(Box::new)
+                            crate::trace_view::tui::load_session(&source)
                         })
                         .await
                         .unwrap_or_else(|error| Err(tlf("Reading the trace stopped: {error}", &[("error", &error)])));

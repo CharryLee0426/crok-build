@@ -13,7 +13,7 @@ import ru.noties.jlatexmath.JLatexMathAndroid
 import ru.noties.jlatexmath.JLatexMathDrawable
 
 /**
- * LaTeX drawn by JLatexMath (relay/DESIGN.md §5 "Replies in Markdown"): white on transparent, tinted with the text
+ * LaTeX drawn by JLatexMath: white on transparent, tinted with the text
  * colour when drawn, so one bitmap serves light and dark. Bitmaps are cached by TeX and size, failures too, so a
  * streaming reply redraws only formulas it has not seen. TeX JLatexMath cannot parse returns null (the caller shows the
  * source instead).

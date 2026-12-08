@@ -1,7 +1,7 @@
 import Foundation
 
-/// The loaded part of a session's transcript as a window of live parts over `sessions:transcript` (relay/DESIGN.md §3,
-/// "Loading long transcripts"): it opens on the newest items, keeps a live end that grows as items arrive and splits
+/// The loaded part of a session's transcript as a window of live parts over `sessions:transcript`:
+/// it opens on the newest items, keeps a live end that grows as items arrive and splits
 /// before it gets long, and loads older parts on demand. The relay re-sends a part whenever an item in it changes, so a
 /// streamed reply costs only the live end, however long the session is.
 @MainActor
@@ -158,7 +158,14 @@ final class TranscriptWindow {
                 restart()
                 return
             }
-            if part === parts.last { hasOlder = chunk.more }
+            guard part === parts.last else { return }
+            if part.role == .older {
+                hasOlder = chunk.more
+            } else if chunk.more {
+                // A fixed part's range starts where the live end did, so its `more` only counts items in that range
+                // it could not hold: none says nothing about what lies below the range.
+                hasOlder = true
+            }
         }
     }
 

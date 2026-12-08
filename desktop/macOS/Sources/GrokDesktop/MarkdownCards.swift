@@ -261,24 +261,57 @@ final class MarkdownImageCell: NSTextAttachmentCell {
 @MainActor
 final class MarkdownImageCache {
     static let shared = MarkdownImageCache()
-    private let images = NSCache<NSURL, NSImage>()
-    private var waiting: [URL: [() -> Void]] = [:]
+    private let images = NSCache<NSString, NSImage>()
+    private var waiting: [String: [() -> Void]] = [:]
     private var unavailable: Set<URL> = []
+    /// The most a web image may weigh: a server chooses what it sends, and all of it is held in memory.
+    nonisolated static let fetchLimit = 32 * 1_024 * 1_024
 
-    func image(for url: URL) -> NSImage? { images.object(forKey: url as NSURL) }
+    /// Whether an image shows without anyone asking for it: a file on this Mac, or bytes written
+    /// in the text itself. One at a web address is fetched only when the reader asks to see it:
+    /// the request tells its server that the text was read, when, and from which address, and a
+    /// page the agent read can have the model write such an image into a reply.
+    nonisolated static func showsUnasked(_ url: URL) -> Bool { url.isFileURL || url.scheme?.lowercased() == "data" }
 
-    /// Calls `loaded` once the image can be shown; one that cannot be read stays a link.
+    /// A file is known by what it holds now: one written again under the same path (a chart the
+    /// agent redraws) is read again, and neither version is shown for the other.
+    private static func key(_ url: URL) -> String {
+        guard url.isFileURL, let attributes = try? FileManager.default.attributesOfItem(atPath: url.path) else { return url.absoluteString }
+        let modified = (attributes[.modificationDate] as? Date)?.timeIntervalSinceReferenceDate ?? 0
+        return "\(url.absoluteString)|\(modified)|\((attributes[.size] as? NSNumber)?.int64Value ?? 0)"
+    }
+
+    func image(for url: URL) -> NSImage? { images.object(forKey: Self.key(url) as NSString) }
+
+    /// Calls `loaded` once the image can be shown; one that cannot be read stays a link. Web
+    /// images are not loaded here (see `showsUnasked` and `fetch`).
     func load(_ url: URL, then loaded: @escaping () -> Void) {
-        guard image(for: url) == nil, !unavailable.contains(url) else { return }
-        if waiting[url] != nil { waiting[url]?.append(loaded); return }
-        waiting[url] = [loaded]
+        guard Self.showsUnasked(url), image(for: url) == nil, !unavailable.contains(url) else { return }
+        let key = Self.key(url)
+        if waiting[key] != nil { waiting[key]?.append(loaded); return }
+        waiting[key] = [loaded]
         Task {
             let image = await Self.read(url)
-            let callbacks = waiting.removeValue(forKey: url) ?? []
-            guard let image else { unavailable.insert(url); return }
-            images.setObject(image, forKey: url as NSURL)
+            let callbacks = waiting.removeValue(forKey: key) ?? []
+            guard let image else {
+                // Inline bytes that are no image never will be one. A file may be written later,
+                // and is looked for again the next time the text is rendered.
+                if !url.isFileURL { unavailable.insert(url) }
+                return
+            }
+            images.setObject(image, forKey: key as NSString)
             callbacks.forEach { $0() }
         }
+    }
+
+    /// The image at an address the reader asked to see (a click on its placeholder, or opening it
+    /// in the viewer), kept for the session once read. This is the only way to a web image.
+    func fetch(_ url: URL) async -> NSImage? {
+        if let image = image(for: url) { return image }
+        let key = Self.key(url)
+        guard let image = await Self.read(url) else { return nil }
+        images.setObject(image, forKey: key as NSString)
+        return image
     }
 
     private nonisolated static func read(_ url: URL) async -> NSImage? {
@@ -287,14 +320,30 @@ final class MarkdownImageCache {
             image = await Task.detached(priority: .utility) { NSImage(contentsOf: url) }.value
         } else if let data = decodeDataURL(url) {
             image = await Task.detached(priority: .utility) { NSImage(data: data) }.value
-        } else if ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
-                  let (data, response) = try? await URLSession.shared.data(from: url),
-                  (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true {
+        } else if ["http", "https"].contains(url.scheme?.lowercased() ?? ""), let data = await download(url) {
             image = NSImage(data: data)
         } else {
             image = nil
         }
         return image?.isValid == true ? image : nil
+    }
+
+    /// The bytes at a web address, given up on once they pass `fetchLimit`.
+    private nonisolated static func download(_ url: URL) async -> Data? {
+        guard let (bytes, response) = try? await URLSession.shared.bytes(from: url),
+              (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true,
+              response.expectedContentLength <= Int64(fetchLimit) else { return nil }
+        var data = Data()
+        if response.expectedContentLength > 0 { data.reserveCapacity(Int(response.expectedContentLength)) }
+        do {
+            for try await byte in bytes {
+                guard data.count < fetchLimit else { return nil }
+                data.append(byte)
+            }
+        } catch {
+            return nil
+        }
+        return data
     }
 
     /// The bytes of a base64 `data:image/…` URL, which a reply (or a tool) can inline.

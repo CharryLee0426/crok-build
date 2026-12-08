@@ -1,6 +1,6 @@
 # Markdown showcase
 
-A reply that uses **every** feature the clients render (relay/DESIGN.md §5 "Replies in Markdown"). Demo data and previews on the web, iOS and Android show it verbatim, so one look tells whether a client renders it all.
+A reply that uses **every** feature the clients render. Demo data and previews on the web, iOS and Android show it verbatim, so one look tells whether a client renders it all.
 
 ## Text
 

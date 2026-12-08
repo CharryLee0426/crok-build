@@ -1,6 +1,7 @@
 package dev.chenli.crok.mobile.ui.session
 
 import android.content.ClipData
+import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -35,6 +36,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -57,15 +60,19 @@ import dev.chenli.crok.mobile.ui.common.CrokIcons
 import dev.chenli.crok.mobile.ui.common.InfoLine
 import dev.chenli.crok.mobile.ui.common.Section
 import dev.chenli.crok.mobile.ui.common.SectionRow
+import dev.chenli.crok.mobile.ui.common.errorWords
 import dev.chenli.crok.mobile.ui.common.rememberFormatter
 import dev.chenli.crok.mobile.ui.theme.CrokTheme
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
@@ -75,6 +82,11 @@ sealed interface InfoRefresh {
     data object Idle : InfoRefresh
     data object Loading : InfoRefresh
     data class Done(val result: SessionInfoResult) : InfoRefresh
+
+    /** The computer did not answer within [SessionInfoViewModel.INFO_TIMEOUT_MS]. */
+    data object TimedOut : InfoRefresh
+
+    /** [message]: the computer's or the relay's own words; blank when the error came without any. */
     data class Failed(val message: String) : InfoRefresh
 }
 
@@ -109,20 +121,38 @@ class SessionInfoViewModel(private val engine: CrokEngine, private val sessionDo
                     InfoRefresh.Failed(done.error ?: "")
                 }
             } catch (e: CancellationException) {
-                if (e is kotlinx.coroutines.TimeoutCancellationException) InfoRefresh.Failed("timeout") else throw e
+                if (e is kotlinx.coroutines.TimeoutCancellationException) InfoRefresh.TimedOut else throw e
             } catch (e: Exception) {
                 // A relay from before sessions nobody runs answered with what it has: the sheet shows the stored numbers.
-                if (e.relayCode == RelayErrorCode.OFFLINE) InfoRefresh.Idle else InfoRefresh.Failed(e.message ?: e.javaClass.simpleName)
+                if (e.relayCode == RelayErrorCode.OFFLINE) InfoRefresh.Idle else InfoRefresh.Failed(e.message.orEmpty())
             }
         }
     }
 
-    fun setPinned(pinned: Boolean) = viewModelScope.launch { runCatching { engine.sessions.setPinned(sessionDocId, pinned) } }
+    private val _failures = Channel<String>(Channel.BUFFERED)
 
-    fun setArchived(archived: Boolean) = viewModelScope.launch { runCatching { engine.sessions.setArchived(sessionDocId, archived) } }
+    /** Pin, Archive or Delete did not happen: the relay's own words (blank when it had none). */
+    val failures: Flow<String> = _failures.receiveAsFlow()
 
-    fun remove(onRemoved: () -> Unit) = viewModelScope.launch {
-        runCatching { engine.sessions.remove(sessionDocId) }.onSuccess { onRemoved() }
+    fun setPinned(pinned: Boolean) = act { engine.sessions.setPinned(sessionDocId, pinned) }
+
+    fun setArchived(archived: Boolean) = act { engine.sessions.setArchived(sessionDocId, archived) }
+
+    fun remove(onRemoved: () -> Unit) = act {
+        engine.sessions.remove(sessionDocId)
+        onRemoved()
+    }
+
+    private fun act(block: suspend () -> Unit) {
+        viewModelScope.launch {
+            try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _failures.trySend(e.message.orEmpty())
+            }
+        }
     }
 
     companion object {
@@ -154,6 +184,14 @@ fun SessionInfoSheet(viewModel: SessionInfoViewModel, setup: InfoSetup, onDismis
     val refresh by viewModel.refresh.collectAsStateWithLifecycle()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
     LaunchedEffect(viewModel) { viewModel.refreshOnOpen() }
+    val context = LocalContext.current
+    val resources = LocalResources.current
+    LaunchedEffect(viewModel) {
+        // A toast: the sheet is its own window, over the session screen's snackbar.
+        viewModel.failures.collect { message ->
+            Toast.makeText(context, resources.getString(R.string.sessions_action_failed, resources.errorWords(message)), Toast.LENGTH_SHORT).show()
+        }
+    }
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     ModalBottomSheet(
@@ -224,8 +262,12 @@ fun SessionInfoContent(
                 Spacer(Modifier.width(8.dp))
                 Text(stringResource(R.string.info_refreshing, detail.deviceName), fontSize = 13.sp, color = colors.textSecondary)
             }
-            is InfoRefresh.Failed -> Text(
-                stringResource(R.string.info_refresh_failed, refresh.message),
+            is InfoRefresh.Failed, InfoRefresh.TimedOut -> Text(
+                if (refresh is InfoRefresh.Failed) {
+                    stringResource(R.string.info_refresh_failed, errorWords(refresh.message))
+                } else {
+                    stringResource(R.string.info_refresh_timed_out, detail.deviceName)
+                },
                 fontSize = 13.sp,
                 color = colors.warning,
                 modifier = Modifier.padding(horizontal = 32.dp, vertical = 6.dp),

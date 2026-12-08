@@ -6,10 +6,9 @@ use unicode_width::UnicodeWidthStr;
 use xai_grok_i18n::tr;
 
 use super::state::{
-    CONTENT_MIN_WIDTH, MAX_THOUGHTS_WIDTH_WIDENED_MARGIN, RowEntry,
-    STANDARD_MAX_WIDTH, SettingsModalState, SettingsMode, SettingsModeKind,
-    TITLE_LEADING_DECORATION_W, effective_enum_choices, group_children, modal_title,
-    mode_is_consent_chooser,
+    CONTENT_MIN_WIDTH, MAX_THOUGHTS_WIDTH_WIDENED_MARGIN, RowEntry, STANDARD_MAX_WIDTH,
+    SettingsModalState, SettingsMode, SettingsModeKind, TITLE_LEADING_DECORATION_W,
+    effective_enum_choices, group_children, modal_title, mode_is_consent_chooser,
 };
 use crate::render::line_utils::truncate_str;
 use crate::settings::{
@@ -62,8 +61,12 @@ pub fn render_settings_modal(
         match &state.state.mode {
             SettingsMode::PickingEnum { key, .. } => {
                 if let Some(meta) = state.registry.find(key) {
-                    breadcrumb_owned =
-                        format!("{} {} {}", modal_title(), crate::glyphs::chevron(), meta.display_label());
+                    breadcrumb_owned = format!(
+                        "{} {} {}",
+                        modal_title(),
+                        crate::glyphs::chevron(),
+                        meta.display_label()
+                    );
                     &breadcrumb_owned
                 } else {
                     modal_title()
@@ -72,8 +75,12 @@ pub fn render_settings_modal(
 
             SettingsMode::EditingString { key, .. } | SettingsMode::EditingInt { key, .. } => {
                 if let Some(meta) = state.registry.find(key) {
-                    breadcrumb_owned =
-                        format!("{} {} {}", modal_title(), crate::glyphs::chevron(), meta.display_label());
+                    breadcrumb_owned = format!(
+                        "{} {} {}",
+                        modal_title(),
+                        crate::glyphs::chevron(),
+                        meta.display_label()
+                    );
                     &breadcrumb_owned
                 } else {
                     modal_title()
@@ -81,8 +88,12 @@ pub fn render_settings_modal(
             }
             SettingsMode::PickingGroup { key, .. } => {
                 if let Some(meta) = state.registry.find(key) {
-                    breadcrumb_owned =
-                        format!("{} {} {}", modal_title(), crate::glyphs::chevron(), meta.display_label());
+                    breadcrumb_owned = format!(
+                        "{} {} {}",
+                        modal_title(),
+                        crate::glyphs::chevron(),
+                        meta.display_label()
+                    );
                     &breadcrumb_owned
                 } else {
                     modal_title()
@@ -638,7 +649,12 @@ pub(super) fn render_rows(
                             width: area.width,
                             height: desc_height.min(8),
                         };
-                        render_expanded_description(buf, desc_rect, meta.display_description(), theme);
+                        render_expanded_description(
+                            buf,
+                            desc_rect,
+                            meta.display_description(),
+                            theme,
+                        );
                         let consumed = wrapped_description_height(
                             meta.display_description(),
                             area.width,
@@ -812,7 +828,12 @@ fn compute_filtered_row_heights(state: &SettingsModalState, area_width: u16) -> 
                 let lock = state.row_lock(key);
                 let value_display = value_display(meta, &value, lock);
                 let show_restart_pill = meta.restart_required && is_expanded;
-                let layout = row_layout(area_width, meta.display_label(), &value_display, show_restart_pill);
+                let layout = row_layout(
+                    area_width,
+                    meta.display_label(),
+                    &value_display,
+                    show_restart_pill,
+                );
                 let mut h: u16 = match layout {
                     RowLayout::OneLine => 1,
                     RowLayout::TwoLine | RowLayout::TwoLineWithLabelTruncation => 2,
@@ -988,7 +1009,14 @@ pub(super) fn render_picking_enum(
     }
 
     // Choosers need title + gap (2 rows) before the description renders
-    let header_rows = render_sub_pane_header(buf, area, theme, meta.display_label(), meta.display_description(), 2);
+    let header_rows = render_sub_pane_header(
+        buf,
+        area,
+        theme,
+        meta.display_label(),
+        meta.display_description(),
+        2,
+    );
     if area.height <= header_rows {
         return;
     }
@@ -1367,11 +1395,12 @@ fn render_picking_group(
             .max(label_x);
         if value_x > label_x {
             let label_room = (value_x - label_x).saturating_sub(1) as usize;
-            let label_text: std::borrow::Cow<'_, str> = if child_meta.display_label().width() <= label_room {
-                std::borrow::Cow::Borrowed(child_meta.display_label())
-            } else {
-                std::borrow::Cow::Owned(truncate_str(child_meta.display_label(), label_room))
-            };
+            let label_text: std::borrow::Cow<'_, str> =
+                if child_meta.display_label().width() <= label_room {
+                    std::borrow::Cow::Borrowed(child_meta.display_label())
+                } else {
+                    std::borrow::Cow::Owned(truncate_str(child_meta.display_label(), label_room))
+                };
             let label_w = (label_text.width() as u16).min((value_x - label_x).saturating_sub(1));
             buf.set_span(
                 label_x,
@@ -1615,7 +1644,14 @@ pub(super) fn render_editing_value(
     };
 
     // Editors reserve title + gap + the input row (3 rows) before the description
-    let header_rows = render_sub_pane_header(buf, area, theme, meta.display_label(), meta.display_description(), 3);
+    let header_rows = render_sub_pane_header(
+        buf,
+        area,
+        theme,
+        meta.display_label(),
+        meta.display_description(),
+        3,
+    );
     if area.height <= header_rows {
         return;
     }
@@ -2310,7 +2346,12 @@ pub(super) fn render_setting_row(
     );
 
     // Fall back to one-line if only 1 line was allocated.
-    let layout_decision = row_layout(area.width, meta.display_label(), value_text, show_restart_pill);
+    let layout_decision = row_layout(
+        area.width,
+        meta.display_label(),
+        value_text,
+        show_restart_pill,
+    );
     let layout = if area.height < 2 {
         // Only 1 line is available: collapse to a one-line render and accept that the label might collide with the value column
         RowLayout::OneLine
@@ -2510,11 +2551,12 @@ fn render_setting_row_no_value(
         .add_modifier(Modifier::BOLD);
 
     let label_max_w = max_label_w;
-    let label_truncated: std::borrow::Cow<'_, str> = if meta.display_label().width() <= label_max_w as usize {
-        std::borrow::Cow::Borrowed(meta.display_label())
-    } else {
-        std::borrow::Cow::Owned(truncate_str(meta.display_label(), label_max_w as usize))
-    };
+    let label_truncated: std::borrow::Cow<'_, str> =
+        if meta.display_label().width() <= label_max_w as usize {
+            std::borrow::Cow::Borrowed(meta.display_label())
+        } else {
+            std::borrow::Cow::Owned(truncate_str(meta.display_label(), label_max_w as usize))
+        };
     let text = format!(" !   {label_truncated} (no read mapping)");
     let w = text.width() as u16;
     buf.set_span(

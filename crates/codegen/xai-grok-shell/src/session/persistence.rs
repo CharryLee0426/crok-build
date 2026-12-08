@@ -1625,6 +1625,11 @@ struct SessionPersistence {
     /// `FlushAndAck` must not return `Ok` after a chat/update append that never reached disk.
     /// Fsyncing the previous bytes is not durability for that write.
     pending_write_error: Option<io::Error>,
+    /// Summary counters owed for buffered appends whose `summary.json` rewrite is held back.
+    /// A burst of records then costs one durable rewrite instead of one each.
+    /// Paid as soon as the queue is empty, before any message that is not a plain append, at every barrier, and at the latest [`BOOKKEEPING_MAX_DEFER`] after the first unpaid record.
+    pending_bookkeeping: crate::session::storage::DeferredBookkeeping,
+    pending_bookkeeping_since: Option<std::time::Instant>,
     last_usage_live: Option<crate::session::usage_file::UsageSummary>,
     last_usage_turn: Option<u32>,
     last_incoming_turn: Option<u32>,
@@ -1720,10 +1725,20 @@ impl SessionPersistence {
         &mut self,
         update: &SessionUpdate,
     ) -> Result<(), crate::session::storage::AppendUpdateError> {
-        let result = self
+        let result = match self
             .storage
-            .append_update_commit_aware(&self.info, update)
-            .await;
+            .append_update_deferring_bookkeeping(&self.info, update)
+            .await
+        {
+            Ok(owed) => {
+                self.dirty_files.updates = true;
+                self.note_owed_bookkeeping(owed);
+                return Ok(());
+            }
+            Err(error) => Err(error),
+        };
+        // Earlier records settle first, so success and failure are observed in append order.
+        self.settle_bookkeeping().await;
         self.observe_append_update(&result);
         match &result {
             Ok(()) | Err(crate::session::storage::AppendUpdateError::Committed(_)) => {
@@ -1734,6 +1749,50 @@ impl SessionPersistence {
             }
         }
         result
+    }
+
+    /// Take on the counters an append left unpaid.
+    /// An append that owes nothing did its own bookkeeping, so the whole write succeeded.
+    fn note_owed_bookkeeping(&mut self, owed: crate::session::storage::DeferredBookkeeping) {
+        if owed.is_empty() {
+            self.clear_disk_full();
+            return;
+        }
+        self.pending_bookkeeping.add(owed);
+        self.pending_bookkeeping_since
+            .get_or_insert_with(std::time::Instant::now);
+    }
+
+    /// Pay the summary counters owed by deferred appends with one rewrite.
+    /// An error is what each append used to report as `Committed`: the records are in their files, the counters are not.
+    /// Like that per-append patch, a failed rewrite is not retried (it may have landed before failing).
+    async fn flush_bookkeeping(&mut self) -> io::Result<()> {
+        self.pending_bookkeeping_since = None;
+        let owed = std::mem::take(&mut self.pending_bookkeeping);
+        if owed.is_empty() {
+            return Ok(());
+        }
+        let result = self
+            .storage
+            .apply_deferred_bookkeeping(&self.info, owed)
+            .await;
+        self.observe_io(&result);
+        result
+    }
+
+    /// [`Self::flush_bookkeeping`] for appends nobody waits on: a failure is logged, as it was per append.
+    async fn settle_bookkeeping(&mut self) {
+        if let Err(error) = self.flush_bookkeeping().await {
+            tracing::warn!(%error, "failed to write session bookkeeping after append");
+        }
+    }
+
+    /// True when owed counters should be paid now: nothing else is queued, or they have waited long enough.
+    fn bookkeeping_due(&self) -> bool {
+        match self.pending_bookkeeping_since {
+            Some(since) => self.rx.is_empty() || since.elapsed() >= BOOKKEEPING_MAX_DEFER,
+            None => false,
+        }
     }
 
     fn note_write_failure(&mut self, error: &io::Error) {
@@ -1926,6 +1985,14 @@ impl SessionPersistence {
             let result = self
                 .write_update(&SessionUpdate::Acp(Box::new(notification.clone())))
                 .await;
+            // A drain is a barrier: it pays the bookkeeping its append deferred, so a failure still surfaces here as `Committed`.
+            let result = match result {
+                Ok(()) => self
+                    .flush_bookkeeping()
+                    .await
+                    .map_err(crate::session::storage::AppendUpdateError::Committed),
+                Err(error) => Err(error),
+            };
             match Self::finish_pending_append(notification, result) {
                 PendingAppendOutcome::CommittedOk(notification) => {
                     self.queue_acp_sync(notification);
@@ -2094,6 +2161,11 @@ impl SessionPersistence {
                 // Detached on purpose: opportunistic refresh, no ordering need.
                 spawn_worktree_touch(&self.info);
             }
+            // Counters owed by earlier appends land before anything that is not itself a plain append.
+            // Every other message, and every ack, then sees the summary it always saw.
+            if !matches!(msg, PersistenceMsg::Update(_) | PersistenceMsg::Chat(_)) {
+                self.settle_bookkeeping().await;
+            }
             match msg {
                 PersistenceMsg::UpgradeToWriteback { auth_manager } => {
                     self.upgrade_to_writeback(auth_manager).await;
@@ -2146,13 +2218,26 @@ impl SessionPersistence {
                     }
                 }
                 PersistenceMsg::Chat(chat_msg) => {
-                    let result = self
+                    let result = match self
                         .storage
-                        .append_chat_message_commit_aware(&self.info, &chat_msg)
-                        .await;
-                    self.observe_append_chat(&result);
+                        .append_chat_message_deferring_bookkeeping(&self.info, &chat_msg)
+                        .await
+                    {
+                        Ok(owed) => {
+                            self.dirty_files.chat = true;
+                            self.note_owed_bookkeeping(owed);
+                            Ok(())
+                        }
+                        Err(error) => {
+                            // Earlier records settle first, so success and failure are observed in append order.
+                            self.settle_bookkeeping().await;
+                            let result = Err(error);
+                            self.observe_append_chat(&result);
+                            result
+                        }
+                    };
                     match &result {
-                        Ok(()) => self.dirty_files.chat = true,
+                        Ok(()) => {}
                         Err(crate::session::storage::AppendChatError::Committed(error)) => {
                             tracing::warn!(
                                 %error,
@@ -2576,8 +2661,12 @@ impl SessionPersistence {
                     let _ = one_shot.send(result);
                 }
             }
+            if self.bookkeeping_due() {
+                self.settle_bookkeeping().await;
+            }
         }
 
+        self.settle_bookkeeping().await;
         let _ = self.flush_pending().await;
     }
 
@@ -2884,6 +2973,10 @@ async fn touch_worktree_for_session(info: &Info) {
 /// Floor between activity-driven worktree touches from the persistence actor.
 const WORKTREE_TOUCH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(3600);
 
+/// Longest the summary counters trail the records while appends keep arriving back to back.
+/// With nothing queued they are written at once, so this only bounds a sustained burst.
+const BOOKKEEPING_MAX_DEFER: std::time::Duration = std::time::Duration::from_millis(100);
+
 /// What the actor is handed once and holds for the life of the session.
 pub(crate) struct SessionDeps {
     pub(crate) sampling_client: OaiCompatClient,
@@ -2972,6 +3065,8 @@ pub(crate) async fn new(
             disk_full_notified: false,
             dirty_files: Default::default(),
             pending_write_error: None,
+            pending_bookkeeping: Default::default(),
+            pending_bookkeeping_since: None,
             last_usage_live: None,
             last_usage_turn: None,
             last_incoming_turn: None,
@@ -3085,6 +3180,8 @@ pub(crate) async fn new_with_explicit_dir(
             disk_full_notified: false,
             dirty_files: Default::default(),
             pending_write_error: None,
+            pending_bookkeeping: Default::default(),
+            pending_bookkeeping_since: None,
             last_usage_live: None,
             last_usage_turn: None,
             last_incoming_turn: None,
@@ -3225,6 +3322,8 @@ pub(crate) async fn load_light(
             disk_full_notified: false,
             dirty_files: Default::default(),
             pending_write_error: None,
+            pending_bookkeeping: Default::default(),
+            pending_bookkeeping_since: None,
             last_usage_live: None,
             last_usage_turn: None,
             last_incoming_turn: None,

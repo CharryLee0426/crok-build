@@ -1,5 +1,5 @@
 /**
- * The o11y pages' own words in the six languages (relay/DESIGN.md §6). Keys are the English text the page specs use;
+ * The o11y pages' own words in the six languages. Keys are the English text the page specs use;
  * a word missing here stays English. Product names (Claude Platform, OpenRouter, crok, Grafana) and model, provider,
  * evaluator and rule ids are never translated.
  */

@@ -109,10 +109,14 @@ pub async fn login(provider: LoginProvider, with_api_key: bool) -> Result<()> {
         };
         save_key(&home, provider, key.trim()).await?;
     } else {
-        provider_auth::login_with_oauth_input(&home, provider, |url| {
+        let (input, redirect_url) = RedirectInput::start()?;
+        let signed_in = provider_auth::login_with_oauth_input(&home, provider, |url| {
             eprintln!("Complete sign-in in your browser. If it does not open, visit:\n{url}\n");
             eprintln!("If the browser cannot reach this terminal, paste the full redirect URL here and press Enter.");
-        }, read_redirect_url()).await?;
+        }, redirect_url).await;
+        // Before anything else reads the terminal: first-run setup goes on into the TUI.
+        drop(input);
+        signed_in?;
     }
     match provider {
         ModelProvider::OpenRouter => {
@@ -375,23 +379,220 @@ fn read_secret_line() -> Result<String> {
     Ok(key)
 }
 
-async fn read_redirect_url() -> Result<String> {
-    use std::io::IsTerminal;
-    if !std::io::stdin().is_terminal() {
-        return std::future::pending().await;
+/// The longest redirect URL worth reading; a real one is a few hundred bytes.
+const MAX_REDIRECT_URL_BYTES: usize = 64 * 1024;
+
+/// The terminal line that can stand in for the browser's callback: the redirect URL, pasted by
+/// someone whose browser cannot reach this machine.
+///
+/// Dropping it stops the reader. That matters because first-run setup returns into the TUI, which
+/// reads the same terminal: a thread left parked in a read there took the TUI's keystrokes, so
+/// the interface opened and ignored the keyboard.
+struct RedirectInput {
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    reader: Option<std::thread::JoinHandle<()>>,
+}
+
+impl RedirectInput {
+    /// Starts reading, when there is a terminal to read. The future resolves with the pasted line
+    /// and never resolves without a terminal.
+    fn start() -> Result<(Self, impl Future<Output = Result<String>>)> {
+        use std::io::IsTerminal;
+        use std::sync::atomic::Ordering;
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut line = None;
+        let mut reader = None;
+        if std::io::stdin().is_terminal() {
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let stop = stop.clone();
+            reader = Some(
+                std::thread::Builder::new()
+                    .name("provider-login-input".into())
+                    .spawn(move || {
+                        let read = read_terminal_line(|| stop.load(Ordering::Relaxed))
+                            .context("Could not read the OAuth redirect URL");
+                        // `None` is a reader that was stopped: nobody is waiting for a line.
+                        if let Some(line) = read.transpose() {
+                            let _ = tx.send(line);
+                        }
+                    })?,
+            );
+            line = Some(rx);
+        }
+        let line = async move {
+            match line {
+                Some(line) => line.await.context("OAuth input reader stopped")?,
+                None => std::future::pending().await,
+            }
+        };
+        Ok((Self { stop, reader }, line))
     }
-    // A detached OS thread avoids an uncancellable Tokio stdin blocking task
-    // keeping the runtime alive after the HTTP callback has already completed.
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    std::thread::Builder::new()
-        .name("provider-login-input".into())
-        .spawn(move || {
-            let mut line = String::new();
-            let result = std::io::stdin()
-                .read_line(&mut line)
-                .context("Could not read the OAuth redirect URL")
-                .map(|_| line);
-            let _ = tx.send(result);
-        })?;
-    rx.await.context("OAuth input reader stopped")?
+}
+
+impl Drop for RedirectInput {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        // Only the Unix reader can be stopped; elsewhere it stays parked in its read.
+        #[cfg(unix)]
+        if let Some(reader) = self.reader.take() {
+            let _ = reader.join();
+        }
+    }
+}
+
+#[cfg(unix)]
+fn read_terminal_line(stop: impl Fn() -> bool) -> std::io::Result<Option<String>> {
+    use std::os::fd::AsRawFd;
+    read_line_until(std::io::stdin().as_raw_fd(), stop)
+}
+
+#[cfg(not(unix))]
+fn read_terminal_line(_stop: impl Fn() -> bool) -> std::io::Result<Option<String>> {
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line)?;
+    Ok(Some(line))
+}
+
+/// One line from `fd`, without its newline, or `None` once `stop` says nobody wants it. It waits
+/// in short polls rather than in a read, so it can be stopped, and it reads the descriptor itself
+/// rather than through `std::io::Stdin`, whose buffer would keep bytes typed after the line.
+#[cfg(unix)]
+fn read_line_until(fd: libc::c_int, stop: impl Fn() -> bool) -> std::io::Result<Option<String>> {
+    const POLL_MS: libc::c_int = 100;
+    let interrupted = |error: &std::io::Error| error.kind() == std::io::ErrorKind::Interrupted;
+    let mut line = Vec::new();
+    loop {
+        if stop() {
+            return Ok(None);
+        }
+        let mut ready = libc::pollfd {
+            fd,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: `ready` is one valid `pollfd`, alive for the whole call.
+        match unsafe { libc::poll(&mut ready, 1, POLL_MS) } {
+            0 => continue,
+            polled if polled < 0 => {
+                let error = std::io::Error::last_os_error();
+                if interrupted(&error) {
+                    continue;
+                }
+                return Err(error);
+            }
+            _ => {}
+        }
+        let mut chunk = [0u8; 1024];
+        // SAFETY: `chunk` is writable for `chunk.len()` bytes for the whole call.
+        let read = unsafe { libc::read(fd, chunk.as_mut_ptr().cast(), chunk.len()) };
+        let Ok(read) = usize::try_from(read) else {
+            let error = std::io::Error::last_os_error();
+            if interrupted(&error) {
+                continue;
+            }
+            return Err(error);
+        };
+        let bytes = chunk.get(..read).unwrap_or_default();
+        let (text, done) = match bytes.iter().position(|byte| *byte == b'\n') {
+            Some(newline) => (bytes.get(..newline).unwrap_or_default(), true),
+            // Nothing read from a readable descriptor is the end of the input.
+            None => (bytes, read == 0),
+        };
+        line.extend_from_slice(text);
+        if done {
+            return Ok(Some(String::from_utf8_lossy(&line).into_owned()));
+        }
+        if line.len() > MAX_REDIRECT_URL_BYTES {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "the pasted redirect URL is too long",
+            ));
+        }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
+
+    fn pipe() -> (OwnedFd, std::fs::File) {
+        let mut fds = [0; 2];
+        // SAFETY: `fds` is the two-element array `pipe` fills in.
+        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+        let [read, write] = fds;
+        // SAFETY: both descriptors were just opened by `pipe` and are owned by nothing else.
+        unsafe {
+            (
+                OwnedFd::from_raw_fd(read),
+                std::fs::File::from_raw_fd(write),
+            )
+        }
+    }
+
+    #[test]
+    fn a_pasted_line_is_returned_without_its_newline_or_what_follows() {
+        use std::io::Write;
+        let (read, mut write) = pipe();
+        write
+            .write_all(b"http://localhost:1455/cb?code=1&state=2\nlater")
+            .unwrap();
+        let line = read_line_until(read.as_raw_fd(), || false).unwrap();
+        assert_eq!(
+            line.as_deref(),
+            Some("http://localhost:1455/cb?code=1&state=2")
+        );
+    }
+
+    #[test]
+    fn a_line_arriving_in_pieces_is_put_together_and_the_end_of_input_ends_it() {
+        use std::io::Write;
+        let (read, mut write) = pipe();
+        let writer = std::thread::spawn(move || {
+            write.write_all(b"http://localhost/cb").unwrap();
+            std::thread::sleep(Duration::from_millis(50));
+            write.write_all(b"?code=1").unwrap();
+            // Dropping the writer closes the pipe with no newline sent.
+        });
+        let line = read_line_until(read.as_raw_fd(), || false).unwrap();
+        writer.join().unwrap();
+        assert_eq!(line.as_deref(), Some("http://localhost/cb?code=1"));
+    }
+
+    /// The regression: with nothing typed, the reader must end once sign-in has, instead of
+    /// staying in a read that takes the next keystrokes on the terminal.
+    #[test]
+    fn a_stopped_reader_returns_without_any_input() {
+        let (read, _write) = pipe();
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        let reader = {
+            let stop = stop.clone();
+            std::thread::spawn(move || {
+                read_line_until(read.as_raw_fd(), || stop.load(Ordering::Relaxed))
+            })
+        };
+        std::thread::sleep(Duration::from_millis(150));
+        assert!(!reader.is_finished(), "it waits while nothing stops it");
+        let stopped = Instant::now();
+        stop.store(true, Ordering::Relaxed);
+        assert_eq!(reader.join().unwrap().unwrap(), None);
+        assert!(stopped.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn an_endless_line_is_refused() {
+        use std::io::Write;
+        let (read, mut write) = pipe();
+        let writer = std::thread::spawn(move || {
+            let chunk = [b'a'; 4096];
+            // The reader gives up first, which closes its end of the pipe.
+            while write.write_all(&chunk).is_ok() {}
+        });
+        let error = read_line_until(read.as_raw_fd(), || false).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+        drop(read);
+        writer.join().unwrap();
+    }
 }

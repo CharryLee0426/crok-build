@@ -294,6 +294,13 @@ final class SyntaxLanguageTests: XCTestCase {
         let edge = "echo $#; echo a#b"
         expect("a#b", in: edge, "sh", nil)
         expect("$#", in: edge, "sh", .variable)
+        // Inside `(( … ))`, `<<` shifts: it opens no here-document that would take the lines after it.
+        for shift in ["(( m = 1 << 3 ))\necho ok", "for (( i = 0; i < 1 << n; i++ )); do\necho ok\ndone", "(( a <<= 2 )) && (( b = (a << 1) ))\necho ok"] {
+            expect("echo", in: shift, "bash", .function)
+        }
+        let document = "(( n = 1 ))\ncat <<EOF\nx\nEOF\necho ok"
+        expect("x", in: document, "bash", .string)
+        expect("echo", in: document, "bash", .function)
     }
 
     func testConsoleSession() {

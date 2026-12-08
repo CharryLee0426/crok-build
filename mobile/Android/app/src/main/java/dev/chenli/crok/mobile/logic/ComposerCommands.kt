@@ -4,7 +4,7 @@ import dev.chenli.crok.mobile.data.EffortChoice
 import dev.chenli.crok.mobile.data.ModelChoice
 import dev.chenli.crok.mobile.data.SlashCommand
 
-/** The phone's own commands, handled on the phone (relay/DESIGN.md §5, "Commands in the composer"). */
+/** The phone's own commands, handled on the phone. */
 enum class LocalCommand(val command: String, val takesArguments: Boolean) {
     /** `/new [prompt]`: a new session in this project. */
     New("new", true),
@@ -56,7 +56,8 @@ object ComposerCommands {
     /**
      * The command list for [draft]: shown when the Menu button opened it on an empty field ([menuOpen]) or while the
      * field holds `/` and the start of a name (`/mo` → `/model`); the phone's commands first, then the session's, a
-     * session command that shares a name with one of the phone's left out. Null: no list.
+     * session command that shares a name with one of the phone's left out, and one the session lists twice (a skill and
+     * a workflow of one name) shown once: a row's name is its key in the list. Null: no list.
      */
     fun suggestions(draft: String, menuOpen: Boolean, local: List<CommandEntry>, session: List<SlashCommand>): List<CommandEntry>? {
         val typed = when {
@@ -66,6 +67,7 @@ object ComposerCommands {
         }
         val localNames = local.mapTo(HashSet()) { it.name }
         val all = local + session.filter { it.name.isNotBlank() && it.name !in localNames }
+            .distinctBy { it.name }
             .map { CommandEntry(it.name, null, it.description, it.hint?.takeIf { hint -> hint.isNotBlank() }) }
         return all.filter { it.name.startsWith(typed, ignoreCase = true) }
     }

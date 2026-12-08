@@ -12,11 +12,43 @@ use serde_json::Value;
 
 use super::transcript::{self, TranscriptEntry};
 
-const MAX_FILE_BYTES: u64 = 32 * 1024 * 1024;
-const MAX_TOTAL_BYTES: u64 = 128 * 1024 * 1024;
-const MAX_ARCHIVE_BYTES: u64 = 256 * 1024 * 1024;
+// Sized for traces of up to MAX_RECORDS records: long sessions record about 400–750 bytes
+// per record, so 500,000 records take roughly 200–375 MiB, much of it in one updates file.
+const MAX_FILE_BYTES: u64 = 256 * MIB;
+const MAX_TOTAL_BYTES: u64 = 512 * MIB;
+const MAX_ARCHIVE_BYTES: u64 = 1024 * MIB;
 const MAX_FILES: usize = 4096;
-const MAX_RECORDS: usize = 100_000;
+const MAX_RECORDS: usize = 500_000;
+const MIB: u64 = 1024 * 1024;
+
+/// `n` with thousands separators, so limits read as "500,000" and not as a run of zeros.
+fn grouped(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, digit) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
+/// A byte limit in the units the messages and the user guide use.
+fn size_label(bytes: u64) -> String {
+    if bytes >= 1024 * MIB && bytes.is_multiple_of(1024 * MIB) {
+        format!("{} GiB", bytes / (1024 * MIB))
+    } else {
+        format!("{} MiB", grouped(bytes / MIB))
+    }
+}
+
+fn too_many_records() -> anyhow::Error {
+    anyhow::anyhow!(
+        "Trace has more than {} records; select a smaller input",
+        grouped(MAX_RECORDS as u64)
+    )
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TraceData {
@@ -141,7 +173,9 @@ impl Input {
     fn accept(&mut self, name: String, reader: impl Read, size: u64) -> Result<()> {
         if size > MAX_FILE_BYTES || self.bytes.saturating_add(size) > MAX_TOTAL_BYTES {
             self.warnings.push(format!(
-                "Skipped {name}: trace input size limit (32 MiB per file, 128 MiB total)."
+                "Skipped {name}: trace input size limit ({} per file, {} total).",
+                size_label(MAX_FILE_BYTES),
+                size_label(MAX_TOTAL_BYTES)
             ));
             return Ok(());
         }
@@ -217,8 +251,12 @@ impl Input {
             if self.entries > MAX_FILES {
                 bail!("Trace archive has more than {MAX_FILES} entries");
             }
-            let mut entry =
-                entry.context("Invalid or oversized trace archive (256 MiB decompressed limit)")?;
+            let mut entry = entry.with_context(|| {
+                format!(
+                    "Invalid or oversized trace archive ({} decompressed limit)",
+                    size_label(MAX_ARCHIVE_BYTES)
+                )
+            })?;
             let path = entry.path()?.into_owned();
             if path
                 .components()
@@ -241,7 +279,10 @@ impl Input {
             }
         }
         if archive.into_inner().limit() == 0 {
-            bail!("Trace archive exceeds 256 MiB decompressed limit");
+            bail!(
+                "Trace archive exceeds {} decompressed limit",
+                size_label(MAX_ARCHIVE_BYTES)
+            );
         }
         Ok(())
     }
@@ -307,7 +348,7 @@ fn build(source: &Path, input: Input) -> Result<TraceData> {
             );
         }
         if saved.events.len() > MAX_RECORDS {
-            bail!("Trace exceeds {MAX_RECORDS} records");
+            return Err(too_many_records());
         }
         if saved.tools.iter().any(|tool| {
             tool.event_indices
@@ -379,7 +420,7 @@ fn build(source: &Path, input: Input) -> Result<TraceData> {
                     continue;
                 }
                 if data.events.len() >= MAX_RECORDS {
-                    bail!("Trace exceeds {MAX_RECORDS} records; select a smaller input");
+                    return Err(too_many_records());
                 }
                 match serde_json::from_str::<Value>(record) {
                     Ok(value) => {
@@ -479,7 +520,7 @@ fn build(source: &Path, input: Input) -> Result<TraceData> {
             });
         }
         if data.events.len() > MAX_RECORDS {
-            bail!("Trace exceeds {MAX_RECORDS} records");
+            return Err(too_many_records());
         }
     }
     finish(&mut data);
@@ -1082,15 +1123,16 @@ fn finish(data: &mut TraceData) {
             }
         }
     }
+    // Counted again now that tool records have their turns, in one pass for every turn.
+    let mut events_in_turn = BTreeMap::<u64, usize>::new();
+    for turn in data.events.iter().filter_map(|event| event.turn) {
+        *events_in_turn.entry(turn).or_default() += 1;
+    }
     for turn in turns.values_mut() {
         turn.duration_ms = time_ms(&turn.ended_at)
             .zip(time_ms(&turn.started_at))
             .and_then(|(end, start)| u64::try_from(end - start).ok());
-        turn.event_count = data
-            .events
-            .iter()
-            .filter(|event| event.turn == Some(turn.number))
-            .count();
+        turn.event_count = events_in_turn.get(&turn.number).copied().unwrap_or(0);
     }
     data.tools = tools.into_values().collect();
     data.tools
@@ -1571,6 +1613,36 @@ mod tests {
                 .warnings
                 .iter()
                 .any(|warning| warning.contains("symlink"))
+        );
+    }
+
+    #[test]
+    fn limits_read_with_separators_and_units() {
+        assert_eq!(grouped(0), "0");
+        assert_eq!(grouped(999), "999");
+        assert_eq!(grouped(1_000), "1,000");
+        assert_eq!(grouped(100_000), "100,000");
+        assert_eq!(grouped(MAX_RECORDS as u64), "500,000");
+        assert_eq!(grouped(1_234_567), "1,234,567");
+        assert_eq!(size_label(MAX_FILE_BYTES), "256 MiB");
+        assert_eq!(size_label(MAX_TOTAL_BYTES), "512 MiB");
+        assert_eq!(size_label(MAX_ARCHIVE_BYTES), "1 GiB");
+    }
+
+    #[test]
+    fn rejects_traces_past_the_record_limit_by_its_readable_size() {
+        let directory = tempfile::tempdir().unwrap();
+        write(directory.path(), "summary.json", "{}");
+        let line = "{\"type\":\"turn_started\"}\n";
+        write(
+            directory.path(),
+            "updates.jsonl",
+            &line.repeat(MAX_RECORDS + 1),
+        );
+        let error = load(directory.path()).unwrap_err().to_string();
+        assert_eq!(
+            error,
+            "Trace has more than 500,000 records; select a smaller input"
         );
     }
 

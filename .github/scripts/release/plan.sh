@@ -40,8 +40,13 @@ if [[ "$GITHUB_EVENT_NAME" == push ]]; then
 fi
 output pr "$pr"
 
-if gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+# Only GitHub's "not found" means the version is not released. Any other failure to ask (the network,
+# the token, a rate limit) stops here, rather than starting an hour of builds for a release that may
+# exist already.
+if answer="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" --jq .tag_name 2>&1)"; then
     skip "Crok $version is released already ($tag). A pull request that bumps VERSION releases the next one."
+elif [[ "$answer" != *"HTTP 404"* ]]; then
+    fail "could not ask GitHub whether $tag is released: $answer"
 fi
 # A tag without a release is what a run that failed after tagging leaves; it may only name this commit.
 tagged="$(remote_tag_commit "$tag")"

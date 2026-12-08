@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Photos and files in prompts (relay/DESIGN.md §5 "Photos and files in prompts", Telegram Web's attach button, media
+ * Photos and files in prompts (Telegram Web's attach button, media
  * bubbles and media viewer): the composer's paperclip and strip, the drop overlay, what a prompt's attachments look
  * like in its bubble, and the full-screen viewer.
  */

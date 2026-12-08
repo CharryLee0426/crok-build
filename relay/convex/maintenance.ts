@@ -11,6 +11,10 @@ const LOGIN_KEEP_MS = 60 * 60 * 1000;
 /** The relay keeps a session's copy this long after it last changed; the session itself stays on the computer. */
 const SESSION_KEEP_MS = 30 * 24 * 60 * 60 * 1000;
 const BATCH = 200;
+/** Transcripts one daily prune drops per person at most; the next day's takes the rest. */
+const PRUNE_PER_USER = 50;
+/** Idle sessions one prune step looks through: most keep nothing here to drop (only listed, or dropped before). */
+const PRUNE_PAGE = 500;
 
 /** Every minute: offline hosts, unanswered commands, old sign-in attempts, finished views. */
 export const sweep = internalMutation({
@@ -56,33 +60,62 @@ export const sweep = internalMutation({
 
 /**
  * Daily: drop the transcripts of sessions nobody has touched for 30 days. The sessions stay listed (the computer lists
- * them anyway); opening one reads its transcript from the computer again.
+ * them anyway); opening one reads its transcript from the computer again. A pinned session keeps its transcript.
+ *
+ * Each person is pruned in a transaction of their own (`pruneUserSessions`), so one account's sessions neither count
+ * against another's limits nor fail its prune. `cutoff` and `cursor` are set by the run itself, for its next page of
+ * people.
  */
 export const pruneOldSessions = internalMutation({
-  args: {},
-  handler: async (ctx) => {
-    const cutoff = Date.now() - SESSION_KEEP_MS;
-    const users = await ctx.db.query("users").collect();
-    for (const user of users) {
-      let pruned = 0;
-      for await (const session of ctx.db
-        .query("sessions")
-        .withIndex("by_user_activity", (q) => q.eq("userId", user._id).lt("lastActivityAt", cutoff))) {
-        if (pruned >= 50) break;
-        if (session.online || session.pinned || session.eventSeq === 0 || session.historyState === "none") continue;
-        await ctx.db.patch(session._id, {
-          historyState: "none",
-          assistantCount: 0,
-          readAssistantCount: 0,
-        });
-        await ctx.scheduler.runAfter(0, internal.maintenance.deleteSessionEvents, {
-          sessionDocId: session._id,
-          throughSeq: session.eventSeq,
-        });
-        // Its photos and files go with the transcript (a computer re-reading it uploads its images again).
-        await ctx.scheduler.runAfter(0, internal.files.deleteSessionFiles, { sessionDocId: session._id });
-        pruned += 1;
-      }
+  args: { cutoff: v.optional(v.number()), cursor: v.optional(v.string()) },
+  handler: async (ctx, args) => {
+    const cutoff = args.cutoff ?? Date.now() - SESSION_KEEP_MS;
+    const users = await ctx.db.query("users").paginate({ cursor: args.cursor ?? null, numItems: BATCH });
+    for (const user of users.page) {
+      await ctx.scheduler.runAfter(0, internal.maintenance.pruneUserSessions, { userId: user._id, cutoff, pruned: 0 });
+    }
+    if (!users.isDone) {
+      await ctx.scheduler.runAfter(0, internal.maintenance.pruneOldSessions, { cutoff, cursor: users.continueCursor });
+    }
+    return null;
+  },
+});
+
+/**
+ * One person's part of the daily prune: their sessions idle since before `cutoff`, a page at a time, until
+ * PRUNE_PER_USER transcripts were dropped (`pruned` counts the earlier pages') or none are left.
+ */
+export const pruneUserSessions = internalMutation({
+  args: { userId: v.id("users"), cutoff: v.number(), pruned: v.number(), cursor: v.optional(v.string()) },
+  handler: async (ctx, { userId, cutoff, pruned, cursor }) => {
+    const idle = await ctx.db
+      .query("sessions")
+      .withIndex("by_user_activity", (q) => q.eq("userId", userId).lt("lastActivityAt", cutoff))
+      .paginate({ cursor: cursor ?? null, numItems: PRUNE_PAGE });
+    let count = pruned;
+    for (const session of idle.page) {
+      if (count >= PRUNE_PER_USER) break;
+      if (session.online || session.pinned || session.eventSeq === 0 || session.historyState === "none") continue;
+      await ctx.db.patch(session._id, {
+        historyState: "none",
+        assistantCount: 0,
+        readAssistantCount: 0,
+      });
+      await ctx.scheduler.runAfter(0, internal.maintenance.deleteSessionEvents, {
+        sessionDocId: session._id,
+        throughSeq: session.eventSeq,
+      });
+      // Its photos and files go with the transcript (a computer re-reading it uploads its images again).
+      await ctx.scheduler.runAfter(0, internal.files.deleteSessionFiles, { sessionDocId: session._id });
+      count += 1;
+    }
+    if (count < PRUNE_PER_USER && !idle.isDone) {
+      await ctx.scheduler.runAfter(0, internal.maintenance.pruneUserSessions, {
+        userId,
+        cutoff,
+        pruned: count,
+        cursor: idle.continueCursor,
+      });
     }
     return null;
   },

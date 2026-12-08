@@ -86,6 +86,7 @@ import dev.chenli.crok.mobile.logic.RelativeTime
 import dev.chenli.crok.mobile.ui.common.CrokIcons
 import dev.chenli.crok.mobile.ui.common.GlassScaffold
 import dev.chenli.crok.mobile.ui.common.connectionText
+import dev.chenli.crok.mobile.ui.common.errorWords
 import dev.chenli.crok.mobile.ui.common.glassBarColors
 import dev.chenli.crok.mobile.ui.common.rememberFormatter
 import dev.chenli.crok.mobile.ui.theme.CrokTheme
@@ -193,7 +194,7 @@ fun O11yContent(pageId: String, ui: O11yUi, actions: O11yActions) {
             state == null && ui.error != null -> if (ui.missing) {
                 O11yEmptyState(stringResource(R.string.o11y_not_set_up_title), stringResource(R.string.o11y_not_served), padding)
             } else {
-                O11yEmptyState(stringResource(R.string.o11y_couldnt_update), ui.error, padding)
+                O11yEmptyState(stringResource(R.string.o11y_couldnt_update), errorWords(ui.error), padding)
             }
             state?.error != null && !ui.refreshing -> O11yEmptyState(stringResource(R.string.o11y_couldnt_update), state.error, padding)
             else -> Column(

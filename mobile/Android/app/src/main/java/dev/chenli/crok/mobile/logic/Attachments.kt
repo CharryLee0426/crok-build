@@ -9,7 +9,7 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * Photos and files in prompts (relay/DESIGN.md §5 "Photos and files in prompts"): the limits, how an image is prepared
+ * Photos and files in prompts: the limits, how an image is prepared
  * before upload, its name, and how sizes and types read. Pure, so the JVM tests cover it.
  */
 object AttachmentRules {

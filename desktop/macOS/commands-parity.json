@@ -1,0 +1,28 @@
+{
+  "_": "Where Crok Desktop's command catalog (Sources/GrokDesktop/DesktopCommands.swift) knowingly differs from the terminal's registry (crates/codegen/xai-grok-pager/src/slash/commands/mod.rs). scripts/check-commands.py fails on any other difference, and on an entry here that no longer describes one.",
+  "renamed": {
+    "quit": {"desktop": "exit", "why": "The desktop's command is /exit with /quit and /q as aliases; the terminal's is /quit with /exit."}
+  },
+  "terminal_only": {
+    "loop": {"why": "A harness command: the shell advertises /loop (xai-grok-shell/src/session/slash_commands.rs) and the desktop adds advertised commands to its menu, so the catalog does not repeat it."},
+    "context-window": {"gap": true, "why": "Not built on the desktop: there is no way to pick the context window there yet."},
+    "good": {"gap": true, "why": "Not built on the desktop: the reply-feedback question is a terminal feature so far."},
+    "not-so-well": {"gap": true, "why": "Not built on the desktop: see /good."},
+    "dont-show-again": {"gap": true, "why": "Not built on the desktop: see /good."}
+  },
+  "desktop_only": {
+    "browser": {"why": "Opens the side panel's browser; the terminal has none."},
+    "changes": {"why": "Opens the side panel's Changes tab; the terminal has no side panel."},
+    "terminal": {"why": "Opens the side panel's terminal; the terminal app is one."},
+    "login": {"why": "Opens Accounts settings; the terminal signs in with `crok login <provider>`."},
+    "subagents": {"why": "Opens the agents panel on running subagents; in the terminal they are in /tasks."},
+    "scroll-debug": {"why": "Hidden shortcut for the scroll HUD; the terminal's is `/debug scroll`."}
+  },
+  "aliases_differ": {
+    "always-approve": {"why": "The desktop lists /yolo, the harness's name for it, so typing it opens the native toggle."},
+    "session-info": {"why": "The desktop lists /status and /info, the harness's names for it."},
+    "help": {"why": "The desktop's palette also answers to /commands and /?."},
+    "mcps": {"why": "The desktop also answers to /mcp."},
+    "quit": {"why": "The desktop's /exit also answers to /q."}
+  }
+}

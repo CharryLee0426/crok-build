@@ -3,7 +3,7 @@
 //! `x.ai/remote/sessions {watch: true}` and `x.ai/remote/sessions_changed`; a session opens here as picking its
 //! `relay:` row in `/resume` does, and `n` starts one in a project after asking for the model and thinking level
 //! (`x.ai/remote/models`, then `x.ai/remote/new_session`); `r` asks every online computer to list its sessions again
-//! (`x.ai/remote/refresh`). relay/DESIGN.md §5, "the Remote panel".
+//! (`x.ai/remote/refresh`).
 //!
 //! The panel asks for work through [`Request`]s; the app runs each off the UI thread with [`run`] and hands the
 //! [`Response`] back to the panel, which drops any it no longer wants.

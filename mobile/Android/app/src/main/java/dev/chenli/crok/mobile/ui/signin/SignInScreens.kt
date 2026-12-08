@@ -56,6 +56,7 @@ import dev.chenli.crok.mobile.auth.PendingSignIn
 import dev.chenli.crok.mobile.auth.SignInError
 import dev.chenli.crok.mobile.logic.RelativeTime
 import dev.chenli.crok.mobile.ui.common.CrokIcons
+import dev.chenli.crok.mobile.ui.common.errorWords
 import dev.chenli.crok.mobile.ui.theme.CrokTheme
 import dev.chenli.crok.mobile.ui.theme.Mono
 import kotlinx.coroutines.delay
@@ -95,7 +96,9 @@ fun signInErrorText(error: SignInError): String = when (error) {
     SignInError.Revoked -> stringResource(R.string.signin_error_revoked)
     SignInError.NotConfigured -> stringResource(R.string.signin_error_not_configured)
     SignInError.RelayChanged -> stringResource(R.string.signin_error_relay_changed)
-    is SignInError.Other -> stringResource(R.string.error_generic, error.message)
+    SignInError.NoRelay -> stringResource(R.string.signin_error_no_relay)
+    SignInError.NoToken -> stringResource(R.string.signin_error_no_token)
+    is SignInError.Other -> stringResource(R.string.error_generic, errorWords(error.message))
 }
 
 @Composable

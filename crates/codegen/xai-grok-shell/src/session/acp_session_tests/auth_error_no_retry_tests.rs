@@ -1533,6 +1533,10 @@ async fn set_session_model_invalidates_byok_memo_for_same_model_id() {
                 .map(|c| c.model)
                 .unwrap_or_default();
 
+            // The entry from before the switch carries a provider of its own, so it can be told
+            // from one computed after it.
+            let stale_dir = tempfile::tempdir().unwrap();
+            let stale = counting_provider("stale-before-switch", stale_dir.path());
             actor
                 .model_auth_memo
                 .replace(Some(crate::session::acp_session::ModelAuthMemo {
@@ -1541,7 +1545,7 @@ async fn set_session_model_invalidates_byok_memo_for_same_model_id() {
                         byok: ModelByok::NotByok,
                         auth_scheme: Default::default(),
                     },
-                    provider: None,
+                    provider: Some(stale.clone()),
                 }));
 
             // Switch to the same model_id, now a per-model BYOK model on a third-party endpoint
@@ -1566,10 +1570,16 @@ async fn set_session_model_invalidates_byok_memo_for_same_model_id() {
                 .expect("model switch stores sampling config");
             assert_eq!(stored.max_retries, Some(expected_max_retries));
             assert_eq!(stored.rate_limit_retry_threshold, Some(4));
+            // The switch reads the config again itself, for the session's title writer, so the
+            // memo may be filled by now; what it must never hold is the entry from before.
             assert!(
-                actor.model_auth_memo.borrow().is_none(),
-                "a model switch must invalidate the per-model BYOK memo so the next \
-                 reconstruct recomputes under the current config"
+                actor
+                    .model_auth_memo
+                    .borrow()
+                    .as_ref()
+                    .is_none_or(|memo| memo.provider.as_ref() != Some(&stale)),
+                "a model switch must invalidate the per-model BYOK memo so every later \
+                 reconstruct computes under the current config"
             );
             let reconstructed = actor.reconstruct_full_config().await;
             assert_eq!(reconstructed.max_retries, Some(expected_max_retries));

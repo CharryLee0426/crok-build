@@ -326,6 +326,29 @@ final class SideChatTests: XCTestCase {
         XCTAssertTrue(pane.clearButton.isHidden)
     }
 
+    /// Retry stays on screen while another question is being answered. Pressing it then must
+    /// not drop the failed exchange: nothing can be asked until the answer arrives.
+    func testRetryKeepsTheFailedExchangeWhileAnotherQuestionIsAnswered() async throws {
+        let question = SideChatMessage(role: .question, text: "Why is the build slow?")
+        let failure = SideChatMessage(role: .failure, text: "Crok did not respond to x.ai/btw in time.")
+        var task = Conversation(projectID: UUID(), title: "Build")
+        task.sideChat = [question, failure]
+        let (store, pane) = makePane([task])
+        let model = store.features.sideChat
+        XCTAssertTrue(model.ask("And the tests?", in: task.id))
+        show(task.id, in: pane)
+        let row = try XCTUnwrap(pane.list.rowView(for: failure.id) as? SideChatFailureRow)
+        XCTAssertTrue(row.retryButton.accessibilityPerformPress())
+        XCTAssertEqual(model.thread(task.id).map(\.text), [question.text, failure.text, "And the tests?"])
+        XCTAssertEqual(store.task(task.id)?.sideChat?.first, question)
+
+        try await eventually { !model.pending.contains(task.id) }
+        model.retry(failure, in: task.id)
+        XCTAssertEqual(model.thread(task.id).last?.text, question.text, "once the answer is in, the retry asks")
+        XCTAssertFalse(model.thread(task.id).contains(failure))
+        try await eventually { !model.pending.contains(task.id) }
+    }
+
     func testEachTaskKeepsItsOwnDraft() throws {
         let tasks = [Conversation(projectID: UUID(), title: "Parser"), Conversation(projectID: UUID(), title: "Lexer")]
         let (store, pane) = makePane(tasks)

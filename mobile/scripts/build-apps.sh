@@ -14,6 +14,10 @@
 #   README.txt                     what is there, from which commit, and how to install it (README-builds.txt when
 #                                  README.txt holds notes this script did not write)
 #
+# Both apps carry the repository's VERSION (2.1.1) as their version, and a build number made from it
+# (20101: major, then minor and patch as two digits each), so a phone shows which release it runs and a
+# newer release installs over an older one.
+#
 # Options: --ios-only, --android-only, --ios-device. Builds happen under target/mobile/ in the repository.
 set -euo pipefail
 
@@ -50,19 +54,31 @@ setting() { sed -n "s/^$1=//p" "$env_file" | tail -n 1; }
 convex_url="$(setting CONVEX_URL)"
 web_url="$(setting WEB_URL)"
 [[ -n "$convex_url" ]] || fail "$env_file sets no CONVEX_URL"
+app_version="$(tr -d '[:space:]' < "$repo/VERSION")"
+[[ "$app_version" =~ ^([0-9]+)\.([0-9]{1,2})\.([0-9]{1,2})$ ]] \
+    || fail "VERSION says \"$app_version\"; the apps need MAJOR.MINOR.PATCH with minor and patch below 100"
+app_build=$(( 10#${BASH_REMATCH[1]} * 10000 + 10#${BASH_REMATCH[2]} * 100 + 10#${BASH_REMATCH[3]} ))
 out="${OUT:-$HOME/Desktop/Crok mobile e2e builds}"
 build_root="$repo/target/mobile/$env_name"
 commit="$(git -C "$repo" rev-parse --short HEAD)"
 dirty=""
 if [[ -n "$(git -C "$repo" status --porcelain -- mobile relay/environments)" ]]; then dirty=" + uncommitted changes"; fi
 mkdir -p "$out" "$build_root"
-say "Phone apps for the $env_name relay ($convex_url) from $commit$dirty → $out (*-$suffix)"
+say "Phone apps $app_version ($app_build) for the $env_name relay ($convex_url) from $commit$dirty → $out (*-$suffix)"
+
+# Fails unless the built iOS app carries this version and build number.
+check_ios_version() {
+    local built
+    built="$(/usr/bin/plutil -extract CFBundleShortVersionString raw "$1/Info.plist") ($(/usr/bin/plutil -extract CFBundleVersion raw "$1/Info.plist"))"
+    [[ "$built" == "$app_version ($app_build)" ]] || fail "the iOS app says it is $built, not $app_version ($app_build)"
+}
 
 if [[ "$ios" == 1 ]]; then
     say "iOS $ios_config (Simulator)"
     # Xcode's own builds read the xcconfig; say so when it disagrees with the environment file.
     xcconfig="$repo/mobile/iOS/Config/$ios_config.xcconfig"
     # xcconfig files write `//` as `/$()/`, since `//` starts a comment there.
+    # shellcheck disable=SC2016  # the literal text of the xcconfig file, not an expansion
     xcconfig_slashes='/$()/'
     if ! grep -qxF "CROK_RELAY_URL = ${convex_url/\/\//$xcconfig_slashes}" "$xcconfig"; then
         printf 'note: %s does not name %s; this build passes it on the command line\n' "${xcconfig#"$repo/"}" "$convex_url"
@@ -70,11 +86,13 @@ if [[ "$ios" == 1 ]]; then
     log="$build_root/ios-build.log"
     xcodebuild build -project "$repo/mobile/iOS/Crok.xcodeproj" -scheme Crok -configuration "$ios_config" \
         -destination 'generic/platform=iOS Simulator' -derivedDataPath "$build_root/ios" \
-        ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CROK_RELAY_URL="$convex_url" > "$log" 2>&1 \
+        ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CROK_RELAY_URL="$convex_url" \
+        MARKETING_VERSION="$app_version" CURRENT_PROJECT_VERSION="$app_build" > "$log" 2>&1 \
         || { grep -E 'error:|BUILD FAILED' "$log" | tail -n 20 >&2; fail "the iOS build failed (log: $log)"; }
     app="$build_root/ios/Build/Products/$ios_config-iphonesimulator/Crok.app"
     built_url="$(/usr/bin/plutil -extract CrokRelayURL raw "$app/Info.plist")"
     [[ "$built_url" == "$convex_url" ]] || fail "the iOS app was built for $built_url, not $convex_url"
+    check_ios_version "$app"
     rm -rf "$out/Crok-iOS-$suffix.app"
     ditto "$app" "$out/Crok-iOS-$suffix.app"
     printf 'Crok-iOS-%s.app signs in to %s\n' "$suffix" "$built_url"
@@ -84,11 +102,13 @@ if [[ "$ios" == 1 ]]; then
         log="$build_root/ios-device-build.log"
         xcodebuild build -project "$repo/mobile/iOS/Crok.xcodeproj" -scheme Crok -configuration "$ios_config" \
             -destination 'generic/platform=iOS' -derivedDataPath "$build_root/ios-device" \
-            CODE_SIGNING_ALLOWED=NO CROK_RELAY_URL="$convex_url" > "$log" 2>&1 \
+            CODE_SIGNING_ALLOWED=NO CROK_RELAY_URL="$convex_url" \
+            MARKETING_VERSION="$app_version" CURRENT_PROJECT_VERSION="$app_build" > "$log" 2>&1 \
             || { grep -E 'error:|BUILD FAILED' "$log" | tail -n 20 >&2; fail "the iOS device build failed (log: $log)"; }
         app="$build_root/ios-device/Build/Products/$ios_config-iphoneos/Crok.app"
         built_url="$(/usr/bin/plutil -extract CrokRelayURL raw "$app/Info.plist")"
         [[ "$built_url" == "$convex_url" ]] || fail "the iOS device app was built for $built_url, not $convex_url"
+        check_ios_version "$app"
         # An .ipa is a zip of Payload/<name>.app.
         payload="$build_root/ios-ipa"
         rm -rf "$payload" "$out/Crok-iOS-$suffix-unsigned.ipa"
@@ -108,13 +128,24 @@ if [[ "$android" == 1 ]]; then
     if [[ -z "${ANDROID_HOME:-}" && -d "$HOME/Library/Android/sdk" ]]; then export ANDROID_HOME="$HOME/Library/Android/sdk"; fi
     task=":app:assemble$(tr '[:lower:]' '[:upper:]' <<<"${android_type:0:1}")${android_type:1}"
     log="$build_root/android-build.log"
-    (cd "$repo/mobile/Android" && ./gradlew "$task" -PcrokRelayEnv="$env_name" > "$log" 2>&1) \
+    (cd "$repo/mobile/Android" && ./gradlew "$task" -PcrokRelayEnv="$env_name" \
+        -PcrokVersionName="$app_version" -PcrokVersionCode="$app_build" > "$log" 2>&1) \
         || { grep -E 'error|FAILED|What went wrong' -A3 "$log" | tail -n 30 >&2; fail "the Android build failed (log: $log)"; }
     apk="$repo/mobile/Android/app/build/outputs/apk/$android_type/app-$android_type.apk"
     [[ -f "$apk" ]] || fail "no APK at $apk"
     # Count rather than -q: grep -q stops at the first match and unzip's SIGPIPE would fail the pipeline.
     matches="$(unzip -p "$apk" 'classes*.dex' | LC_ALL=C grep -a -c -F "$convex_url" || true)"
     [[ "${matches:-0}" -gt 0 ]] || fail "the Android APK does not name $convex_url"
+    # The version, read back from the APK where the SDK's aapt2 is at hand.
+    aapt2="$(printf '%s\n' "${ANDROID_HOME:-}"/build-tools/*/aapt2 | sort -V | tail -n 1)"
+    if [[ -x "$aapt2" ]]; then
+        # The first line names the package and its version. Cut here, not with `| head`: aapt2 would
+        # die of SIGPIPE and fail the pipeline.
+        badging="$("$aapt2" dump badging "$apk")"
+        badging="${badging%%$'\n'*}"
+        [[ "$badging" == *"versionCode='$app_build'"* && "$badging" == *"versionName='$app_version'"* ]] \
+            || fail "the Android APK is not $app_version ($app_build): $badging"
+    fi
     cp -f "$apk" "$out/crok-android-$suffix.apk"
     printf 'crok-android-%s.apk signs in to %s\n' "$suffix" "$convex_url"
 fi
@@ -161,4 +192,8 @@ see the test builds (crok-test, Crok Desktop Test). The web app of the same rela
 TEXT
 } > "$readme"
 
-say "Done: $(ls "$out" | grep -E -- "^(Crok-iOS|crok-android)-$suffix(-unsigned)?\\.(app|ipa|apk)$" | tr '\n' ' ')in $out"
+built=""
+for product in "$out/Crok-iOS-$suffix.app" "$out/Crok-iOS-$suffix-unsigned.ipa" "$out/crok-android-$suffix.apk"; do
+    if [[ -e "$product" ]]; then built+="${product##*/} "; fi
+done
+say "Done: ${built}in $out"

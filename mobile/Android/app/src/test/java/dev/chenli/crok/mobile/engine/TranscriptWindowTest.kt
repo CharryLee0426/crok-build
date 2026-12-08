@@ -22,7 +22,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The transcript window over `sessions:transcript` (relay/DESIGN.md §3 "Loading long transcripts"), against a relay
+ * The transcript window over `sessions:transcript`, against a relay
  * that answers like the real one: opening on the newest items, the live end, splitting it, older parts, and starting
  * over after a burst or a replaced transcript. The same cases as the iOS app's TranscriptWindowTests.
  */
@@ -95,6 +95,23 @@ class TranscriptWindowTest {
             window.ranges,
         )
         assertEquals("every item still shows", (1L..85L).toList(), window.seqs)
+    }
+
+    @Test
+    fun aSplitOfTheLiveEndKeepsTheOlderItemsReachable() = windowTest {
+        add(100)
+        val window = window() // 61…100 loaded, 1…60 still on the relay
+        add(45) // 85 in the live end: it splits
+        advanceUntilIdle()
+        assertEquals(
+            listOf(TranscriptRange(afterSeq = 105, limit = 200), TranscriptRange(afterSeq = 60, throughSeq = 105, limit = 200)),
+            window.ranges,
+        )
+        assertFalse("the part split off does not say where the session begins", window.state.value.historyComplete)
+        window.loadMore()
+        advanceUntilIdle()
+        assertEquals((1L..145L).toList(), window.seqs)
+        assertTrue(window.state.value.historyComplete)
     }
 
     @Test

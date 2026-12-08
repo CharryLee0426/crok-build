@@ -1,5 +1,4 @@
-//! Sessions on the person's other computers, opened in this crok as if they ran here (`relay/DESIGN.md` §4,
-//! "Sessions on other computers").
+//! Sessions on the person's other computers, opened in this crok as if they ran here.
 //!
 //! A front end (the TUI, a Crok Desktop task) names such a session `relay:<sessionDocId>`, and
 //! [`super::ObservedAgent`] hands every call for it here instead of to the agent:
@@ -894,9 +893,16 @@ impl Viewer {
     /// `x.ai/session/usage` for a session of another computer: the totals its computer last reported.
     pub(crate) async fn usage(&self, acp_id: &str) -> acp::Result<Value> {
         let doc = doc_id(acp_id).ok_or_else(|| error("Not a session of another computer."))?;
-        let detail = match self.views.borrow().get(doc) {
-            Some(view) if !view.detail.is_null() => view.detail.clone(),
-            _ => {
+        // Read before asking the relay: the open sessions change while this call waits for its answer.
+        let known = self
+            .views
+            .borrow()
+            .get(doc)
+            .map(|view| view.detail.clone())
+            .filter(|detail| !detail.is_null());
+        let detail = match known {
+            Some(detail) => detail,
+            None => {
                 self.call(
                     CallKind::Query,
                     "sessions:get",
@@ -921,7 +927,7 @@ impl Viewer {
             "apiDurationMs": 0,
         });
         if let Some(cost) = cost {
-            totals["costUsdTicks"] = json!(cost * 10_000_000_000.0);
+            set(&mut totals, "costUsdTicks", json!(cost * 10_000_000_000.0));
         }
         Ok(json!({ "usage": totals }))
     }
@@ -1373,7 +1379,7 @@ impl Viewer {
             .get("outputTokensPerSecond")
             .filter(|rate| rate.is_number())
         {
-            update["tokensPerSecond"] = rate.clone();
+            set(&mut update, "tokensPerSecond", rate.clone());
         }
         self.ext_notify(
             "x.ai/session_notification",
@@ -1733,6 +1739,17 @@ impl Viewer {
                 self.notify(&acp_id, update, prompt_id.as_deref(), replay)
             })
             .collect()
+    }
+
+    /// The link is connected again. A watch sent while it was not was refused (the link leaves no call waiting for the
+    /// connection), so the open sessions are watched again at the next tick rather than a minute after the last try.
+    pub(crate) fn watch_again(&self) {
+        let Some(due) = Instant::now().checked_sub(WATCH_EVERY) else {
+            return;
+        };
+        for view in self.views.borrow_mut().values_mut() {
+            view.last_watch = due;
+        }
     }
 
     /// Every 250 ms from the bridge: keep watching open sessions, let finished prompts return, drop an unused list.
@@ -2189,6 +2206,56 @@ mod tests {
         assert_eq!(here[0]["projectPath"], "/w");
         assert_eq!(here[0]["running"], true);
         assert_eq!(here[0]["startedFrom"]["name"], "iPhone");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn asking_the_relay_for_usage_leaves_the_open_sessions_free() {
+        let viewer = Viewer::new();
+        let (link, mut sent) = mpsc::unbounded_channel();
+        viewer.set_link(Some(link), None);
+        let mut asking = std::pin::pin!(viewer.usage("relay:doc"));
+        assert!(futures::poll!(asking.as_mut()).is_pending());
+        // The relay's answers and the front end's other calls change the open sessions while this one waits.
+        assert!(viewer.views.try_borrow_mut().is_ok());
+        let Some(ToRelay::Call { path, reply, .. }) = sent.recv().await else {
+            panic!("the relay is asked");
+        };
+        assert_eq!(path, "sessions:get");
+        let detail =
+            json!({ "usage": { "inputTokens": 1_200.0, "outputTokens": 300.0, "costUsd": 0.5 } });
+        assert!(reply.send(Ok(detail)).is_ok());
+        let usage = asking.await.expect("usage");
+        assert_eq!(usage["usage"]["totalTokens"], 1_500.0);
+        assert_eq!(usage["usage"]["costUsdTicks"], 5_000_000_000.0);
+    }
+
+    #[test]
+    fn open_sessions_are_watched_again_as_soon_as_the_link_is_back() {
+        let viewer = Viewer::new();
+        let (link, mut sent) = mpsc::unbounded_channel();
+        viewer.set_link(Some(link), None);
+        let view = View {
+            acp_id: "relay:doc".into(),
+            feeds: Vec::new(),
+            detail: Value::Null,
+            seen: HashMap::new(),
+            by_content: HashMap::new(),
+            turn_prompt: None,
+            turn_foreign: false,
+            mine: HashMap::new(),
+            asked: None,
+            last_watch: Instant::now(),
+            models: None,
+        };
+        viewer.views.borrow_mut().insert("doc".into(), view);
+        viewer.tick();
+        assert!(sent.try_recv().is_err(), "watched a moment ago");
+        viewer.watch_again();
+        viewer.tick();
+        let Ok(ToRelay::Call { path, .. }) = sent.try_recv() else {
+            panic!("the session is watched again");
+        };
+        assert_eq!(path, "sessions:watch");
     }
 
     #[test]

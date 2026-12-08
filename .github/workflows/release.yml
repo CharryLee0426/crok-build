@@ -4,7 +4,7 @@
 # Français and Deutsch (release/notes/v<version>/).
 #
 # Before anything is published, the eval smoke suite runs the release crok over fixture repositories
-# and stops the release on a regression against evals/baselines/smoke.json (evals/README.md).
+# and stops the release on a regression against evals/baselines/smoke.json.
 #
 # A merge that leaves VERSION at a released number makes no release. Every build is signed and checked
 # the way release/publish.sh does it on a Mac, and SHA256SUMS.txt over all the files is signed with the
@@ -234,6 +234,14 @@ jobs:
           OPENROUTER_API_KEY: ${{ secrets.CROK_EVAL_OPENROUTER_API_KEY }}
           CROK_EVAL_MODEL: ${{ vars.CROK_EVAL_MODEL }}
         run: .github/scripts/release/eval-gate.sh "$RUNNER_TEMP/tui"
+
+      # The folder below holds every trial's transcript. Should one hold the key, the job fails and
+      # nothing is uploaded.
+      - name: Keep the provider key out of the artifact
+        if: always()
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.CROK_EVAL_OPENROUTER_API_KEY }}
+        run: .github/scripts/release/eval-artifact-check.sh target/evals/release
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

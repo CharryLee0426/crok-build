@@ -70,7 +70,7 @@ import dev.chenli.crok.mobile.ui.common.GlassShapes
 import dev.chenli.crok.mobile.ui.theme.CrokTheme
 
 /**
- * The agent's questions the session waits on (relay/DESIGN.md §6): each question with its choices (radio rows for one
+ * The agent's questions the session waits on: each question with its choices (radio rows for one
  * pick, checkbox rows for several, a choice's description under its label) and an "Other answer…" field for the
  * person's own words, then Skip and Send. Any device may answer; the first answer counts. The questions scroll inside
  * the card once they are taller than about half the room left above the keyboard, so the card never pushes the

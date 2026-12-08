@@ -143,7 +143,7 @@ export const questionAnswer = v.object({
 });
 
 /**
- * A photo or file sent with a prompt (relay/DESIGN.md §2, "Photos and files"). `storageId` is the upload in the relay's
+ * A photo or file sent with a prompt. `storageId` is the upload in the relay's
  * file storage (`files`); unset for a file that exists only on the computer (attached there, shown by name). `thumbId`
  * is a small JPEG of an image, for previews. `kind: "image"` only for PNG, JPEG, GIF and WebP, which models read.
  */
@@ -312,6 +312,8 @@ export default defineSchema({
     .index("by_user_activity", ["userId", "lastActivityAt"])
     .index("by_user_session", ["userId", "sessionId"])
     .index("by_host", ["hostId"])
+    /** The sessions a host runs now (`bridge:inbox`), without reading the many it only listed from disk. */
+    .index("by_host_online", ["hostId", "online"])
     .index("by_device", ["deviceId"]),
 
   /**
@@ -440,7 +442,7 @@ export default defineSchema({
   }).index("by_device", ["deviceId"]),
 
   /**
-   * The phones' o11y pages as last built from the owner's Grafana stack (relay/DESIGN.md §3 "o11y"), one row per
+   * The phones' o11y pages as last built from the owner's Grafana stack, one row per
    * `page|range|lang`. `refreshingSince` is set while `o11y:refresh` builds it; `error` is the last build's failure
    * (the older page stays).
    */

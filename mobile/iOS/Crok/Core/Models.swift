@@ -1,6 +1,6 @@
 import Foundation
 
-// The relay's data as the Convex functions return it (relay/convex/*.ts, relay/DESIGN.md §3).
+// The relay's data as the Convex functions return it (relay/convex/*.ts).
 // Ids are strings; every number is a JSON float64, so numbers decode as Double and are turned into Int where shown.
 
 typealias DocID = String
@@ -326,7 +326,7 @@ struct TranscriptEvent: Codable, Identifiable, Hashable, Sendable {
     var commandId: DocID?
     /// For a remote prompt: who sent it (a device name, or "Web").
     var fromLabel: String?
-    /// For a prompt: the photos and files sent with it, in order (relay/DESIGN.md §2 "Photos and files").
+    /// For a prompt: the photos and files sent with it, in order.
     var attachments: [Attachment]? = nil
     var at: Double
 

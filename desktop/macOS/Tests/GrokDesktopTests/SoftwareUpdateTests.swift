@@ -4,7 +4,7 @@ import XCTest
 /// Check for Updates: the `crok upgrade --json` events and the sheet's phases, with a fake helper.
 @MainActor
 final class SoftwareUpdateTests: XCTestCase {
-    private static let checkLine = ###"{"event":"check","current":"1.4.0","latest":"1.5.0","tag":"desktop-v1.5.0","page":"https://github.com/CharryLee0426/crok-build/releases/tag/desktop-v1.5.0","notes":"## Crok Desktop 1.5.0\n\nCheck for Updates.\n\n<details><summary>简体中文</summary>…</details>","updateAvailable":true,"target":"app","targetPath":"/Applications/Crok Desktop.app","asset":"Crok-Desktop-1.5.0-arm64-macOS26-SDK.dmg","sdk":"26.0","image":26,"unavailable":null}"###
+    nonisolated private static let checkLine = ###"{"event":"check","current":"1.4.0","latest":"1.5.0","tag":"desktop-v1.5.0","page":"https://github.com/CharryLee0426/crok-build/releases/tag/desktop-v1.5.0","notes":"## Crok Desktop 1.5.0\n\nCheck for Updates.\n\n<details><summary>简体中文</summary>…</details>","updateAvailable":true,"target":"app","targetPath":"/Applications/Crok Desktop.app","asset":"Crok-Desktop-1.5.0-arm64-macOS26-SDK.dmg","sdk":"26.0","image":26,"unavailable":null}"###
 
     private func helper(executable: String? = "/tmp/crok",
                         run: @escaping @Sendable ([String]) async throws -> SoftwareUpdateHelper.Result = { _ in SoftwareUpdateHelper.Result(status: 0, lines: [], stderr: "") },
@@ -114,11 +114,13 @@ final class SoftwareUpdateTests: XCTestCase {
         let seen = Recorder()
         let stopped = Recorder()
         var deliver: ((String) -> Void)?
+        var exit: ((Int32, String) -> Void)?
         let model = SoftwareUpdateModel(helper: helper(run: { _ in
             SoftwareUpdateHelper.Result(status: 0, lines: [Self.checkLine], stderr: "")
-        }, stream: { arguments, onLine, _ in
+        }, stream: { arguments, onLine, onExit in
             seen.record(arguments)
             deliver = onLine
+            exit = onExit
             return { stopped.record(["stop"]) }
         }), currentVersion: "1.4.0")
         let quits = Recorder()
@@ -154,7 +156,15 @@ final class SoftwareUpdateTests: XCTestCase {
         model.cancel()
         XCTAssertEqual(stopped.calls, [["stop"]])
         guard case .available = model.phase else { return XCTFail("\(model.phase)") }
-        _ = deliver
+
+        // The stopped helper still says why it ended and exits with the signal's status. Neither
+        // is a failed update: the sheet stays on the update it can install.
+        deliver?(#"{"event":"error","message":"the install was cancelled"}"#)
+        exit?(15, "")
+        await Task.yield()
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        guard case .available = model.phase else { return XCTFail("\(model.phase)") }
+        XCTAssertTrue(model.canInstall)
     }
 
     func testInstallFailureFromTheHelper() async {

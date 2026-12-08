@@ -8,7 +8,7 @@ import { PAGES, buildPage, normalize } from "./lib/o11y/pages";
 import { message } from "./lib/o11y/read";
 
 /**
- * The phones' o11y tab (relay/DESIGN.md §3 "o11y"): pages built from the relay owner's Grafana stack, kept in
+ * The phones' o11y tab: pages built from the relay owner's Grafana stack, kept in
  * `o11yPages` and read only by the accounts `O11Y_VIEWERS` names.
  */
 

@@ -1355,7 +1355,8 @@ impl AppView {
     }
     /// Voice billed outside the xAI subscription (an API key, or OpenRouter transcription) is not subject to a remote-only kill switch.
     pub(crate) fn voice_overrides_remote_gate(&self) -> bool {
-        self.is_api_key_auth || self.voice_config.provider == xai_grok_voice::VoiceProvider::OpenRouter
+        self.is_api_key_auth
+            || self.voice_config.provider == xai_grok_voice::VoiceProvider::OpenRouter
     }
     /// Force voice on for API-key or OpenRouter voice sessions when only a remote rule left it off.
     /// Requirement / env / config pins still win.

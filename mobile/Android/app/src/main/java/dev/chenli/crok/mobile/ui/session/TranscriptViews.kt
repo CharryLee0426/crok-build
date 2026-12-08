@@ -52,6 +52,7 @@ import dev.chenli.crok.mobile.logic.TranscriptItem
 import dev.chenli.crok.mobile.ui.common.CrokIcons
 import dev.chenli.crok.mobile.ui.common.Pill
 import dev.chenli.crok.mobile.ui.common.ServicePill
+import dev.chenli.crok.mobile.ui.common.errorWords
 import dev.chenli.crok.mobile.ui.common.rememberFormatter
 import dev.chenli.crok.mobile.ui.theme.CrokTheme
 import dev.chenli.crok.mobile.ui.theme.SessionTheme
@@ -221,7 +222,7 @@ private fun UserBubble(item: TranscriptItem.User, actions: TranscriptActions, co
         }
         if (failed && item.error != null) {
             Text(
-                stringResource(R.string.prompt_not_sent, item.error),
+                stringResource(R.string.prompt_not_sent, errorWords(item.error)),
                 color = colors.danger,
                 fontSize = 12.sp,
                 modifier = Modifier.padding(top = 2.dp, end = 4.dp),

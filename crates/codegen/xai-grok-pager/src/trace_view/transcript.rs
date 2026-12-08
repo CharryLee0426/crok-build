@@ -6,14 +6,14 @@
 //! Entries join those streams by turn number, model-call order, and tool-call ID.
 //! An entry that cannot be joined stays untimed rather than receiving a guess.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::data::{
-    Encryption, TraceData, TraceEvent, number, payload, string, text_content, time_ms,
+    Encryption, TraceData, TraceEvent, TraceTool, number, payload, string, text_content, time_ms,
 };
 
 /// Timeline lane of a transcript entry.
@@ -164,6 +164,8 @@ struct Timing {
     tools: HashMap<String, ToolTiming>,
     /// Non-prompt user messages (shell commands, for example), in order.
     user_messages: VecDeque<i64>,
+    /// Every model call as (start, turn, place among the turn's calls), ordered by start.
+    by_start: Vec<(i64, Option<u64>, usize)>,
 }
 
 impl Timing {
@@ -276,6 +278,18 @@ impl Timing {
                 _ => {}
             }
         }
+        timing.by_start = timing
+            .calls
+            .iter()
+            .flat_map(|(turn, calls)| {
+                calls
+                    .iter()
+                    .enumerate()
+                    .map(move |(index, call)| (call.start, *turn, index))
+            })
+            .collect();
+        // Stable: calls that started together keep the order they are stored in.
+        timing.by_start.sort_by_key(|&(start, _, _)| start);
         timing
     }
 
@@ -304,13 +318,14 @@ impl Timing {
         calls.get(index).cloned()
     }
 
-    /// The latest model call that started before `time`.
+    /// The latest model call that started before `time`; of several that started together, the
+    /// last stored. Asked for every streamed chunk, so it is a search, not a pass over all calls.
     fn call_before(&self, time: i64) -> Option<&ModelCall> {
-        self.calls
-            .values()
-            .flatten()
-            .filter(|call| call.start <= time)
-            .max_by_key(|call| call.start)
+        let later = self
+            .by_start
+            .partition_point(|&(start, _, _)| start <= time);
+        let &(_, turn, index) = self.by_start.get(later.checked_sub(1)?)?;
+        self.calls.get(&turn)?.get(index)
     }
 }
 
@@ -429,6 +444,8 @@ struct Builder<'a> {
     pending_reasoning: Vec<usize>,
     pending_users: Vec<usize>,
     tools: HashMap<String, usize>,
+    /// The first recorded tool of each call ID.
+    recorded_tools: HashMap<&'a str, &'a TraceTool>,
 }
 
 enum UserBoundary {
@@ -442,6 +459,10 @@ enum UserBoundary {
 
 impl<'a> Builder<'a> {
     fn new(data: &'a TraceData, timing: Timing) -> Self {
+        let mut recorded_tools = HashMap::new();
+        for tool in &data.tools {
+            recorded_tools.entry(tool.id.as_str()).or_insert(tool);
+        }
         Self {
             data,
             timing,
@@ -452,6 +473,7 @@ impl<'a> Builder<'a> {
             pending_reasoning: vec![],
             pending_users: vec![],
             tools: HashMap::new(),
+            recorded_tools,
         }
     }
 
@@ -610,7 +632,7 @@ impl<'a> Builder<'a> {
         let Some(id) = event.tool_call_id.clone() else {
             return;
         };
-        let tool = self.data.tools.iter().find(|tool| tool.id == id);
+        let tool = self.recorded_tools.get(id.as_str()).copied();
         let title = tool.map_or_else(|| event.title.clone(), |tool| tool.name.clone());
         let summary = tool
             .and_then(|tool| tool.input.as_ref())
@@ -714,26 +736,31 @@ impl<'a> Builder<'a> {
             };
             let text = super::data::reasoning_text(payload(&event.raw));
             let found = if reasoning_is_readable(&text) {
-                (cursor..self.entries.len()).find(|&index| {
-                    let entry = &self.entries[index];
-                    entry.kind == EntryKind::Reasoning
-                        && same_turn(entry)
-                        && same_text(&entry.text, &text)
-                })
-            } else {
-                let reply = chat[position + 1..]
+                self.entries
                     .iter()
+                    .enumerate()
+                    .skip(cursor)
+                    .find(|(_, entry)| {
+                        entry.kind == EntryKind::Reasoning
+                            && same_turn(entry)
+                            && same_text(&entry.text, &text)
+                    })
+                    .map(|(index, _)| index)
+            } else {
+                let reply = chat
+                    .iter()
+                    .skip(position + 1)
                     .take_while(|next| next.kind != "reasoning" && next.kind != "user")
                     .find(|next| next.kind == "assistant");
                 reply
                     .and_then(|reply| self.reply_entry(reply, cursor))
-                    .filter(|&anchor| same_turn(&self.entries[anchor]))
+                    .filter(|&anchor| self.entries.get(anchor).is_some_and(same_turn))
                     .map(|anchor| {
                         let previous = anchor.checked_sub(1).filter(|&index| {
-                            let entry = &self.entries[index];
                             index >= cursor
-                                && entry.kind == EntryKind::Reasoning
-                                && same_turn(entry)
+                                && self.entries.get(index).is_some_and(|entry| {
+                                    entry.kind == EntryKind::Reasoning && same_turn(entry)
+                                })
                         });
                         previous.unwrap_or_else(|| self.insert_sealed_reasoning(anchor, event))
                     })
@@ -761,22 +788,26 @@ impl<'a> Builder<'a> {
             .flatten()
             .filter_map(|call| string(call, &["id", "call_id"]))
             .collect();
-        (from..self.entries.len()).find(|&index| {
-            let entry = &self.entries[index];
-            match entry.kind {
+        self.entries
+            .iter()
+            .enumerate()
+            .skip(from)
+            .find(|(_, entry)| match entry.kind {
                 EntryKind::Tool => entry
                     .tool_call_id
                     .as_ref()
                     .is_some_and(|id| ids.contains(id)),
                 EntryKind::Assistant => !text.trim().is_empty() && same_text(&entry.text, &text),
                 _ => false,
-            }
-        })
+            })
+            .map(|(index, _)| index)
     }
 
     /// Show sealed reasoning that produced no thought text, before the reply it led to.
     fn insert_sealed_reasoning(&mut self, anchor: usize, event: &TraceEvent) -> usize {
-        let reply = &self.entries[anchor];
+        let Some(reply) = self.entries.get(anchor) else {
+            return anchor;
+        };
         let call = reply
             .start_ms
             .and_then(|time| self.timing.call_before(time));
@@ -979,27 +1010,42 @@ fn link_sealed_updates(data: &TraceData, source: Option<&str>, entries: &mut [Tr
     let Some(source) = source else {
         return;
     };
+    // A session on such a backend records a sealed update for every reasoning block, so what
+    // each one asks is looked up, not found by a pass over the transcript: which records already
+    // belong to an entry, and the reasoning entries of each turn, in transcript order.
+    let linked: HashSet<usize> = entries
+        .iter()
+        .flat_map(|entry| entry.event_indices.iter().copied())
+        .collect();
+    let mut reasoning: HashMap<Option<u64>, Vec<usize>> = HashMap::new();
+    for (index, entry) in entries.iter().enumerate() {
+        if entry.kind == EntryKind::Reasoning {
+            reasoning.entry(entry.turn).or_default().push(index);
+        }
+    }
     for event in data
         .events
         .iter()
         .filter(|event| event.encryption.is_encrypted() && event.source == source)
     {
-        if entries
-            .iter()
-            .any(|entry| entry.event_indices.contains(&event.index))
-        {
+        if linked.contains(&event.index) {
             continue;
         }
         let event_time = time_ms(&event.timestamp);
-        let Some(entry_index) = entries.iter().enumerate().rev().find_map(|(index, entry)| {
-            (entry.kind == EntryKind::Reasoning
-                && (event.turn.is_none() || entry.turn.is_none() || entry.turn == event.turn)
-                && event_time.is_none_or(|time| entry.start_ms.is_none_or(|start| time >= start)))
-            .then_some(index)
-        }) else {
-            continue;
+        // The last reasoning entry of `turn` that had started by the time of the update.
+        let latest = |turn: &Option<u64>| {
+            reasoning.get(turn)?.iter().rev().copied().find(|&index| {
+                entries.get(index).is_some_and(|entry| {
+                    event_time.is_none_or(|time| entry.start_ms.is_none_or(|start| time >= start))
+                })
+            })
         };
-        let Some(entry) = entries.get_mut(entry_index) else {
+        // An update or an entry with no turn fits any turn.
+        let entry_index = match event.turn {
+            Some(_) => latest(&event.turn).max(latest(&None)),
+            None => reasoning.keys().filter_map(&latest).max(),
+        };
+        let Some(entry) = entry_index.and_then(|index| entries.get_mut(index)) else {
             continue;
         };
         entry.event_indices.push(event.index);
@@ -1095,6 +1141,41 @@ mod tests {
                 .all(|entry| entry.turn == Some(0))
         );
         assert_eq!(data.turns.first().unwrap().number, 0);
+    }
+
+    #[test]
+    fn the_latest_call_before_a_time_is_found_across_turns() {
+        let directory = session(&[(
+            "events.jsonl",
+            concat!(
+                "{\"ts\":\"2026-01-01T00:00:00.000Z\",\"type\":\"turn_started\",\"turn_number\":0}\n",
+                "{\"ts\":\"2026-01-01T00:00:01.000Z\",\"type\":\"loop_started\"}\n",
+                "{\"ts\":\"2026-01-01T00:00:01.100Z\",\"type\":\"first_token\"}\n",
+                "{\"ts\":\"2026-01-01T00:00:02.000Z\",\"type\":\"loop_started\"}\n",
+                "{\"ts\":\"2026-01-01T00:00:02.200Z\",\"type\":\"first_token\"}\n",
+                "{\"ts\":\"2026-01-01T00:00:03.000Z\",\"type\":\"turn_ended\"}\n",
+                "{\"ts\":\"2026-01-01T00:00:03.000Z\",\"type\":\"turn_started\",\"turn_number\":1}\n",
+                "{\"ts\":\"2026-01-01T00:00:04.000Z\",\"type\":\"loop_started\"}\n",
+                "{\"ts\":\"2026-01-01T00:00:04.000Z\",\"type\":\"first_token\"}\n",
+                "{\"ts\":\"2026-01-01T00:00:04.000Z\",\"type\":\"loop_started\"}\n",
+                "{\"ts\":\"2026-01-01T00:00:04.300Z\",\"type\":\"first_token\"}\n",
+                "{\"ts\":\"2026-01-01T00:00:05.000Z\",\"type\":\"turn_ended\"}\n",
+            ),
+        )]);
+        let data = load(directory.path()).unwrap();
+        let events: Vec<&TraceEvent> = data.events.iter().collect();
+        let timing = Timing::from_streams(&events, &[]);
+        let start = timing.session_start.unwrap();
+        // Each call is told apart by its wait for the first token.
+        let wait = |ms: i64| timing.call_before(start + ms).map(ModelCall::wait_ms);
+        assert_eq!(wait(999), None);
+        assert_eq!(wait(1_000), Some(Some(100)));
+        assert_eq!(wait(1_999), Some(Some(100)));
+        assert_eq!(wait(2_000), Some(Some(200)));
+        assert_eq!(wait(3_999), Some(Some(200)));
+        // Of two calls that started together, the later one recorded.
+        assert_eq!(wait(4_000), Some(Some(300)));
+        assert_eq!(wait(60_000), Some(Some(300)));
     }
 
     #[test]
@@ -1242,6 +1323,64 @@ mod tests {
                 .event_indices
                 .iter()
                 .any(|index| data.events[*index].encryption == Encryption::Full)
+        );
+    }
+
+    #[test]
+    fn a_sealed_update_joins_the_reasoning_that_was_running_in_its_turn() {
+        let reasoning = |text: &str| {
+            format!(
+                "{{\"type\":\"reasoning\",\"summary\":[{{\"type\":\"summary_text\",\"text\":\"{text}\"}}]}}\n"
+            )
+        };
+        let chat = [
+            "{\"type\":\"user\",\"prompt_index\":0,\"content\":\"First\"}\n".to_owned(),
+            reasoning("A"),
+            "{\"type\":\"assistant\",\"content\":\"One\"}\n".to_owned(),
+            reasoning("B"),
+            "{\"type\":\"assistant\",\"content\":\"Two\"}\n".to_owned(),
+            "{\"type\":\"user\",\"prompt_index\":1,\"content\":\"Second\"}\n".to_owned(),
+            reasoning("C"),
+            "{\"type\":\"assistant\",\"content\":\"Three\"}\n".to_owned(),
+        ]
+        .concat();
+        let directory = session(&[
+            ("chat_history.jsonl", &chat),
+            (
+                "events.jsonl",
+                concat!(
+                    "{\"ts\":\"2026-01-01T00:00:00.000Z\",\"type\":\"turn_started\",\"turn_number\":0}\n",
+                    "{\"ts\":\"2026-01-01T00:00:00.100Z\",\"type\":\"loop_started\"}\n",
+                    "{\"ts\":\"2026-01-01T00:00:00.200Z\",\"type\":\"first_token\"}\n",
+                    "{\"ts\":\"2026-01-01T00:00:02.000Z\",\"type\":\"loop_started\"}\n",
+                    "{\"ts\":\"2026-01-01T00:00:02.100Z\",\"type\":\"first_token\"}\n",
+                    "{\"ts\":\"2026-01-01T00:00:03.000Z\",\"type\":\"turn_ended\"}\n",
+                    "{\"ts\":\"2026-01-01T00:00:04.000Z\",\"type\":\"turn_started\",\"turn_number\":1}\n",
+                    "{\"ts\":\"2026-01-01T00:00:04.100Z\",\"type\":\"loop_started\"}\n",
+                    "{\"ts\":\"2026-01-01T00:00:04.200Z\",\"type\":\"first_token\"}\n",
+                    "{\"ts\":\"2026-01-01T00:00:05.000Z\",\"type\":\"turn_ended\"}\n",
+                ),
+            ),
+            (
+                // Sent one second in: after the first call began, before the second.
+                "updates.jsonl",
+                "{\"method\":\"session/update\",\"params\":{\"update\":{\"sessionUpdate\":\"reasoning_completed\",\"signature\":\"opaque\"},\"_meta\":{\"agentTimestampMs\":1767225601000}}}\n",
+            ),
+        ]);
+        let data = load(directory.path()).unwrap();
+        let sealed: Vec<_> = data
+            .transcript
+            .iter()
+            .filter(|entry| entry.kind == EntryKind::Reasoning)
+            .map(|entry| (entry.text.as_str(), entry.turn, entry.encryption))
+            .collect();
+        assert_eq!(
+            sealed,
+            vec![
+                ("A", Some(0), Encryption::Partial),
+                ("B", Some(0), Encryption::None),
+                ("C", Some(1), Encryption::None),
+            ]
         );
     }
 

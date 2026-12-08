@@ -16,6 +16,7 @@ import dev.chenli.crok.mobile.engine.CrokEngine
 import dev.chenli.crok.mobile.engine.RelayTransport
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.serialization.json.JsonElement
 import dev.chenli.crok.mobile.logic.BotCardKind
@@ -23,12 +24,14 @@ import dev.chenli.crok.mobile.logic.BotCardProblem
 import dev.chenli.crok.mobile.logic.Tick
 import dev.chenli.crok.mobile.logic.TranscriptItem
 import java.util.concurrent.Executors
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -59,6 +62,15 @@ class SessionViewModelTest {
     /** The computer refuses config changes: `commands:get` says failed. */
     @Volatile private var refuseConfig = false
 
+    /**
+     * The relay accepts an answer and the computer never takes it: the request stays, and `commands:get` shows the
+     * command delivered until this completes, then failed.
+     */
+    @Volatile private var lostAnswer: CompletableDeferred<Unit>? = null
+
+    /** `sessions:create` answers only once this completes (a slow network). */
+    @Volatile private var holdCreate: CompletableDeferred<Unit>? = null
+
     /** The demo relay, recording mutations, and older or refusing when a test asks. */
     private val transport = object : RelayTransport by demo {
         override fun subscribe(name: String, args: Map<String, Any?>): Flow<Result<JsonElement>> = when {
@@ -67,12 +79,19 @@ class SessionViewModelTest {
             name == "commands:get" && args["commandId"] == REFUSED -> flowOf(
                 Result.success(RelayJson.encodeToJsonElement(CommandDoc.serializer(), CommandDoc(REFUSED, "config", CommandStatus.FAILED, "The model is not available"))),
             )
+            name == "commands:get" && args["commandId"] == LOST -> flow {
+                emit(Result.success(RelayJson.encodeToJsonElement(CommandDoc.serializer(), CommandDoc(LOST, "answer", CommandStatus.DELIVERED))))
+                lostAnswer?.await()
+                emit(Result.success(RelayJson.encodeToJsonElement(CommandDoc.serializer(), CommandDoc(LOST, "answer", CommandStatus.FAILED, "No request is waiting"))))
+            }
             else -> demo.subscribe(name, args)
         }
 
         override suspend fun mutation(name: String, args: Map<String, Any?>): JsonElement {
             calls += name to args
+            if (name == "sessions:create") holdCreate?.await()
             if (name == "commands:setConfig" && refuseConfig) return RelayJson.encodeToJsonElement(CommandRef.serializer(), CommandRef(REFUSED))
+            if (name == "commands:answer" && lostAnswer != null) return RelayJson.encodeToJsonElement(CommandRef.serializer(), CommandRef(LOST))
             return demo.mutation(name, args)
         }
     }
@@ -119,6 +138,29 @@ class SessionViewModelTest {
         assertEquals("", vm.draft)
         val command = engine.commands.forSession(vm.sessionDocId!!).first().getOrThrow().single()
         assertEquals(CommandType.CREATE, command.type)
+    }
+
+    @Test
+    fun aPromptSentWhileTheSessionIsBeingMadeGoesToThatSession() = onMain {
+        val hold = CompletableDeferred<Unit>()
+        holdCreate = hold
+        val vm = SessionViewModel(engine, null, drafts, newSession = target).collectState()
+        vm.state.first { it.newSession != null }
+        vm.updateDraft("Fix the footer links")
+        vm.send()
+        // The second prompt goes before `sessions:create` has answered the first.
+        vm.updateDraft("And the header")
+        vm.send()
+        while (calls.none { it.first == "sessions:create" }) delay(10)
+        assertNull(vm.sessionDocId)
+        hold.complete(Unit)
+        while (calls.count { it.first == "sessions:create" || it.first == "commands:sendPrompt" } < 2) delay(10)
+        assertEquals("one session", 1, calls.count { it.first == "sessions:create" })
+        val sent = calls.single { it.first == "commands:sendPrompt" }.second
+        assertEquals("And the header", sent["text"])
+        assertEquals("the second prompt goes to the session the first made", vm.sessionDocId, sent["sessionDocId"])
+        val prompts = engine.commands.forSession(vm.sessionDocId!!).first { it.getOrNull()?.size == 2 }.getOrThrow()
+        assertEquals(setOf(CommandType.CREATE, CommandType.PROMPT), prompts.map { it.type }.toSet())
     }
 
     @Test
@@ -311,6 +353,39 @@ class SessionViewModelTest {
         assertEquals("Medium", vm.state.first { !it.changing.any }.setup!!.thinking!!.label)
     }
 
+    /** The regression: the card's buttons stayed disabled for good, although the request was still waiting. */
+    @Test
+    fun anAnswerTheComputerFailsCanBeGivenAgain() = onMain {
+        val lost = CompletableDeferred<Unit>()
+        lostAnswer = lost
+        val vm = SessionViewModel(engine, DemoData.WAITING_SESSION, drafts).collectState()
+        val request = vm.state.first { it.pending != null }.pending!!
+        val option = request.options.first().optionId
+
+        vm.answer(request.id, option)
+        vm.state.first { it.answering }
+        lost.complete(Unit)
+        val after = vm.state.first { !it.answering }
+        assertEquals(request.id, after.pending?.id)
+
+        // The buttons work again: a second tap sends a second answer (which this computer fails at once, too).
+        vm.answer(request.id, option)
+        while (calls.count { it.first == "commands:answer" } < 2) delay(10)
+        assertEquals(request.id, vm.state.first { !it.answering }.pending?.id)
+    }
+
+    @Test
+    fun anAnswerNobodyTakesCanBeGivenAgainAfterAWhile() = onMain {
+        lostAnswer = CompletableDeferred()
+        val vm = SessionViewModel(engine, DemoData.WAITING_SESSION, drafts, answerWaitMs = 300).collectState()
+        val request = vm.state.first { it.pending != null }.pending!!
+
+        vm.answer(request.id, request.options.first().optionId)
+        vm.state.first { it.answering }
+        val after = vm.state.first { !it.answering }
+        assertEquals(request.id, after.pending?.id)
+    }
+
     @Test
     fun anOlderCrokShowsTheModelDimmed() = onMain {
         // The Studio's crok publishes no list: the session's model, dimmed, and nothing to change.
@@ -334,5 +409,6 @@ class SessionViewModelTest {
 
     private companion object {
         const val REFUSED = "refused-config"
+        const val LOST = "lost-answer"
     }
 }

@@ -692,6 +692,31 @@ def blank_checkout_units(profile, packages):
     return blanked
 
 
+def seeding_path(dst, pid):
+    """Where a profile is put together before it is renamed into place as `dst`."""
+    return os.path.join(os.path.dirname(dst), f".{os.path.basename(dst)}.seeding-{pid}")
+
+
+def remove_abandoned_seeds(dst):
+    """Removes the half-made clones of `dst` whose seeding process is gone (killed outright, or the
+    machine went down): nothing else ever looks at them, and each can be tens of gigabytes."""
+    prefix = os.path.basename(seeding_path(dst, ""))
+    try:
+        names = [name for name in os.listdir(os.path.dirname(dst)) if name.startswith(prefix)]
+    except OSError:
+        return
+    for name in names:
+        pid = name[len(prefix):]
+        if not pid.isdigit():
+            continue
+        try:
+            os.kill(int(pid), 0)
+        except ProcessLookupError:
+            remove(os.path.join(os.path.dirname(dst), name))
+        except OSError:
+            pass  # it runs as someone else: not ours to judge
+
+
 def seed(checkout, dest_target, source_target, wait, quiet, profiles=None):
     """Clone source_target's profile directories that dest_target lacks. Returns the number cloned."""
     if not os.path.isdir(source_target) or same_path(dest_target, source_target):
@@ -716,32 +741,40 @@ def seed(checkout, dest_target, source_target, wait, quiet, profiles=None):
         tag = os.path.join(source_target, "CACHEDIR.TAG")
         if os.path.isfile(tag) and not os.path.exists(os.path.join(dest_target, "CACHEDIR.TAG")):
             shutil.copyfile(tag, os.path.join(dest_target, "CACHEDIR.TAG"))
-        tmp = os.path.join(os.path.dirname(dst), f".{os.path.basename(dst)}.seeding-{os.getpid()}")
+        remove_abandoned_seeds(dst)
+        tmp = seeding_path(dst, os.getpid())
         remove(tmp)
         started = time.monotonic()
         try:
-            failure = clone_tree(src, tmp)
-        finally:
-            unlock(fd)
-        if failure:
-            # Never fall back to a full copy: that would cost exactly what seeding saves.
+            try:
+                failure = clone_tree(src, tmp)
+            finally:
+                unlock(fd)
+            if failure:
+                # Never fall back to a full copy: that would cost exactly what seeding saves.
+                remove(tmp)
+                say(quiet, f"Not seeding from {short(src)}: {failure}. The first build starts cold.")
+                return cloned
+            if packages is None:
+                packages = repo_packages(checkout)
+            blanked = blank_checkout_units(tmp, packages)
+            with open(os.path.join(tmp, SEED_MANIFEST), "w", encoding="utf-8") as fh:
+                json.dump({"from": src, "seeded_at": time.time(), "units": blanked}, fh)
+            # rustc did not reuse another checkout's incremental sessions in our measurements (it wrote
+            # complete new ones), and only this repository's crates have any, so leave them out.
+            remove(os.path.join(tmp, "incremental"))
+            # Uplifted binaries belong to the source checkout's sources; cargo uplifts this checkout's.
+            with os.scandir(tmp) as it:
+                for entry in it:
+                    if entry.is_file(follow_symlinks=False) and entry.name not in (".cargo-lock", SEED_MANIFEST):
+                        os.unlink(entry.path)
+            seeded = rename_noreplace(tmp, dst)
+        except BaseException:
+            # Interrupted (Ctrl-C during `make build`) or failed halfway: the clone is hidden from
+            # status and prune by its dot, so nothing would ever remove it.
             remove(tmp)
-            say(quiet, f"Not seeding from {short(src)}: {failure}. The first build starts cold.")
-            return cloned
-        if packages is None:
-            packages = repo_packages(checkout)
-        blanked = blank_checkout_units(tmp, packages)
-        with open(os.path.join(tmp, SEED_MANIFEST), "w", encoding="utf-8") as fh:
-            json.dump({"from": src, "seeded_at": time.time(), "units": blanked}, fh)
-        # rustc did not reuse another checkout's incremental sessions in our measurements (it wrote
-        # complete new ones), and only this repository's crates have any, so leave them out.
-        remove(os.path.join(tmp, "incremental"))
-        # Uplifted binaries belong to the source checkout's sources; cargo uplifts this checkout's.
-        with os.scandir(tmp) as it:
-            for entry in it:
-                if entry.is_file(follow_symlinks=False) and entry.name not in (".cargo-lock", SEED_MANIFEST):
-                    os.unlink(entry.path)
-        if rename_noreplace(tmp, dst):
+            raise
+        if seeded:
             cloned += 1
             print(
                 f"Seeded {short(dst)} from {short(src)} in {time.monotonic() - started:.1f}s"

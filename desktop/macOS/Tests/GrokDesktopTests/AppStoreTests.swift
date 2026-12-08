@@ -56,7 +56,7 @@ for line in sys.stdin:
     elif method == "_x.ai/commands/list":
         reply(request, {"commands": []})
     elif method == "session/list":
-        reply(request, {"sessions": [{"sessionId": "existing-session", "title": "Imported task"}]})
+        reply(request, {"sessions": [{"sessionId": "existing-session", "title": "Imported task", "updatedAt": "2026-09-20T08:00:00.250000+00:00"}]})
     elif method == "session/new":
         reply(request, {"sessionId": "new-session", "models": models(), **config()})
     elif method == "session/set_config_option":
@@ -555,6 +555,20 @@ time.sleep(20)
         try await eventually { !reopened.syncing }
         XCTAssertTrue(reopened.state.conversations.isEmpty)
         XCTAssertTrue(reopened.state.deletedSessionIDs.contains("existing-session"))
+    }
+
+    /// The harness dates its sessions with fractions of a second. An imported task keeps that date
+    /// instead of the moment of the import, which put every old task at the top as just used.
+    func testAnImportedTaskKeepsTheDateOfItsSession() async throws {
+        let fixture = try Fixture(firstLoad: "pass")
+        defer { fixture.cleanup() }
+        let store = fixture.store
+        store.state.conversations = []
+        store.syncHistory()
+        try await eventually { !store.syncing }
+        let imported = try XCTUnwrap(store.state.conversations.first { $0.sessionID == "existing-session" })
+        XCTAssertEqual(imported.title, "Imported task")
+        XCTAssertEqual(imported.updatedAt.timeIntervalSince1970, 1_789_891_200.25, accuracy: 0.001)
     }
 
     func testDeletionCannotInterruptRunningTask() async throws {

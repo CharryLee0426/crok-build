@@ -5,7 +5,7 @@ import XCTest
 
 @testable import Crok
 
-/// Photos and files in prompts (relay/DESIGN.md §2 "Photos and files", §5 "Photos and files in prompts").
+/// Photos and files in prompts.
 final class AttachmentsTests: XCTestCase {
     // MARK: Relay data
 
@@ -210,6 +210,70 @@ final class AttachmentsTests: XCTestCase {
             return nil
         }
         XCTAssertEqual(messages.map { $0.attachments.map(\.name) }, [["a.jpg"], ["spec.pdf"]])
+    }
+
+    // MARK: Files on the phone
+
+    private func temporaryFolder() throws -> URL {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("crok.attachments.\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        return folder
+    }
+
+    /// The Files picker's files are read in order; one over the limit is left out unread, and so is one that is gone.
+    func testPickedFilesAreReadAndBigOnesLeftOut() throws {
+        let folder = try temporaryFolder()
+        let notes = folder.appendingPathComponent("notes.md")
+        try Data("# Notes".utf8).write(to: notes)
+        // 20 MB and a byte, without writing them.
+        let big = folder.appendingPathComponent("dump.bin")
+        XCTAssertTrue(FileManager.default.createFile(atPath: big.path, contents: nil))
+        let handle = try FileHandle(forWritingTo: big)
+        try handle.truncate(atOffset: UInt64(AttachmentLimits.maxFileBytes) + 1)
+        try handle.close()
+        let gone = folder.appendingPathComponent("gone.txt")
+
+        let picked = PickedFiles.read([big, notes, gone])
+        XCTAssertTrue(picked.tooBig)
+        XCTAssertEqual(picked.sources.count, 1)
+        guard case .file(let data, name: let name, mimeType: let mime)? = picked.sources.first else {
+            return XCTFail("a file")
+        }
+        XCTAssertEqual(data, Data("# Notes".utf8))
+        XCTAssertEqual(name, "notes.md")
+        XCTAssertEqual(mime, AttachmentText.mimeType(forName: "notes.md"))
+        XCTAssertFalse(PickedFiles.read([notes]).tooBig)
+    }
+
+    /// A file's name is whatever another device sent: the copy made to open it stays in its own folder.
+    func testANamedCopyStaysInItsFolder() throws {
+        let root = try temporaryFolder()
+        let copies = root.appendingPathComponent("copies", isDirectory: true)
+        let store = AttachmentStore(folder: root.appendingPathComponent("files", isDirectory: true), copies: copies)
+        store.store(Data("bytes".utf8), key: "kg1")
+        let names = [
+            ("spec.pdf", "spec.pdf"), ("../../escaped.txt", "escaped.txt"), ("a/b/c.pdf", "c.pdf"), ("", "file"),
+            ("..", "file"), (".", "file"), ("/", "file"),
+        ]
+        for (name, expected) in names {
+            let copy = try XCTUnwrap(store.namedCopy(key: "kg1", name: name), name)
+            XCTAssertEqual(copy.lastPathComponent, expected, name)
+            XCTAssertEqual(
+                copy.deletingLastPathComponent().standardizedFileURL.path,
+                copies.appendingPathComponent("kg1", isDirectory: true).standardizedFileURL.path, name)
+            XCTAssertEqual(try Data(contentsOf: copy), Data("bytes".utf8), name)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("escaped.txt").path))
+
+        // Sign-out: the files and the copies go.
+        store.clear()
+        XCTAssertFalse(store.hasData("kg1"))
+        XCTAssertNil(store.namedCopy(key: "kg1", name: "spec.pdf"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: copies.path))
+        store.store(Data("next".utf8), key: "kg2")
+        XCTAssertEqual(store.cachedData("kg2"), Data("next".utf8), "the store still works for the next account")
     }
 }
 

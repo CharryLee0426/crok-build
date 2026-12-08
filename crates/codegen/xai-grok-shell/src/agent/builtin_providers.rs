@@ -73,20 +73,44 @@ pub(crate) fn provider_auth_methods(
     }
 }
 
+/// The saved model lists, by file name in the crok home.
+const OPENROUTER_CACHE_FILE: &str = "openrouter-models.json";
+const DEEPSEEK_CACHE_FILE: &str = "deepseek-models.json";
+const ANTHROPIC_CACHE_FILE: &str = "anthropic-models.json";
+const META_CACHE_FILE: &str = "meta-models.json";
+/// Output limits learned from providers' refusals; see `xai_grok_models::output_limits`.
+const LEARNED_OUTPUT_LIMITS_FILE: &str = "learned-output-limits.json";
+
 pub fn openrouter_cache_path() -> PathBuf {
-    xai_grok_config::grok_home().join("openrouter-models.json")
+    xai_grok_config::grok_home().join(OPENROUTER_CACHE_FILE)
 }
 
 pub fn deepseek_cache_path() -> PathBuf {
-    xai_grok_config::grok_home().join("deepseek-models.json")
+    xai_grok_config::grok_home().join(DEEPSEEK_CACHE_FILE)
 }
 
 pub fn anthropic_cache_path() -> PathBuf {
-    xai_grok_config::grok_home().join("anthropic-models.json")
+    xai_grok_config::grok_home().join(ANTHROPIC_CACHE_FILE)
 }
 
 pub fn meta_cache_path() -> PathBuf {
-    xai_grok_config::grok_home().join("meta-models.json")
+    xai_grok_config::grok_home().join(META_CACHE_FILE)
+}
+
+pub fn learned_output_limits_path() -> PathBuf {
+    xai_grok_config::grok_home().join(LEARNED_OUTPUT_LIMITS_FILE)
+}
+
+/// Have the output limits this process learns saved in the crok home, and the saved ones applied.
+/// Unit tests keep theirs in memory so that no test reads or writes the real home.
+fn keep_learned_output_limits() {
+    #[cfg(not(test))]
+    {
+        static OPENED: std::sync::Once = std::sync::Once::new();
+        OPENED.call_once(|| {
+            xai_grok_models::output_limits::open(&learned_output_limits_path());
+        });
+    }
 }
 
 pub(crate) fn provider_from_id(id: &str) -> Option<ModelProvider> {
@@ -289,12 +313,107 @@ pub(crate) async fn warm_catalog(cfg: &Config) {
     }
 }
 
+/// What a start does about the providers' model lists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CatalogAtStart {
+    /// Every list in use was fetched within [`openrouter::CACHE_TTL`]: nothing to ask for.
+    Fresh,
+    /// Every list in use has a copy from an earlier start, some of them old. Start goes on with the
+    /// copies and they are fetched again behind it.
+    RefreshBehind,
+    /// A provider in use has no list yet: start waits for it.
+    FetchFirst,
+}
+
+/// Decides from the saved lists alone, without a request. A list's age is its file's: only the
+/// choice between [`CatalogAtStart::Fresh`] and [`CatalogAtStart::RefreshBehind`] hangs on it, and
+/// the refresh itself goes by the time recorded inside.
+pub(crate) fn catalog_at_start(cfg: &Config) -> CatalogAtStart {
+    catalog_at_start_in(cfg, &xai_grok_config::grok_home())
+}
+
+/// [`catalog_at_start`] for the saved lists and keys in `home`.
+fn catalog_at_start_in(cfg: &Config, home: &std::path::Path) -> CatalogAtStart {
+    // As the refresh functions: a provider that needs a key and has none is not asked.
+    let keyed = |provider| enabled(cfg, provider) && has_provider_credential(home, provider);
+    type IsSaved = fn(&std::path::Path) -> bool;
+    let lists: [(bool, PathBuf, IsSaved); 4] = [
+        (
+            enabled(cfg, ModelProvider::OpenRouter),
+            home.join(OPENROUTER_CACHE_FILE),
+            |path| openrouter::read_cached_models(path).is_ok(),
+        ),
+        (
+            keyed(ModelProvider::DeepSeek),
+            home.join(DEEPSEEK_CACHE_FILE),
+            |path| deepseek::read_cached_models(path).is_ok(),
+        ),
+        (
+            keyed(ModelProvider::Anthropic),
+            home.join(ANTHROPIC_CACHE_FILE),
+            |path| anthropic::read_cached_models(path).is_ok(),
+        ),
+        (
+            keyed(ModelProvider::Meta),
+            home.join(META_CACHE_FILE),
+            |path| meta::read_cached_models(path).is_ok(),
+        ),
+    ];
+    let mut state = CatalogAtStart::Fresh;
+    for (in_use, path, is_saved) in lists {
+        if !in_use {
+            continue;
+        }
+        if !is_saved(&path) {
+            return CatalogAtStart::FetchFirst;
+        }
+        let recent = std::fs::metadata(&path)
+            .and_then(|meta| meta.modified())
+            .ok()
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|age| age < openrouter::CACHE_TTL);
+        if !recent {
+            state = CatalogAtStart::RefreshBehind;
+        }
+    }
+    state
+}
+
+/// Set when a start went on with saved lists that are due a refresh; the refresh watcher takes it.
+static REFRESH_OWED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether a start left its model lists to be fetched behind it. True once per such start.
+pub(crate) fn take_refresh_owed() -> bool {
+    REFRESH_OWED.swap(false, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// [`warm_catalog`] for a start: it waits for the network only when a provider in use has no list
+/// at all. Lists saved by an earlier start are good enough to start with (a model missing from
+/// one can still be named), so an old one costs the start nothing, where it used to cost a
+/// request of up to ten seconds on every start more than an hour after the last.
+pub(crate) async fn warm_catalog_at_start(cfg: &Config) {
+    if crate::util::config::resolve_remote_fetch_enabled() && waits_for_fetch(catalog_at_start(cfg))
+    {
+        warm_catalog(cfg).await;
+    }
+}
+
+/// Whether a start in `state` waits for the lists to be fetched. One that goes on with old lists
+/// leaves word for the refresh watcher instead ([`take_refresh_owed`]).
+fn waits_for_fetch(state: CatalogAtStart) -> bool {
+    match state {
+        CatalogAtStart::Fresh => false,
+        CatalogAtStart::RefreshBehind => {
+            REFRESH_OWED.store(true, std::sync::atomic::Ordering::Relaxed);
+            false
+        }
+        CatalogAtStart::FetchFirst => true,
+    }
+}
+
 pub(crate) fn warm_catalog_blocking(cfg: &Config) {
-    if !(enabled(cfg, ModelProvider::OpenRouter)
-        || enabled(cfg, ModelProvider::DeepSeek)
-        || enabled(cfg, ModelProvider::Anthropic)
-        || enabled(cfg, ModelProvider::Meta))
-        || !crate::util::config::resolve_remote_fetch_enabled()
+    if !crate::util::config::resolve_remote_fetch_enabled()
+        || !waits_for_fetch(catalog_at_start(cfg))
     {
         return;
     }
@@ -475,10 +594,10 @@ pub(crate) fn openrouter_entry(model: &OpenRouterModel) -> ModelEntry {
         // service default until the client understands those effort values.
         entry.info.supports_reasoning_effort = false;
     }
+    // Not the catalog's ceiling as it stands: see `openrouter::DEFAULT_OUTPUT_CEILING`. A model's
+    // own `max_completion_tokens` in config.toml is applied after this and is sent as written.
     entry.info.max_completion_tokens = model
-        .top_provider
-        .max_completion_tokens
-        .filter(|n| *n > 0)
+        .default_output_limit()
         .and_then(|n| u32::try_from(n).ok());
     entry
 }
@@ -636,6 +755,8 @@ pub(crate) fn meta_entry(model: &MetaModel) -> ModelEntry {
 }
 
 pub(crate) fn extend_catalog(cfg: &Config, catalog: &mut IndexMap<String, ModelEntry>) {
+    // Every model is resolved through a catalog, so this runs before the first request is sent.
+    keep_learned_output_limits();
     extend_catalog_with_models(cfg, catalog, cached_models);
     hide_xai_hosted_models(catalog);
 }
@@ -867,6 +988,98 @@ mod tests {
         router.api_key = Some("sk-openrouter-fixture".into());
         catalog.insert("openrouter/openrouter/auto".into(), router);
         catalog
+    }
+
+    /// Writes a provider's saved model list into `home`, last fetched `age` ago.
+    fn save_list(
+        home: &std::path::Path,
+        file: &str,
+        models: serde_json::Value,
+        age: std::time::Duration,
+    ) {
+        let path = home.join(file);
+        let fetched = std::time::SystemTime::now() - age;
+        let fetched_at = fetched
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let cache = serde_json::json!({ "version": 1, "fetched_at": fetched_at, "models": models });
+        std::fs::write(&path, cache.to_string()).unwrap();
+        std::fs::File::open(&path)
+            .unwrap()
+            .set_modified(fetched)
+            .unwrap();
+    }
+
+    /// The regression: a start more than an hour after the last waited for the providers' model
+    /// lists (up to ten seconds each) although it had them saved.
+    #[test]
+    #[serial]
+    fn a_start_waits_for_model_lists_only_when_it_has_none() {
+        use std::time::Duration;
+        let _env = isolate_default_env();
+        let _providers = isolate_provider_env();
+        let list = || {
+            serde_json::json!([{
+                "id": "vendor/chat", "name": "Chat", "context_length": 65536,
+                "description": "", "supported_parameters": [],
+                "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]}
+            }])
+        };
+        // Homes of their own, given by path: the process settles on its own home at first use.
+        let home = tempfile::tempdir().unwrap();
+        let state = |cfg: &Config| catalog_at_start_in(cfg, home.path());
+
+        // Nothing in use: nothing to fetch.
+        assert_eq!(state(&config("")), CatalogAtStart::Fresh);
+
+        let _key = EnvGuard::set("OPENROUTER_API_KEY", "fixture");
+        let cfg = config("");
+        assert!(enabled(&cfg, ModelProvider::OpenRouter));
+        assert_eq!(state(&cfg), CatalogAtStart::FetchFirst, "no list yet");
+
+        save_list(
+            home.path(),
+            OPENROUTER_CACHE_FILE,
+            list(),
+            Duration::from_secs(60),
+        );
+        assert_eq!(state(&cfg), CatalogAtStart::Fresh);
+
+        save_list(
+            home.path(),
+            OPENROUTER_CACHE_FILE,
+            list(),
+            Duration::from_secs(3 * 60 * 60),
+        );
+        assert_eq!(state(&cfg), CatalogAtStart::RefreshBehind);
+
+        // A provider that needs a key and has one, but no list yet, is waited for.
+        {
+            let _deepseek = EnvGuard::set("DEEPSEEK_API_KEY", "fixture");
+            assert_eq!(state(&cfg), CatalogAtStart::FetchFirst);
+        }
+
+        // A saved list that cannot be read is no list.
+        let broken = tempfile::tempdir().unwrap();
+        std::fs::write(broken.path().join(OPENROUTER_CACHE_FILE), "{").unwrap();
+        assert_eq!(
+            catalog_at_start_in(&cfg, broken.path()),
+            CatalogAtStart::FetchFirst
+        );
+    }
+
+    #[test]
+    #[serial]
+    fn only_a_start_without_lists_waits_and_one_with_old_lists_owes_a_refresh() {
+        let _ = take_refresh_owed();
+        assert!(!waits_for_fetch(CatalogAtStart::Fresh));
+        assert!(!take_refresh_owed());
+        assert!(waits_for_fetch(CatalogAtStart::FetchFirst));
+        assert!(!take_refresh_owed());
+        assert!(!waits_for_fetch(CatalogAtStart::RefreshBehind));
+        assert!(take_refresh_owed(), "the watcher fetches behind the start");
+        assert!(!take_refresh_owed(), "once");
     }
 
     #[test]
@@ -1282,6 +1495,50 @@ mod tests {
                 .api_key
                 .as_deref(),
             Some("sk-model-fixture")
+        );
+    }
+
+    /// MiniMax M4 as OpenRouter listed it on 2026-12-06. MiniMax refused any request asking for
+    /// more than 262,144 tokens, so sending the listed ceiling failed every turn.
+    fn listed_above_what_it_takes(id: &str) -> OpenRouterModel {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "name": "MiniMax: MiniMax M4", "context_length": 1_000_000,
+            "supported_parameters": ["max_tokens", "reasoning", "tools"],
+            "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]},
+            "top_provider": {"context_length": 1_000_000, "max_completion_tokens": 524_288}
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_listed_output_ceiling_is_held_to_the_default_unless_the_user_sets_one() {
+        let entry = openrouter_entry(&listed_above_what_it_takes("fixture-minimax/m4"));
+        assert_eq!(entry.info.max_completion_tokens, Some(131_072));
+        assert_eq!(entry.info.context_window.get(), 1_000_000);
+
+        let cfg = config(
+            r#"
+            [model_providers.openrouter]
+            api_key = "sk-provider-fixture"
+
+            [model."openrouter/fixture-minimax/m4-configured"]
+            max_completion_tokens = 262144
+        "#,
+        );
+        let mut discovered = IndexMap::new();
+        extend_catalog_with_models(&cfg, &mut discovered, || {
+            vec![
+                listed_above_what_it_takes("fixture-minimax/m4"),
+                listed_above_what_it_takes("fixture-minimax/m4-configured"),
+            ]
+        });
+        let catalog = resolve_model_list(&cfg, Some(discovered));
+        let limit = |id: &str| catalog.get(id).unwrap().info.max_completion_tokens;
+        assert_eq!(limit("openrouter/fixture-minimax/m4"), Some(131_072));
+        assert_eq!(
+            limit("openrouter/fixture-minimax/m4-configured"),
+            Some(262_144),
+            "what the user wrote is sent as written"
         );
     }
 

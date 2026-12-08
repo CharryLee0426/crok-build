@@ -1,5 +1,5 @@
-// The agent's questions (ask_user_question) answered from any device (relay/DESIGN.md §2, "Questions from any
-// device"), end to end: a real `crok agent stdio` signed in to the relay, a mock model that asks, a pretend phone.
+// The agent's questions (ask_user_question) answered from any device,
+// end to end: a real `crok agent stdio` signed in to the relay, a mock model that asks, a pretend phone.
 //
 //   python3 scripts/mock-llm.py 18799 &        # answers "ask me" with an ask_user_question call
 //   CROK_BIN=…/xai-grok-pager CROK_HOME=/tmp/home E2E_PROJECT=~/e2e-project node scripts/questions-e2e.mjs

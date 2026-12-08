@@ -308,11 +308,12 @@ async fn glm_coding_plan_streams_tool_calls_and_keeps_reasoning() {
 
 #[tokio::test]
 async fn meta_model_api_sends_a_bearer_and_keeps_its_effort() {
-    let chunk = |delta: Value, finish: Value| {
-        json!({"id":"chat-fixture","object":"chat.completion.chunk","created":0,"model":"muse-spark-1.3","choices":[{"index":0,"delta":delta,"finish_reason":finish}]})
-    };
+    let chunk = |delta: Value, finish: Value| json!({"id":"chat-fixture","object":"chat.completion.chunk","created":0,"model":"muse-spark-1.3","choices":[{"index":0,"delta":delta,"finish_reason":finish}]});
     let events = vec![
-        chunk(json!({"role":"assistant","content":"Reading "}), Value::Null),
+        chunk(
+            json!({"role":"assistant","content":"Reading "}),
+            Value::Null,
+        ),
         chunk(json!({"content":"hello.txt."}), Value::Null),
         chunk(json!({}), json!("stop")),
     ];

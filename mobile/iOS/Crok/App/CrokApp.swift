@@ -15,12 +15,7 @@ struct CrokApp: App {
         } else {
             environment = LiveEnvironment(opensBrowserAutomatically: !options.noBrowser, relayOverride: options.server)
         }
-        if options.resetState && !options.demo {
-            environment.store.wipe()
-            environment.drafts.removeAll()
-            SelectedComputerStore(defaults: environment.drafts.defaults).save(nil)
-            environment.sessionCache?.clear()
-        }
+        if options.resetState && !options.demo { AppModel.forgetLocalState(of: environment) }
         forcedAppearance = options.appearance.flatMap(Appearance.init(rawValue:))
         let model = AppModel(
             environment: environment, defaultDeviceName: AppInfo.defaultDeviceName, platform: AppInfo.platform)
@@ -36,7 +31,7 @@ struct CrokApp: App {
                 .tint(Theme.accent)
         }
         .onChange(of: scenePhase) { _, phase in
-            // Back from the background: check the connection at once (relay/DESIGN.md §5 "Staying connected").
+            // Back from the background: check the connection at once.
             switch phase {
             case .active: model.engine?.scenePhaseChanged(active: true)
             case .background: model.engine?.scenePhaseChanged(active: false)

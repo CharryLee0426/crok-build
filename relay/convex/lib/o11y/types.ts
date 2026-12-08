@@ -1,5 +1,5 @@
 /**
- * The pages the phones' o11y tab draws (relay/DESIGN.md §3 "o11y", mobile/DESIGN.md "o11y"). Text is in the page's
+ * The pages the phones' o11y tab draws (mobile/DESIGN.md "o11y"). Text is in the page's
  * language; numbers are raw, with a unit the phones format.
  */
 

@@ -75,7 +75,11 @@ pub fn parse_locale(s: &str) -> Option<Locale> {
         return None;
     }
     for (i, &b) in bytes.iter().enumerate() {
-        buf[i] = if b == b'_' { b'-' } else { b.to_ascii_lowercase() };
+        buf[i] = if b == b'_' {
+            b'-'
+        } else {
+            b.to_ascii_lowercase()
+        };
     }
     let norm = std::str::from_utf8(&buf[..bytes.len()]).ok()?;
 
@@ -94,13 +98,19 @@ pub fn parse_locale(s: &str) -> Option<Locale> {
 
 /// Detect the locale from environment variables.
 ///
-/// Checks `LANG`, then `LC_ALL`, then `LC_MESSAGES` (first non-empty).
+/// Checks `LC_ALL`, then `LC_MESSAGES`, then `LANG` (first non-empty), the order POSIX gives
+/// them: `LC_ALL` overrides the rest, and `LANG` is only the default.
 /// Strips encoding suffixes (e.g. `.UTF-8`) and territory codes (e.g. `_US`).
 /// Falls back to [`Locale::En`] when no supported locale is detected.
 pub fn from_system() -> Locale {
-    let raw = ["LANG", "LC_ALL", "LC_MESSAGES"]
+    locale_from_env(|key| std::env::var(key).ok())
+}
+
+/// [`from_system`] over any source of environment variables.
+fn locale_from_env(get: impl Fn(&str) -> Option<String>) -> Locale {
+    let raw = ["LC_ALL", "LC_MESSAGES", "LANG"]
         .iter()
-        .filter_map(|k| std::env::var(k).ok())
+        .filter_map(|k| get(k))
         .find(|v| !v.is_empty())
         .unwrap_or_default();
 
@@ -125,14 +135,7 @@ pub fn from_system() -> Locale {
 pub fn resolve_locale(pref: Option<&str>) -> Locale {
     match pref {
         None | Some("") | Some("auto") => from_system(),
-        Some(s) => parse_locale(s).unwrap_or_else(|| {
-            let sys = from_system();
-            if sys != Locale::En {
-                sys
-            } else {
-                Locale::En
-            }
-        }),
+        Some(s) => parse_locale(s).unwrap_or_else(from_system),
     }
 }
 
@@ -442,6 +445,41 @@ mod tests {
         let _ = resolve_locale(None);
         let _ = resolve_locale(Some(""));
         let _ = resolve_locale(Some("auto"));
+    }
+
+    #[test]
+    fn the_system_locale_follows_posix_precedence() {
+        let env = |pairs: &'static [(&'static str, &'static str)]| {
+            move |key: &str| {
+                pairs
+                    .iter()
+                    .find(|(name, _)| *name == key)
+                    .map(|(_, value)| (*value).to_owned())
+            }
+        };
+        // LC_ALL overrides LC_MESSAGES, which overrides LANG
+        assert_eq!(
+            locale_from_env(env(&[
+                ("LANG", "en_US.UTF-8"),
+                ("LC_MESSAGES", "ja_JP.UTF-8"),
+                ("LC_ALL", "de_DE.UTF-8"),
+            ])),
+            Locale::De
+        );
+        assert_eq!(
+            locale_from_env(env(&[
+                ("LANG", "en_US.UTF-8"),
+                ("LC_MESSAGES", "ja_JP.UTF-8")
+            ])),
+            Locale::Ja
+        );
+        // An empty variable counts as unset
+        assert_eq!(
+            locale_from_env(env(&[("LC_ALL", ""), ("LANG", "fr_FR.UTF-8")])),
+            Locale::Fr
+        );
+        assert_eq!(locale_from_env(env(&[("LANG", "C")])), Locale::En);
+        assert_eq!(locale_from_env(env(&[])), Locale::En);
     }
 
     #[test]

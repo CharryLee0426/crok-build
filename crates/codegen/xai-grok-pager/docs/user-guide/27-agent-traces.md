@@ -123,8 +123,8 @@ This is a snapshot, not a live tail. Reopen or regenerate the report to include
 new events from a running session. The original records remain available for
 inspection even when an event type is unfamiliar to the viewer.
 
-The reader accepts up to 32 MiB per text file, 128 MiB of selected content,
-256 MiB of decompressed archive data, and 100,000 events. Oversized files are
+The reader accepts up to 256 MiB per text file, 512 MiB of selected content,
+1 GiB of decompressed archive data, and 500,000 events. Oversized files are
 identified in recording notes; oversized archives or event collections produce
 an error. Symlinks are skipped, archives are read without extraction, and binary
 attachments remain references in the raw records. Compaction checkpoints appear

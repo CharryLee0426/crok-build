@@ -1,5 +1,5 @@
 //! The catalog: every session on this computer's disk, so phones and the web list all of them, not only the ones a
-//! running crok mirrors (`relay/DESIGN.md` §2, "Every session, not only running ones").
+//! running crok mirrors.
 
 use std::path::{Path, PathBuf};
 
@@ -91,7 +91,7 @@ fn clean_path(path: &str) -> Option<String> {
 /// The system's temp folders, as given and as resolved (`/var/folders/…` is `/private/var/folders/…` on macOS).
 fn temp_roots() -> Vec<PathBuf> {
     let mut roots = vec![std::env::temp_dir()];
-    if let Ok(resolved) = std::env::temp_dir().canonicalize() {
+    if let Ok(resolved) = dunce::canonicalize(std::env::temp_dir()) {
         roots.push(resolved);
     }
     if cfg!(unix) {

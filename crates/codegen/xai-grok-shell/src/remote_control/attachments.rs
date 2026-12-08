@@ -1,4 +1,4 @@
-//! Photos and files of prompts (relay/DESIGN.md §2 and §4, "Photos and files"). A prompt from another device names
+//! Photos and files of prompts. A prompt from another device names
 //! uploads on the relay: they are downloaded into image blocks and files on disk before it runs. The images of a
 //! prompt typed here, or read back from disk, go the other way, into the relay's storage, so every device's
 //! transcript shows them.
@@ -101,9 +101,13 @@ struct Prepared {
 }
 
 /// Decodes the image (base64) for its size and a small JPEG thumbnail on white. Bytes that do not decode still go,
-/// without either.
+/// without either. One over what the relay takes per file is left out before any work on it: the relay would refuse
+/// it once it was uploaded.
 fn prepare(data: &str) -> Option<Prepared> {
     let bytes = BASE64.decode(data.trim()).ok()?;
+    if bytes.len() > files::MAX_FILE_BYTES {
+        return None;
+    }
     let sha256 = BASE64.encode(Sha256::digest(&bytes));
     let decoded = image::load_from_memory(&bytes).ok();
     let (width, height) = decoded.as_ref().map_or((None, None), |image| {
@@ -399,6 +403,12 @@ mod tests {
         let ready = prepare(&BASE64.encode(b"not an image")).expect("prepared");
         assert!(ready.thumb.is_none() && ready.width.is_none());
         assert!(prepare("%%%").is_none());
+    }
+
+    #[test]
+    fn an_image_over_the_relays_limit_is_left_out_before_it_is_uploaded() {
+        let over = BASE64.encode(vec![0_u8; files::MAX_FILE_BYTES + 1]);
+        assert!(prepare(&over).is_none());
     }
 
     #[test]

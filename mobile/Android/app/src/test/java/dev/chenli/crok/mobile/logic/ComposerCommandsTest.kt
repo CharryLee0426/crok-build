@@ -19,7 +19,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The composer's command list, argument matching and bot cards (relay/DESIGN.md §5, "Commands in the composer"). */
+/** The composer's command list, argument matching and bot cards. */
 class ComposerCommandsTest {
     private val local = ComposerCommands.local(running = true, hasThinking = true).map { CommandEntry(it.command, it) }
     private val session = listOf(
@@ -36,6 +36,15 @@ class ComposerCommandsTest {
         val all = ComposerCommands.suggestions("", menuOpen = true, local, session)!!
         assertEquals(listOf("new", "model", "think", "stop", "info", "compact", "review-pr"), all.map { it.name })
         assertEquals(LocalCommand.Model, all.first { it.name == "model" }.local)
+    }
+
+    @Test
+    fun aCommandTheSessionListsTwiceShowsOnce() {
+        // A skill and a workflow of one name: the list's rows are keyed by name, and two rows of one key crash it.
+        val twice = session + SlashCommand("compact", "Another compact") + SlashCommand("review-pr", "Again")
+        val all = ComposerCommands.suggestions("", menuOpen = true, local, twice)!!
+        assertEquals(listOf("new", "model", "think", "stop", "info", "compact", "review-pr"), all.map { it.name })
+        assertEquals("the first one listed stays", "Summarize", all.first { it.name == "compact" }.description)
     }
 
     @Test

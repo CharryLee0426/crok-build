@@ -179,7 +179,9 @@ final class PerformanceMonitorTests: XCTestCase {
         defer { watchdog.stop() }
         try await Task.sleep(nanoseconds: 100_000_000)
         _ = watchdog.drain()
-        Thread.sleep(forTimeInterval: 0.3)
+        // Blocking the main thread is the point; a plain function may, an async one is warned off it.
+        func block(_ seconds: TimeInterval) { Thread.sleep(forTimeInterval: seconds) }
+        block(0.3)
         try await Task.sleep(nanoseconds: 100_000_000)
         XCTAssertGreaterThanOrEqual(watchdog.drain(), 250)
         try await Task.sleep(nanoseconds: 100_000_000)

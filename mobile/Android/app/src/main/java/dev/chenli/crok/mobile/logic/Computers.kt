@@ -140,7 +140,7 @@ object StableIndex {
     }
 }
 
-/** Telegram's six topic colours (mobile/DESIGN.md "Topic icon"), as ARGB. */
+/** Telegram's six topic colours, as ARGB. */
 object TopicColors {
     val all: List<Long> = listOf(0xFF6FB9F0, 0xFFFFD67E, 0xFFCB86DB, 0xFF8EEE98, 0xFFFF93B2, 0xFFFB6F5F)
 

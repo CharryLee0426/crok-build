@@ -5,7 +5,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
-/** The relay's error codes (relay/DESIGN.md §3). [UNKNOWN] covers server errors without a code. */
+/** The relay's error codes. [UNKNOWN] covers server errors without a code. */
 enum class RelayErrorCode {
     UNAUTHENTICATED,
     REVOKED,

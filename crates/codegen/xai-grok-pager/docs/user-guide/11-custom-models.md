@@ -37,6 +37,17 @@ context_window = 272000
 
 These inherit the provider endpoint, protocol, and saved credentials. Optional `[model_providers.openrouter]` settings apply to discovered models as well as aliases. Explicit model API keys/environment keys retain precedence. Changing a built-in provider's endpoint requires explicit credentials for that endpoint; saved provider credentials are restricted to the canonical provider URL.
 
+### Output limits on OpenRouter
+
+OpenRouter's catalog lists how much output each model takes, and Crok asks for that much, up to 131,072 tokens per response. The listed figure is not always what the model's provider accepts. When a provider refuses a request because it asks for too much output, Crok reads the limit out of the refusal, sends the request again with it, and remembers it in `~/.crok/learned-output-limits.json` for 30 days, so a newly listed model keeps working even when its listing is wrong. Delete that file to make Crok forget what it learned.
+
+To choose the limit yourself, set it on the model. A value set this way is sent as written, above 131,072 too, though never above a limit the provider has refused:
+
+```toml
+[model."openrouter/minimax/minimax-m4"]
+max_completion_tokens = 262144
+```
+
 Implementation references: [OpenRouter OAuth PKCE](https://openrouter.ai/docs/guides/overview/auth/oauth), [OpenRouter model catalog](https://openrouter.ai/docs/api/api-reference/models/list-all-models-and-their-properties), [Pi Codex OAuth](https://github.com/badlogic/pi-mono/blob/main/packages/ai/src/auth/oauth/openai-codex.ts), and [Codex authentication](https://developers.openai.com/codex/auth/).
 
 ---

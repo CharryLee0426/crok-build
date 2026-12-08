@@ -2,7 +2,7 @@ import AppKit
 import Darwin
 import Foundation
 
-// Remote control (relay/DESIGN.md): a phone or the web follows and steers this Mac's tasks through
+// Remote control: a phone or the web follows and steers this Mac's tasks through
 // a relay. Every `crok agent stdio` a task runs is a bridge while this Mac is signed in; Crok
 // Desktop signs in and out with the bundled `crok remote …`, shows prompts a phone sent, and keeps
 // the bridge's link state. Signing in here is separate from the model providers under Accounts.

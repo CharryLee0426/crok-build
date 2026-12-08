@@ -75,17 +75,24 @@ fn write_bytes_atomic_with(
 pub(crate) fn sync_file_durable(file: &std::fs::File) -> io::Result<()> {
     use std::os::fd::AsRawFd;
 
-    file.sync_all()?;
+    // One full sync. `File::sync_all` is itself `fcntl(F_FULLFSYNC)` on Apple targets, so calling it
+    // first paid for a second device-cache flush on every durable write.
     fullfsync_raw(file.as_raw_fd())
 }
 
 #[cfg(target_os = "macos")]
 pub(crate) fn fullfsync_raw(fd: std::os::fd::RawFd) -> io::Result<()> {
     // macOS fsync may stop at volatile drive caches; F_FULLFSYNC requests stable media.
-    if unsafe { libc::fcntl(fd, libc::F_FULLFSYNC) } == -1 {
-        return Err(io::Error::last_os_error());
+    // Retried on EINTR, as `File::sync_all` does.
+    loop {
+        if unsafe { libc::fcntl(fd, libc::F_FULLFSYNC) } != -1 {
+            return Ok(());
+        }
+        let error = io::Error::last_os_error();
+        if error.kind() != io::ErrorKind::Interrupted {
+            return Err(error);
+        }
     }
-    Ok(())
 }
 
 #[cfg(any(all(unix, not(target_os = "macos")), windows))]
@@ -107,7 +114,6 @@ pub(crate) fn sync_dir_durable(dir: &Path) -> io::Result<()> {
     use std::os::fd::AsRawFd;
 
     let file = std::fs::File::open(dir)?;
-    file.sync_all()?;
     // Match file durability: macOS fsync may stop at volatile drive caches.
     fullfsync_raw(file.as_raw_fd())
 }
@@ -1162,6 +1168,26 @@ impl SessionFileSet {
     }
 }
 
+/// Summary counters owed for records appended with their `summary.json` rewrite held back.
+/// The persistence actor adds them up across a burst of appends and pays them with one rewrite.
+/// Applied as one patch they leave the counters exactly where one patch per record would.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DeferredBookkeeping {
+    pub updates: usize,
+    pub chat_messages: usize,
+}
+
+impl DeferredBookkeeping {
+    pub(crate) fn is_empty(self) -> bool {
+        self == Self::default()
+    }
+
+    pub(crate) fn add(&mut self, other: Self) {
+        self.updates = self.updates.saturating_add(other.updates);
+        self.chat_messages = self.chat_messages.saturating_add(other.chat_messages);
+    }
+}
+
 /// Abstracts over different storage backends (JSONL, SQLite, etc.)
 #[async_trait]
 pub trait StorageAdapter: Send + Sync {
@@ -1231,6 +1257,19 @@ pub trait StorageAdapter: Send + Sync {
             .map_err(AppendUpdateError::NotCommitted)
     }
 
+    /// [`Self::append_update_commit_aware`] with the summary rewrite left to the caller.
+    /// Returns the counters the append owes; the caller pays them with [`Self::apply_deferred_bookkeeping`].
+    /// The default does its own bookkeeping and owes nothing.
+    async fn append_update_deferring_bookkeeping(
+        &self,
+        info: &Info,
+        update: &SessionUpdate,
+    ) -> Result<DeferredBookkeeping, AppendUpdateError> {
+        self.append_update_commit_aware(info, update)
+            .await
+            .map(|()| DeferredBookkeeping::default())
+    }
+
     /// Append one update durably, preserving whether the replay record committed before failure.
     async fn append_update_durable_commit_aware(
         &self,
@@ -1256,6 +1295,28 @@ pub trait StorageAdapter: Send + Sync {
         self.append_chat_message(info, message)
             .await
             .map_err(AppendChatError::NotCommitted)
+    }
+
+    /// [`Self::append_chat_message_commit_aware`] with the summary rewrite left to the caller, as
+    /// [`Self::append_update_deferring_bookkeeping`] does for updates.
+    async fn append_chat_message_deferring_bookkeeping(
+        &self,
+        info: &Info,
+        message: &ConversationItem,
+    ) -> Result<DeferredBookkeeping, AppendChatError> {
+        self.append_chat_message_commit_aware(info, message)
+            .await
+            .map(|()| DeferredBookkeeping::default())
+    }
+
+    /// Record the counters owed by deferred appends in one summary rewrite.
+    /// An error here is the bookkeeping failure the commit-aware appends report as `Committed`: the records are already in their files.
+    async fn apply_deferred_bookkeeping(
+        &self,
+        _info: &Info,
+        _owed: DeferredBookkeeping,
+    ) -> io::Result<()> {
+        Ok(())
     }
 
     /// Append one working-directory switch generation exactly once.

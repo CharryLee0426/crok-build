@@ -327,10 +327,24 @@ fn new_with_row_visibility_hides_xai_account_rows() {
         )
         .rows
         .iter()
-        .any(|r| matches!(r, RowEntry::Setting { key: "coding_data_sharing", .. }))
+        .any(|r| {
+            matches!(
+                r,
+                RowEntry::Setting {
+                    key: "coding_data_sharing",
+                    ..
+                }
+            )
+        })
     };
-    assert!(lists(false), "the flag off keeps the registry's coding-data row");
-    assert!(!lists(true), "provider sessions never list the xAI account's coding-data row");
+    assert!(
+        lists(false),
+        "the flag off keeps the registry's coding-data row"
+    );
+    assert!(
+        !lists(true),
+        "provider sessions never list the xAI account's coding-data row"
+    );
 }
 
 /// `action_for_bool` mirrors `current_value_for`: every registered Bool setting must have an arm here too.

@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 import Security
 
 /// Where secrets live: the Keychain in the app, memory in tests and demo mode.
@@ -11,6 +12,10 @@ protocol SecureStore: Sendable {
 /// another device (the refresh token belongs to this phone only).
 struct KeychainStore: SecureStore {
     var service = "dev.chenli.crok.mobile"
+    /// The Keychain itself (tests pass one that fails).
+    var items = KeychainItems()
+
+    private static let log = Logger(subsystem: "dev.chenli.crok.mobile", category: "keychain")
 
     private func query(_ key: String) -> [String: Any] {
         [
@@ -25,18 +30,41 @@ struct KeychainStore: SecureStore {
         q[kSecReturnData as String] = true
         q[kSecMatchLimit as String] = kSecMatchLimitOne
         var out: CFTypeRef?
-        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess else { return nil }
+        guard items.copy(q as CFDictionary, &out) == errSecSuccess else { return nil }
         return out as? Data
     }
 
     func set(_ data: Data?, for key: String) {
-        SecItemDelete(query(key) as CFDictionary)
-        guard let data else { return }
-        var q = query(key)
-        q[kSecValueData as String] = data
-        q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        SecItemAdd(q as CFDictionary, nil)
+        let status = write(data, for: key)
+        if status != errSecSuccess {
+            Self.log.error("could not save \(key, privacy: .public): OSStatus \(status)")
+        }
     }
+
+    /// Replaces the record in place and adds it only when there is none. Deleting it first would lose it whenever the
+    /// add after it failed, and the record is the sign-in: the phone would come back signed out.
+    @discardableResult
+    func write(_ data: Data?, for key: String) -> OSStatus {
+        guard let data else {
+            let status = items.delete(query(key) as CFDictionary)
+            return status == errSecItemNotFound ? errSecSuccess : status
+        }
+        let attributes: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]
+        let status = items.update(query(key) as CFDictionary, attributes as CFDictionary)
+        guard status == errSecItemNotFound else { return status }
+        return items.add(query(key).merging(attributes) { _, new in new } as CFDictionary, nil)
+    }
+}
+
+/// The Security calls `KeychainStore` makes.
+struct KeychainItems: Sendable {
+    var copy: @Sendable (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus = { SecItemCopyMatching($0, $1) }
+    var add: @Sendable (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus = { SecItemAdd($0, $1) }
+    var update: @Sendable (CFDictionary, CFDictionary) -> OSStatus = { SecItemUpdate($0, $1) }
+    var delete: @Sendable (CFDictionary) -> OSStatus = { SecItemDelete($0) }
 }
 
 final class MemorySecureStore: SecureStore, @unchecked Sendable {

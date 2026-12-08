@@ -38,7 +38,7 @@
   /* Service capsules (day headers, notices) on the plain canvas; a session theme swaps them for dark glass. */
   --service-bg: rgb(255 255 255 / 0.88);
   --service-fg: #5f5f5f;
-  /* Syntax colours in code blocks (GitHub's; relay/DESIGN.md §5 "Replies in Markdown"). */
+  /* Syntax colours in code blocks (GitHub's). */
   --hl-comment: #6e7781;
   --hl-keyword: #cf222e;
   --hl-string: #0a3069;
@@ -330,7 +330,7 @@
 }
 
 /*
- * Assistant Markdown (lib/markdown.tsx; relay/DESIGN.md §5 "Replies in Markdown"). Wide content never leaves the
+ * Assistant Markdown (lib/markdown.tsx). Wide content never leaves the
  * bubble: code, tables and display math scroll sideways in their own box, prose wraps anywhere, and the bubble itself
  * scrolls as a last resort (an unbreakable inline formula).
  */

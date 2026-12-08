@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// End-to-end check of photos and files in prompts (relay/DESIGN.md §2, "Photos and files") against a running
+// End-to-end check of photos and files in prompts against a running
 // deployment (by default the local one in .env.local). Like scripts/e2e.mjs, `npx convex run --identity` stands in for
 // the Clerk users who approve the sign-ins.
 //

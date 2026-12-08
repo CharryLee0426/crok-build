@@ -19,7 +19,7 @@ jna = "5.19.1"
 backdrop = "1.0.6"
 # Its continuous-corner ("squircle") shapes, which the glass refracts along; the version backdrop 1.0.6 is built with.
 kyantShapes = "1.2.0"
-# Markdown in agent replies (relay/DESIGN.md §5 "Replies in Markdown"): CommonMark with the GFM extensions, and LaTeX
+# Markdown in agent replies: CommonMark with the GFM extensions, and LaTeX
 # math. commonmark-java's only newer-than-API-26 calls (List.of, Set.of, Map.of) are backported by D8 below API 30.
 commonmark = "0.30.0"
 jlatexmath = "0.2.0"

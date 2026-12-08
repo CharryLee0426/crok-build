@@ -9,7 +9,7 @@ use std::time::{Duration, Instant, SystemTime};
 use agent_client_protocol::{self as acp, Agent as _};
 use crok_remote::credentials::{self, Credentials};
 use crok_remote::link::{
-    CatalogOutcome, FromRelay, Link, LinkConfig, LinkState, PatchTarget, ToRelay,
+    CatalogOutcome, ClaimOutcome, FromRelay, Link, LinkConfig, LinkState, PatchTarget, ToRelay,
 };
 use crok_remote::types::{
     CatalogEntry, CommandOutcome, CommandType, EffortOption, EventInput, EventKind, InboxCommand,
@@ -58,6 +58,9 @@ const PENDING_DETAIL_MAX: usize = 2_000;
 const TURN_END_GRACE: Duration = Duration::from_millis(750);
 /// How soon a session's fields go out again after the relay lost a write of them.
 const RESEND_DELAY: Duration = Duration::from_secs(2);
+/// A session's transcript is read from disk again for the relay at most this often (a write that keeps failing must
+/// not keep the disk busy).
+const RESYNC_REST: Duration = Duration::from_secs(60);
 
 enum Internal {
     Fields {
@@ -80,7 +83,7 @@ enum Internal {
     },
     Claimed {
         command: InboxCommand,
-        claimed: bool,
+        outcome: ClaimOutcome,
     },
     PromptReturned {
         session_id: String,
@@ -208,6 +211,9 @@ struct Mirror {
     desired: SessionFields,
     /// When to send every field again, after the relay lost a write of them.
     resend_at: Option<Instant>,
+    /// When to send the transcript again from disk, after the relay lost a write of it, and when that was last done.
+    resync_at: Option<Instant>,
+    last_resync: Option<Instant>,
     has_real_title: bool,
     transcript: Transcript,
     turn_running: bool,
@@ -256,6 +262,8 @@ impl Mirror {
                 ..SessionFields::default()
             },
             resend_at: None,
+            resync_at: None,
+            last_resync: None,
             has_real_title: false,
             transcript: Transcript::new(prefix.to_string(), false),
             turn_running: false,
@@ -285,6 +293,22 @@ impl Mirror {
         self.desired.status = Some(status);
     }
 
+    /// The relay lost a write of the transcript: it has to be sent again from disk.
+    fn events_lost(&mut self, now: Instant) {
+        let since_last = self.last_resync.map(|at| now.duration_since(at));
+        self.resync_at.get_or_insert(now + resync_delay(since_last));
+    }
+
+    /// Whether to send the transcript again from disk now. Not while a turn runs: what is read from disk leaves the
+    /// running turn out, and replacing the relay's copy would drop what it has of that turn.
+    fn resync_due(&self, now: Instant) -> bool {
+        self.resync_at.is_some_and(|at| at <= now)
+            && self.registered
+            && !self.backfill_pending
+            && !self.turn_running
+            && self.remote_running.is_none()
+    }
+
     /// Until the agent names the session, its first prompt's first line does.
     fn title_from_prompt(&mut self, text: &str) {
         if self.has_real_title || self.desired.title.is_some() {
@@ -299,6 +323,22 @@ impl Mirror {
             self.desired.title = Some(shorten(line, TITLE_FALLBACK_MAX));
         }
     }
+}
+
+/// How long after the relay lost a write of a session's transcript it is read from disk again: soon the first time,
+/// then no sooner than [`RESYNC_REST`] after the last time (`since_last`).
+fn resync_delay(since_last: Option<Duration>) -> Duration {
+    match since_last {
+        Some(since) if since < RESYNC_REST => (RESYNC_REST - since).max(RESEND_DELAY),
+        _ => RESEND_DELAY,
+    }
+}
+
+/// Whether a prompt for a session the relay has nobody running opens the session here. A mirror means the session is
+/// open here or being opened, unless it is what is left of a session the agent has since dropped (`resident`: the
+/// agent still has it): its row was closed then, and no crok would take the prompt.
+fn adoptable(mirror: Option<&Mirror>, resident: bool) -> bool {
+    mirror.is_none_or(|mirror| !mirror.requested && !mirror.opening && !resident)
 }
 
 pub(crate) struct Bridge {
@@ -387,7 +427,7 @@ fn usage_fields(info: Option<&Value>, usage: Option<&Value>) -> SessionUsage {
     }
 }
 
-/// What a phone's info request gets back (`relay/DESIGN.md`, "An info result").
+/// What a phone's info request gets back.
 fn info_result(
     session_id: &str,
     cwd: &str,
@@ -1023,7 +1063,7 @@ impl Bridge {
                 Some(internal) = self.internal_rx.recv() => self.on_internal(internal),
                 message = recv_opt(&mut self.link_rx) => match message {
                     Some(Some(message)) => self.on_relay(message),
-                    _ => self.deactivate(),
+                    _ => self.on_link_closed(),
                 },
                 _ = tick.tick() => {
                     ticks = ticks.wrapping_add(1);
@@ -1265,6 +1305,7 @@ impl Bridge {
             mirror.backfill_pending = false;
             mirror.sent = SessionFields::default();
             mirror.resend_at = None;
+            mirror.resync_at = None;
             mirror.stalled_since = None;
             mirror.sent_commands = None;
             mirror.remote_running = None;
@@ -1278,6 +1319,15 @@ impl Bridge {
         if self.credentials.is_some() {
             self.report("connecting");
         }
+    }
+
+    /// The link ended on its own (it could not open its connection, or lost it for good). The credentials file and the
+    /// setting did not change, so nothing would start another: the next settings check starts from nothing, as at
+    /// launch.
+    fn on_link_closed(&mut self) {
+        self.deactivate();
+        self.credentials = None;
+        self.seen = None;
     }
 
     fn send(&self, message: ToRelay) {
@@ -1816,7 +1866,12 @@ impl Bridge {
 
     fn on_relay(&mut self, message: FromRelay) {
         match message {
-            FromRelay::State(LinkState::Connected) => self.report("connected"),
+            FromRelay::State(LinkState::Connected) => {
+                if self.reported != Some("connected") {
+                    self.observer.viewer().watch_again();
+                }
+                self.report("connected");
+            }
             FromRelay::State(LinkState::Connecting) => self.report("connecting"),
             FromRelay::Query { id, result } => {
                 let viewer = self.observer.viewer().clone();
@@ -1860,6 +1915,9 @@ impl Bridge {
                 if self.catalog_wanted {
                     self.offer_catalog();
                 }
+                // A command the relay no longer has waiting never comes back: nothing to remember of it.
+                let waiting: HashSet<&str> = inbox.commands.iter().map(|c| c.id.as_str()).collect();
+                self.handled.retain(|id| waiting.contains(id.as_str()));
                 for command in inbox.commands {
                     // A kind of command this crok does not know (a newer relay): another crok may.
                     if command.kind == CommandType::Unknown
@@ -1872,7 +1930,9 @@ impl Bridge {
                     // opens the session first.
                     let standalone =
                         matches!(command.kind, CommandType::History | CommandType::Git);
-                    let adopt = (command.adopt && !self.mirrors.contains_key(&command.session_id))
+                    let resident = agent_turn(&self.agent, &command.session_id).is_some();
+                    let adopt = (command.adopt
+                        && adoptable(self.mirrors.get(&command.session_id), resident))
                         || command.kind == CommandType::Create;
                     if !standalone
                         && !adopt
@@ -1891,8 +1951,8 @@ impl Bridge {
                     });
                     let tx = self.internal_tx.clone();
                     tokio::task::spawn_local(async move {
-                        let claimed = claimed.await.unwrap_or(false);
-                        let _ = tx.send(Internal::Claimed { command, claimed });
+                        let outcome = claimed.await.unwrap_or(ClaimOutcome::Failed);
+                        let _ = tx.send(Internal::Claimed { command, outcome });
                     });
                 }
             }
@@ -1901,6 +1961,11 @@ impl Bridge {
                     mirror
                         .resend_at
                         .get_or_insert_with(|| Instant::now() + RESEND_DELAY);
+                }
+            }
+            FromRelay::EventsLost { session_id } => {
+                if let Some(mirror) = self.mirrors.get_mut(&session_id) {
+                    mirror.events_lost(Instant::now());
                 }
             }
             FromRelay::SignedOut => {
@@ -1976,11 +2041,14 @@ impl Bridge {
                 }
                 mirror.boundary = true;
             }
-            Internal::Claimed { command, claimed } => {
-                if claimed {
-                    self.execute(command);
+            Internal::Claimed { command, outcome } => match outcome {
+                ClaimOutcome::Claimed => self.execute(command),
+                ClaimOutcome::Taken => {}
+                // The relay may still have it waiting: the next inbox that lists it is a new chance to claim it.
+                ClaimOutcome::Failed => {
+                    self.handled.remove(&command.id);
                 }
-            }
+            },
             Internal::Complete { command_id, result } => {
                 self.complete(&command_id, CommandOutcome::Done, Some(result), None);
             }
@@ -2229,7 +2297,8 @@ impl Bridge {
             return;
         }
         let session_id = command.session_id.clone();
-        if command.adopt && !self.mirrors.contains_key(&session_id) {
+        let resident = agent_turn(&self.agent, &session_id).is_some();
+        if command.adopt && adoptable(self.mirrors.get(&session_id), resident) {
             self.adopt(command);
             return;
         }
@@ -3013,6 +3082,7 @@ impl Bridge {
         let now = Instant::now();
         let mut out = Vec::new();
         let mut unregistered = Vec::new();
+        let mut resyncs = Vec::new();
         let agent = self.agent.upgrade();
         let mut keys: Option<ModelKeys> = None;
         for (session_id, mirror) in &mut self.mirrors {
@@ -3039,6 +3109,14 @@ impl Bridge {
             if resend {
                 // The relay may lack any of its fields: they all go out again.
                 mirror.sent = SessionFields::default();
+            }
+            // The relay may lack items or their latest state: the transcript is read from disk and replaces the
+            // relay's, as when the mirror was made.
+            if mirror.resync_due(now) {
+                mirror.resync_at = None;
+                mirror.last_resync = Some(now);
+                mirror.backfill_pending = true;
+                resyncs.push(session_id.clone());
             }
             // History read from disk goes out before the live transcript (it replaces what the relay has); the
             // session's fields, its status among them, need not wait for it.
@@ -3102,6 +3180,9 @@ impl Bridge {
         }
         for session_id in unregistered {
             self.register(&session_id);
+        }
+        for session_id in resyncs {
+            self.backfill(&session_id);
         }
     }
 }
@@ -3288,6 +3369,122 @@ mod tests {
         );
         assert_eq!(effort_label("xhigh"), "Extra high");
         assert_eq!(effort_label("low"), "Low");
+    }
+
+    fn bridge() -> Bridge {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let observer = Observer(std::rc::Rc::new(super::super::ObserverInner {
+            tx,
+            live: std::cell::Cell::new(false),
+            hidden: std::cell::RefCell::new(HashSet::new()),
+            shared: std::cell::RefCell::new(HashSet::new()),
+            viewer: super::super::viewer::Viewer::new(),
+        }));
+        Bridge::new(Weak::new(), HostApp::Tui, observer, rx)
+    }
+
+    fn command(id: &str) -> InboxCommand {
+        serde_json::from_value(json!({
+            "_id": id,
+            "sessionDocId": "doc",
+            "sessionId": "s1",
+            "type": "prompt",
+            "text": "hi",
+            "fromLabel": "iPhone",
+            "createdAt": 1.0,
+        }))
+        .expect("a command")
+    }
+
+    #[test]
+    fn a_command_whose_claim_failed_can_be_claimed_again() {
+        let mut bridge = bridge();
+        for (id, outcome) in [
+            ("lost", ClaimOutcome::Failed),
+            ("taken", ClaimOutcome::Taken),
+        ] {
+            bridge.handled.insert(id.to_string());
+            bridge.on_internal(Internal::Claimed {
+                command: command(id),
+                outcome,
+            });
+        }
+        assert!(!bridge.handled.contains("lost"));
+        // Another crok has it: asking again would only be refused again.
+        assert!(bridge.handled.contains("taken"));
+    }
+
+    #[test]
+    fn a_link_that_ended_on_its_own_is_started_again_at_the_next_settings_check() {
+        let mut bridge = bridge();
+        bridge.credentials = Some(Credentials {
+            server: "https://relay.example".into(),
+            device_id: "device".into(),
+            refresh_token: "token".into(),
+            device_name: "This Mac".into(),
+            account: Default::default(),
+            linked_at: 0,
+        });
+        bridge.seen = Some((None, true));
+        bridge.on_link_closed();
+        // With either left as it was, the check would find nothing changed and leave the bridge without a link.
+        assert!(bridge.seen.is_none());
+        assert!(bridge.credentials.is_none());
+    }
+
+    #[test]
+    fn a_session_the_agent_dropped_is_opened_again_for_a_prompt_from_elsewhere() {
+        assert!(adoptable(None, false));
+        let mut mirror = Mirror::new("/w".into(), "p-");
+        // What `on_roster_changed` leaves of a session the agent removed: its row closed, the mirror still here.
+        assert!(adoptable(Some(&mirror), false));
+        // A session the agent still has is not opened a second time.
+        assert!(!adoptable(Some(&mirror), true));
+        mirror.opening = true;
+        assert!(!adoptable(Some(&mirror), false));
+        mirror.opening = false;
+        mirror.requested = true;
+        assert!(!adoptable(Some(&mirror), false));
+    }
+
+    #[test]
+    fn a_lost_transcript_write_is_made_up_from_disk_once_no_turn_runs() {
+        let start = Instant::now();
+        let mut mirror = Mirror::new("/w".into(), "p-");
+        mirror.registered = true;
+        assert!(!mirror.resync_due(start + RESYNC_REST));
+        mirror.events_lost(start);
+        // More losses before it is made up for change nothing.
+        mirror.events_lost(start + Duration::from_secs(1));
+        assert!(!mirror.resync_due(start));
+        assert!(mirror.resync_due(start + RESEND_DELAY));
+        mirror.turn_running = true;
+        assert!(!mirror.resync_due(start + RESEND_DELAY));
+        mirror.turn_running = false;
+        mirror.backfill_pending = true;
+        assert!(!mirror.resync_due(start + RESEND_DELAY));
+    }
+
+    #[test]
+    fn a_transcript_is_not_read_from_disk_over_and_over() {
+        assert_eq!(resync_delay(None), RESEND_DELAY);
+        assert_eq!(
+            resync_delay(Some(Duration::from_secs(10))),
+            RESYNC_REST - Duration::from_secs(10)
+        );
+        assert_eq!(
+            resync_delay(Some(RESYNC_REST - Duration::from_millis(1))),
+            RESEND_DELAY
+        );
+        assert_eq!(resync_delay(Some(RESYNC_REST * 2)), RESEND_DELAY);
+        // As `flush` leaves a mirror once it has started the read.
+        let start = Instant::now();
+        let mut mirror = Mirror::new("/w".into(), "p-");
+        mirror.registered = true;
+        mirror.last_resync = Some(start);
+        mirror.events_lost(start + Duration::from_secs(10));
+        assert!(!mirror.resync_due(start + Duration::from_secs(30)));
+        assert!(mirror.resync_due(start + RESYNC_REST));
     }
 
     fn catalog_entry(id: &str, title: &str) -> CatalogEntry {

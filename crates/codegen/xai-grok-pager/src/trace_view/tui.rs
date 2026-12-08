@@ -4,6 +4,7 @@
 //! interactive TUI (`/trace`). It opens on the recorded transcript: one timeline
 //! lane per entry type, with bar widths taken from recorded execution time.
 
+use std::collections::HashMap;
 use std::io::{self, IsTerminal};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -145,15 +146,9 @@ impl TraceOverlay {
         matches!(self.load, OverlayLoad::Loading)
     }
 
-    pub fn finish(&mut self, result: Result<TraceData, String>) {
+    pub fn finish(&mut self, result: Result<LoadedTrace, String>) {
         self.load = match result {
-            Ok(data) => {
-                let explorer = Box::new(Explorer::new(&data));
-                OverlayLoad::Ready {
-                    data: Box::new(data),
-                    explorer,
-                }
-            }
+            Ok(LoadedTrace { data, explorer }) => OverlayLoad::Ready { data, explorer },
             Err(error) => OverlayLoad::Failed(error),
         };
     }
@@ -212,9 +207,38 @@ impl TraceOverlay {
     }
 }
 
-/// Load a session directory for the overlay; errors are shown in the overlay.
-pub fn load_session(dir: &Path) -> Result<TraceData, String> {
-    super::data::load(dir).map_err(|error| format!("{error:#}"))
+/// A session read for the overlay, with everything the explorer prepares from it (the searchable
+/// text of every record, which takes seconds for a session of hundreds of thousands), so that
+/// none of it is left for the UI thread.
+pub struct LoadedTrace {
+    data: Box<TraceData>,
+    explorer: Box<Explorer>,
+}
+
+impl LoadedTrace {
+    fn new(data: TraceData) -> Self {
+        let explorer = Box::new(Explorer::new(&data));
+        Self {
+            data: Box::new(data),
+            explorer,
+        }
+    }
+}
+
+impl std::fmt::Debug for LoadedTrace {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LoadedTrace")
+            .field("events", &self.data.events.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// Load a session directory for the overlay; errors are shown in the overlay. Slow for a long
+/// session: call it off the UI thread.
+pub fn load_session(dir: &Path) -> Result<LoadedTrace, String> {
+    super::data::load(dir)
+        .map(LoadedTrace::new)
+        .map_err(|error| format!("{error:#}"))
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -510,6 +534,15 @@ pub(crate) struct Explorer {
 
 impl Explorer {
     pub(crate) fn new(data: &TraceData) -> Self {
+        // Tools by call ID, so an entry finds its own without a pass over every tool: with tens
+        // of thousands of calls those passes were most of the time a trace took to open.
+        let mut tools_by_call: HashMap<&str, Vec<&TraceTool>> = HashMap::new();
+        for tool in &data.tools {
+            tools_by_call
+                .entry(tool.id.as_str())
+                .or_default()
+                .push(tool);
+        }
         let mut state = Self {
             view: if data.transcript.is_empty() {
                 View::Records
@@ -536,7 +569,12 @@ impl Explorer {
                 .transcript
                 .iter()
                 .map(|entry| {
-                    let tools = tools_for(data, entry.tool_call_id.as_deref())
+                    let tools = entry
+                        .tool_call_id
+                        .as_deref()
+                        .and_then(|id| tools_by_call.get(id))
+                        .into_iter()
+                        .flatten()
                         .map(|tool| format!("{:?} {:?}", tool.input, tool.output))
                         .collect::<Vec<_>>()
                         .join(" ");
@@ -2216,12 +2254,142 @@ mod tests {
         overlay.finish(Err("unreadable".into()));
         let mut buffer = Buffer::empty(Rect::new(0, 0, 80, 24));
         overlay.render(Rect::new(0, 0, 80, 24), &mut buffer, &Theme::default());
-        overlay.finish(Ok(transcript_fixture()));
+        overlay.finish(Ok(LoadedTrace::new(transcript_fixture())));
         overlay.render(Rect::new(0, 0, 80, 24), &mut buffer, &Theme::default());
         assert_eq!(overlay.key(key(KeyCode::Down)), OverlayOutcome::Changed);
         overlay.scroll(3);
         assert_eq!(overlay.key(key(KeyCode::Char('r'))), OverlayOutcome::Reload);
         assert_eq!(overlay.key(key(KeyCode::Esc)), OverlayOutcome::Close);
+    }
+
+    /// A recorded session of `turns` turns of `calls` tool calls each, 14 records a call. With
+    /// `compacted`, the chat history is cut down as compaction leaves it, so the transcript is
+    /// rebuilt from the update stream.
+    fn big_session(turns: usize, calls: usize, compacted: bool) -> tempfile::TempDir {
+        let put = |out: &mut String, record: Value| {
+            out.push_str(&record.to_string());
+            out.push('\n');
+        };
+        let event = |out: &mut String, ms: i64, kind: &str, mut record: Value| {
+            let time = chrono::DateTime::from_timestamp_millis(ms).unwrap();
+            record["ts"] = time
+                .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+                .into();
+            record["type"] = kind.into();
+            put(out, record);
+        };
+        let update = |out: &mut String, ms: i64, kind: &str, mut update: Value| {
+            update["sessionUpdate"] = kind.into();
+            let params = json!({"update": update, "_meta": {"agentTimestampMs": ms}});
+            put(out, json!({"method": "session/update", "params": params}));
+        };
+        let text = |text: &str| json!({"content": {"type": "text", "text": text}});
+        let padding = "lorem ipsum dolor sit amet ".repeat(8);
+        let (mut chat, mut events, mut updates) = (String::new(), String::new(), String::new());
+        let record = json!({"type": "system", "content": "You are Crok"});
+        put(&mut chat, record);
+        let mut now = 1_767_225_600_000_i64;
+        for turn in 0..turns {
+            let prompt = format!("Prompt {turn}");
+            let record = json!({"type": "user", "prompt_index": turn, "content": prompt});
+            put(&mut chat, record);
+            let record = json!({"turn_number": turn});
+            event(&mut events, now, "turn_started", record);
+            let mut chunk = text(&prompt);
+            chunk["_meta"] = json!({"promptIndex": turn});
+            update(&mut updates, now, "user_message_chunk", chunk);
+            for call in 0..calls {
+                let id = format!("call-{turn}-{call}");
+                let input = json!({"command": format!("echo {turn} {call}")});
+                let (thought, rest) = (format!("Think {turn} "), format!("{call}. {padding}"));
+                let output = format!("{turn} {call}\n{padding}");
+
+                let summary = json!([{"type": "summary_text", "text": format!("{thought}{rest}")}]);
+                put(&mut chat, json!({"type": "reasoning", "summary": summary}));
+                let request = json!({"id": id, "name": "bash", "arguments": input.to_string()});
+                let record = json!({"type": "assistant", "content": "", "tool_calls": [request]});
+                put(&mut chat, record);
+                let record = json!({"type": "tool_result", "tool_call_id": id, "content": output});
+                put(&mut chat, record);
+
+                event(&mut events, now + 100, "loop_started", json!({}));
+                event(&mut events, now + 600, "first_token", json!({}));
+                let record = json!({"phase": "tool_execution"});
+                event(&mut events, now + 1_600, "phase_changed", record);
+                let record = json!({"tool_call_id": id, "duration_ms": 400, "outcome": "success"});
+                event(&mut events, now + 2_100, "tool_completed", record);
+
+                let chunk = "agent_thought_chunk";
+                update(&mut updates, now + 1_600, chunk, text(&thought));
+                update(&mut updates, now + 1_601, chunk, text(&rest));
+                let record = json!({"signature": "opaque"});
+                update(&mut updates, now + 1_602, "reasoning_completed", record);
+                let record = json!({"toolCallId": id, "title": "bash", "rawInput": input});
+                update(&mut updates, now + 1_603, "tool_call", record);
+                let record = json!({"toolCallId": id, "status": "in_progress"});
+                update(&mut updates, now + 1_700, "tool_call_update", record);
+                let record = json!({"toolCallId": id, "status": "completed", "rawOutput": output});
+                update(&mut updates, now + 2_100, "tool_call_update", record);
+                now += 2_200;
+            }
+            let reply = format!("Done {turn}. {padding}");
+            put(&mut chat, json!({"type": "assistant", "content": reply}));
+            event(&mut events, now + 100, "loop_started", json!({}));
+            event(&mut events, now + 600, "first_token", json!({}));
+            event(&mut events, now + 1_500, "turn_ended", json!({}));
+            let record = text(&reply);
+            update(&mut updates, now + 1_400, "agent_message_chunk", record);
+            now += 5_000;
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let write = |name: &str, contents: &str| {
+            let path = directory.path().join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, contents).unwrap();
+        };
+        if compacted {
+            let system = chat.lines().next().unwrap_or_default();
+            let continued = "{\"type\":\"user\",\"content\":\"Continued.\"}";
+            write("chat_history.jsonl", &format!("{system}\n{continued}\n"));
+            let checkpoint = "{\"compacted_history\":[]}";
+            write("compaction_checkpoints/c1.json", checkpoint);
+        } else {
+            write("chat_history.jsonl", &chat);
+        }
+        write("events.jsonl", &events);
+        write("updates.jsonl", &updates);
+        directory
+    }
+
+    /// How long a trace near the record limit takes to load and to open, with the transcript
+    /// read from the chat history and rebuilt from the update stream:
+    /// `cargo test -p xai-grok-pager --lib big_trace_timing -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "prints timings for a 460,000-record synthetic trace; about a minute unoptimized"]
+    fn big_trace_timing() {
+        let (turns, calls) = (330, 100);
+        for compacted in [false, true] {
+            let directory = big_session(turns, calls, compacted);
+            let started = std::time::Instant::now();
+            let data = super::super::data::load(directory.path()).unwrap();
+            let load = started.elapsed();
+            assert_eq!(data.tools.len(), turns * calls);
+            let started = std::time::Instant::now();
+            let (entries, _) = super::super::transcript::build(&data);
+            let transcript = started.elapsed();
+            assert_eq!(entries.len(), data.transcript.len());
+            let started = std::time::Instant::now();
+            let explorer = Explorer::new(&data);
+            let open = started.elapsed();
+            assert_eq!(explorer.visible.len(), data.transcript.len());
+            println!(
+                "compacted={compacted}: {} records, {} tools, {} entries; load {load:.2?} \
+                 (of which transcript {transcript:.2?}), explorer {open:.2?}",
+                data.events.len(),
+                data.tools.len(),
+                data.transcript.len(),
+            );
+        }
     }
 
     #[test]

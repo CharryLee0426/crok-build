@@ -1,5 +1,5 @@
 /**
- * The main list's order rules, as pure functions over `sessions:groups` values (DESIGN.md §2 "Projects and order").
+ * The main list's order rules, as pure functions over `sessions:groups` values.
  * The optimistic updates and the dev preview use them, so a move shows at once and matches what the relay will send.
  */
 import type { ProjectGroup, SessionRow } from "./types";

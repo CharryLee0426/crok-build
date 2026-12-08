@@ -2426,7 +2426,7 @@ mod tests {
         if std::env::var_os("GROK_HOME").is_none() {
             let home = xai_dirs::home_dir().expect("home resolves in tests");
             assert_eq!(
-                display_copy_path(&home.join(".grok").join("last-copy.txt")),
+                display_copy_path(&home.join(".crok").join("last-copy.txt")),
                 "~/.crok/last-copy.txt"
             );
         }

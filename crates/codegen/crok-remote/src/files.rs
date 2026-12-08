@@ -1,4 +1,4 @@
-//! Photos and files sent with prompts (relay/DESIGN.md §2, "Photos and files"): downloading what another device
+//! Photos and files sent with prompts: downloading what another device
 //! uploaded for a prompt, uploading the images of a prompt typed here, and the folder their files are saved in.
 
 use std::path::PathBuf;
@@ -10,10 +10,14 @@ use futures::StreamExt;
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 
+use crate::api::ApiError;
 use crate::link::{CallKind, ToRelay};
 
 /// What the relay takes per file.
 pub const MAX_FILE_BYTES: usize = 20 * 1024 * 1024;
+/// How long an upload waits to be told where to go, and how often it asks while the link is not connected.
+const UPLOAD_URL_WAIT: Duration = Duration::from_secs(30);
+const UPLOAD_URL_RETRY: Duration = Duration::from_secs(1);
 /// Saved files are kept this long (a session may read them again on a later turn).
 const KEEP: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
@@ -51,6 +55,40 @@ pub async fn download(url: &str, max: usize) -> anyhow::Result<Vec<u8>> {
     Ok(bytes)
 }
 
+/// Asks the relay where to upload a file (`files:uploadUrl`), for at most `wait`. The link leaves no mutation waiting
+/// for the connection, and this one only names a place: while it does not get through it is asked again every
+/// `retry`, so that an upload still outlasts a short loss of the connection.
+async fn upload_url(
+    link: &mpsc::UnboundedSender<ToRelay>,
+    retry: Duration,
+    wait: Duration,
+) -> anyhow::Result<String> {
+    let asking = async {
+        loop {
+            let (reply, answer) = oneshot::channel();
+            link.send(ToRelay::Call {
+                kind: CallKind::Mutation,
+                path: "files:uploadUrl".into(),
+                args: json!({}),
+                reply,
+            })
+            .map_err(|_| anyhow!("the relay connection closed"))?;
+            match answer.await.context("the relay connection closed")? {
+                Err(ApiError::Transport(_)) => tokio::time::sleep(retry).await,
+                answer => return answer.map_err(|error| anyhow!("{error}")),
+            }
+        }
+    };
+    let target = tokio::time::timeout(wait, asking)
+        .await
+        .context("the relay did not answer")??;
+    target
+        .get("url")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .context("the relay gave no upload URL")
+}
+
 /// Uploads bytes to the relay's file storage (`files:uploadUrl`, then a `POST`) and returns the storage id, which a
 /// transcript item names to claim it for its session.
 pub async fn upload(
@@ -58,23 +96,7 @@ pub async fn upload(
     bytes: Vec<u8>,
     content_type: &str,
 ) -> anyhow::Result<String> {
-    let (reply, answer) = oneshot::channel();
-    link.send(ToRelay::Call {
-        kind: CallKind::Mutation,
-        path: "files:uploadUrl".into(),
-        args: json!({}),
-        reply,
-    })
-    .map_err(|_| anyhow!("the relay connection closed"))?;
-    let target = tokio::time::timeout(Duration::from_secs(30), answer)
-        .await
-        .context("the relay did not answer")?
-        .context("the relay connection closed")?
-        .map_err(|error| anyhow!("{error}"))?;
-    let target = target
-        .get("url")
-        .and_then(Value::as_str)
-        .context("the relay gave no upload URL")?;
+    let target = upload_url(link, UPLOAD_URL_RETRY, UPLOAD_URL_WAIT).await?;
     let answer: Value = http()?
         .post(target)
         .header(reqwest::header::CONTENT_TYPE, content_type)
@@ -170,6 +192,76 @@ pub fn prune_saved() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A link that answers `files:uploadUrl` with each of `answers` in turn, and counts how often it was asked.
+    fn link_answering(
+        answers: Vec<Result<Value, ApiError>>,
+    ) -> (
+        mpsc::UnboundedSender<ToRelay>,
+        tokio::task::JoinHandle<usize>,
+    ) {
+        let (link, mut sent) = mpsc::unbounded_channel();
+        let relay = tokio::spawn(async move {
+            let mut asked = 0;
+            for answer in answers {
+                let Some(ToRelay::Call { path, reply, .. }) = sent.recv().await else {
+                    break;
+                };
+                assert_eq!(path, "files:uploadUrl");
+                asked += 1;
+                let _ = reply.send(answer);
+            }
+            asked
+        });
+        (link, relay)
+    }
+
+    #[tokio::test]
+    async fn an_upload_asks_again_where_to_go_while_the_link_is_not_connected() {
+        let offline = || Err(ApiError::Transport("not connected to the relay".into()));
+        let (link, relay) = link_answering(vec![
+            offline(),
+            offline(),
+            Ok(json!({ "url": "https://relay.example/upload" })),
+        ]);
+        let url = upload_url(&link, Duration::from_millis(1), Duration::from_secs(5))
+            .await
+            .expect("a URL");
+        assert_eq!(url, "https://relay.example/upload");
+        assert_eq!(relay.await.expect("the relay"), 3);
+    }
+
+    #[tokio::test]
+    async fn an_upload_the_relay_refuses_is_not_asked_for_again() {
+        let (link, relay) = link_answering(vec![
+            Err(ApiError::Function {
+                code: Some("FORBIDDEN".into()),
+                message: "no".into(),
+            }),
+            Ok(json!({ "url": "https://relay.example/upload" })),
+        ]);
+        assert!(
+            upload_url(&link, Duration::from_millis(1), Duration::from_secs(5))
+                .await
+                .is_err()
+        );
+        drop(link);
+        assert_eq!(relay.await.expect("the relay"), 1);
+    }
+
+    #[tokio::test]
+    async fn an_upload_gives_up_when_the_link_stays_away() {
+        let (link, mut sent) = mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            while let Some(ToRelay::Call { reply, .. }) = sent.recv().await {
+                let _ = reply.send(Err(ApiError::Transport("not connected".into())));
+            }
+        });
+        let error = upload_url(&link, Duration::from_millis(1), Duration::from_millis(30))
+            .await
+            .expect_err("no URL");
+        assert_eq!(error.to_string(), "the relay did not answer");
+    }
 
     #[test]
     fn safe_names_have_no_folders_or_spaces_and_keep_the_extension() {

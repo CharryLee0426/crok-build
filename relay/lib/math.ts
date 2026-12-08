@@ -1,5 +1,5 @@
 /**
- * Finds LaTeX math in a reply before Markdown parsing (relay/DESIGN.md §5 "Replies in Markdown", rules 1–7; the iOS
+ * Finds LaTeX math in a reply before Markdown parsing (the iOS
  * and Android apps implement the same scanner). `$…$` and `\(…\)` are inline, `$$…$$` and `\[…\]` display. Each span
  * becomes a placeholder the Markdown parser reads as an ordinary word, so `\(` keeps its backslash and `_` / `*` in TeX
  * never turn into emphasis; the renderer swaps placeholders back for math.

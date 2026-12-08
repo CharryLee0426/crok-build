@@ -75,6 +75,8 @@ data class AccountInfo(val name: String, val email: String?, val imageUrl: Strin
 sealed interface HomeEvent {
     /** Another computer was picked: the Sessions tab goes back to its root. */
     data object ComputerChanged : HomeEvent
+
+    /** Mark All as Read did not happen: the relay's own words (blank when it had none). */
     data class Failed(val message: String) : HomeEvent
 }
 
@@ -138,7 +140,7 @@ class HomeViewModel(private val engine: CrokEngine, private val selection: Compu
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _events.trySend(HomeEvent.Failed(e.message ?: e.javaClass.simpleName))
+                _events.trySend(HomeEvent.Failed(e.message.orEmpty()))
             }
         }
     }

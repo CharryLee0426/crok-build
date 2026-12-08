@@ -47,6 +47,8 @@ protocol AppEnvironment: AnyObject {
     var store: AuthStore { get }
     var drafts: DraftStore { get }
     var sessionCache: SessionListCache? { get }
+    /// The photos and files kept on this phone; they go with the account at sign-out.
+    var attachmentStore: AttachmentStore { get }
     /// The relay new sign-ins use: the one built into the app, or a developer's override. Nobody types it.
     var relayURL: String { get }
     /// Open the browser sheet as soon as a sign-in starts.
@@ -54,6 +56,11 @@ protocol AppEnvironment: AnyObject {
     func authService(serverURL: String) -> any DeviceAuthService
     func makeBackend(serverURL: String, credentials: StoredCredentials, initialToken: DeviceAccessToken?,
                      onRevoked: @escaping @Sendable () -> Void) -> any RelayBackend
+}
+
+extension AppEnvironment {
+    /// The one the views read.
+    var attachmentStore: AttachmentStore { .shared }
 }
 
 @MainActor

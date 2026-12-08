@@ -16,6 +16,14 @@ use serde::{Deserialize, Serialize};
 pub const OPENROUTER_BASE_URL: &str = "https://openrouter.ai/api/v1";
 pub const OPENROUTER_MODELS_URL: &str = "https://openrouter.ai/api/v1/models";
 pub const CACHE_TTL: Duration = Duration::from_secs(60 * 60);
+/// The most output a request asks an OpenRouter model for unless the user's configuration says
+/// otherwise, whatever the catalog lists.
+///
+/// The catalog's ceilings are not all real. A third of them are the context window less a tenth,
+/// and MiniMax M4 was listed at 524,288 tokens while MiniMax refused any request asking for more
+/// than 262,144. No reply needs more than this, and the ceilings the major providers enforce
+/// themselves (128,000 to 131,072) all fit under it.
+pub const DEFAULT_OUTPUT_CEILING: u64 = 131_072;
 const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_CATALOG_BYTES: usize = 16 * 1024 * 1024;
 const CACHE_VERSION: u32 = 1;
@@ -104,6 +112,16 @@ impl OpenRouterModel {
 
     pub fn supports_reasoning(&self) -> bool {
         self.supports_parameter("reasoning") || self.supports_parameter("reasoning_effort")
+    }
+
+    /// The output limit a request to this model asks for by default: the catalog's ceiling, held
+    /// to [`DEFAULT_OUTPUT_CEILING`]. `None` when the catalog lists none, which leaves the limit
+    /// to the provider.
+    pub fn default_output_limit(&self) -> Option<u64> {
+        self.top_provider
+            .max_completion_tokens
+            .filter(|limit| *limit > 0)
+            .map(|limit| limit.min(DEFAULT_OUTPUT_CEILING))
     }
 
     pub fn supports_parameter(&self, parameter: &str) -> bool {
@@ -422,6 +440,24 @@ mod tests {
                 .iter()
                 .any(|m| m.id == "provider/plain-chat" && !m.supports_tools())
         );
+    }
+
+    #[test]
+    fn the_default_output_limit_is_the_listed_one_up_to_the_ceiling() {
+        let listed = |limit: serde_json::Value| -> Option<u64> {
+            let model: OpenRouterModel = serde_json::from_value(serde_json::json!({
+                "id": "provider/model",
+                "top_provider": {"max_completion_tokens": limit},
+            }))
+            .unwrap();
+            model.default_output_limit()
+        };
+        assert_eq!(listed(8_192.into()), Some(8_192));
+        assert_eq!(listed(131_072.into()), Some(131_072));
+        // MiniMax M4 as listed; MiniMax itself refused anything over 262,144.
+        assert_eq!(listed(524_288.into()), Some(DEFAULT_OUTPUT_CEILING));
+        assert_eq!(listed(0.into()), None);
+        assert_eq!(listed(serde_json::Value::Null), None);
     }
 
     #[test]

@@ -4,7 +4,7 @@
 // sends a prompt, a stop and an info request, the computer handles them, and finally the phone signs the computer out.
 //
 // Approving a sign-in needs a signed-in person. Here `npx convex run --identity` stands in for the Clerk user, so the
-// deployment needs CLERK_JWT_ISSUER_DOMAIN set (any value works for this script; see relay/README.md).
+// deployment needs CLERK_JWT_ISSUER_DOMAIN set (any value works for this script).
 //
 //   npx convex dev            # in another terminal
 //   node scripts/e2e.mjs
@@ -197,7 +197,7 @@ await computer.mutation("bridge:completeCommand", {
   hostId,
   commandId: infoId,
   status: "done",
-  // The shape the crok bridge sends (relay/DESIGN.md, "An info result").
+  // The shape the crok bridge sends.
   result: {
     model: "grok-code",
     cwd: "/Users/e2e/project",
@@ -300,6 +300,12 @@ check(
 );
 check((await phone.query("sessions:get", { sessionDocId: catRow._id })).historyState === "requested", "the session shows it is loading");
 check(await computer.mutation("bridge:claimCommand", { hostId, commandId: historyCommand._id }), "a crok on that computer claims it");
+// A request a crok took minutes ago and never finished is asked again; scripts/functions-check.mjs covers that rule.
+await phone.mutation("sessions:watch", { sessionDocId: catRow._id });
+check(
+  !(await computer.query("bridge:inbox", { hostId })).commands.some((c) => c.type === "history"),
+  "while a crok reads it, opening the session again does not ask twice",
+);
 await computer.mutation("bridge:pushEvents", {
   hostId,
   sessionDocId: catRow._id,
@@ -431,13 +437,74 @@ check(
   revivedProject?.sessions.map((s) => [s.title, s.online]),
 );
 await computer.mutation("bridge:disconnect", { hostId: otherHost });
+const computerOnline = async () =>
+  (await phone.query("devices:list", {})).find((d) => d._id === meComputer.device.deviceId)?.online;
+check((await computerOnline()) === true, "a computer stays online while another of its crok processes runs");
 await phone.mutation("sessions:remove", { sessionDocId: catRow._id });
 const otherRow = revived.find((g) => g.key === otherGroup.key)?.sessions[0];
 if (otherRow) await phone.mutation("sessions:remove", { sessionDocId: otherRow._id });
 void goneDoc;
 
+// A computer with hundreds of sessions on disk: the rows its crok only listed do not hide the ones it runs, and the
+// end of a listing drops at most 500 sessions deleted there (the next listing takes the rest).
+console.log("A long catalog");
+const fillerPath = "/Users/e2e/filler";
+const fillerIds = Array.from({ length: 600 }, (_, i) => `0199e2f0-${Date.now().toString(16)}-${i}`);
+for (let i = 0; i < fillerIds.length; i += 100) {
+  await computer.mutation("bridge:catalogUpdate", {
+    hostId,
+    syncId: begun.syncId,
+    sessions: fillerIds.slice(i, i + 100).map((id) => ({
+      sessionId: id,
+      title: "Filler",
+      cwd: fillerPath,
+      projectPath: fillerPath,
+      createdAt: oldTime,
+      lastActivityAt: oldTime,
+    })),
+    removed: [],
+  });
+}
+const lateId = `0199e2e4-${Date.now().toString(16)}`;
+await computer.mutation("bridge:upsertSession", {
+  hostId,
+  sessionId: lateId,
+  fields: { title: "Opened after the listing", cwd: "/Users/e2e/project", status: "idle" },
+});
+const longInbox = await computer.query("bridge:inbox", { hostId });
+check(
+  longInbox.hosted.includes(lateId) && longInbox.hosted.includes(sessionId),
+  "a crok that listed 600 sessions still has the ones it runs as its own",
+  longInbox.hosted,
+);
+await computer.mutation("bridge:closeSession", { hostId, sessionId: lateId });
+// Refresh lets the computer list again at once; it lists only the session still there.
+await phone.mutation("sessions:refresh", {});
+const relist = await computer.mutation("bridge:beginCatalog", { hostId });
+check(typeof relist?.syncId === "string", "after a Refresh the computer lists its sessions at once", relist);
+const firstPass = await computer.mutation("bridge:finishCatalog", { hostId, syncId: relist.syncId, sessionIds: [sessionId] });
+check(firstPass.removed === 500, "the end of a listing drops at most 500 deleted sessions", firstPass);
+check(
+  (await phone.query("sessions:groups", {})).some((g) => g.path === fillerPath),
+  "a project keeps its place while sessions of it are left",
+);
+await phone.mutation("sessions:refresh", {});
+const relistAgain = await computer.mutation("bridge:beginCatalog", { hostId });
+check(typeof relistAgain?.syncId === "string", "and again after the next Refresh", relistAgain);
+const secondPass = await computer.mutation("bridge:finishCatalog", {
+  hostId,
+  syncId: relistAgain.syncId,
+  sessionIds: [sessionId],
+});
+check(secondPass.removed === 101, "the next listing drops the rest", secondPass);
+check(
+  !(await phone.query("sessions:groups", {})).some((g) => g.path === fillerPath),
+  "and the project left empty with them",
+);
+
 console.log("Offline and sign-out");
 await computer.mutation("bridge:disconnect", { hostId });
+check((await computerOnline()) === false, "and goes offline with its last one");
 const afterDisconnect = await phone.query("sessions:get", { sessionDocId });
 check(afterDisconnect.online === false, "a disconnected host's session goes offline");
 let offlineError;

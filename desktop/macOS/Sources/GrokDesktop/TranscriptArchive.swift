@@ -42,9 +42,15 @@ final class TranscriptArchive: @unchecked Sendable {
         var detail: Int
         var detailHash: Int
         var attachments: [UUID]?
+        // Set after the message was first written, with nothing else changing: a rating on a
+        // finished reply, the device a tool call turned out to act on.
+        var rating: Int?
+        var remoteFrom: String?
+        var device: DeviceCall?
 
         init(_ message: Message) {
             id = message.id; kind = message.kind; status = message.status; toolID = message.toolID; createdAt = message.createdAt
+            rating = message.rating; remoteFrom = message.remoteFrom; device = message.device
             text = message.text.utf8.count
             textHash = Self.hash(message.text, whole: message.kind == .tool)
             detail = message.detail?.utf8.count ?? -1
@@ -192,5 +198,6 @@ final class TranscriptArchive: @unchecked Sendable {
     static func same(_ a: Message, _ b: Message) -> Bool {
         a.id == b.id && a.kind == b.kind && a.status == b.status && a.toolID == b.toolID && a.createdAt == b.createdAt
             && a.text == b.text && a.detail == b.detail && a.attachments == b.attachments
+            && a.rating == b.rating && a.remoteFrom == b.remoteFrom && a.device == b.device
     }
 }

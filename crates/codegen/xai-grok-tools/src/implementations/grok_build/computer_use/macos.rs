@@ -256,9 +256,9 @@ pub fn mouse(
             if clicks > 0 {
                 CGEventSetIntegerValueField(event, MOUSE_CLICK_STATE, clicks);
             }
-            if flags != 0 {
-                CGEventSetFlags(event, flags);
-            }
+            // Always, also for none: an event left alone takes the modifiers the system believes
+            // are down, so a plain click could arrive as a modified one.
+            CGEventSetFlags(event, flags);
         }
         post(event, source)
     }
@@ -277,10 +277,31 @@ pub fn key(code: u16, down: bool, flags: u64) -> Result<(), String> {
     }
 }
 
+/// The most UTF-16 units one keyboard event carries as its Unicode string.
+const UNICODE_STRING_UNITS: usize = 20;
+
+/// `text` as UTF-16 in chunks of at most `max` units, cut between characters: a surrogate pair
+/// split across two events arrives as two broken characters.
+fn utf16_chunks(text: &str, max: usize) -> Vec<Vec<u16>> {
+    let mut chunks = Vec::new();
+    let mut chunk: Vec<u16> = Vec::new();
+    let mut units = [0u16; 2];
+    for ch in text.chars() {
+        let encoded = ch.encode_utf16(&mut units);
+        if !chunk.is_empty() && chunk.len() + encoded.len() > max {
+            chunks.push(std::mem::take(&mut chunk));
+        }
+        chunk.extend_from_slice(encoded);
+    }
+    if !chunk.is_empty() {
+        chunks.push(chunk);
+    }
+    chunks
+}
+
 /// Type text whatever the keyboard layout: each chunk travels as the event's Unicode string.
 pub fn type_unicode(text: &str) -> Result<(), String> {
-    let units: Vec<u16> = text.encode_utf16().collect();
-    for chunk in units.chunks(20) {
+    for chunk in utf16_chunks(text, UNICODE_STRING_UNITS) {
         for down in [true, false] {
             // SAFETY: `chunk` outlives the call; the event and source are released by `post`
             unsafe {
@@ -304,9 +325,34 @@ pub fn scroll(vertical: i32, horizontal: i32, flags: u64) -> Result<(), String> 
         let source = CGEventSourceCreate(HID_SYSTEM_STATE);
         let event =
             CGEventCreateScrollWheelEvent2(source, SCROLL_UNIT_LINE, 2, vertical, horizontal, 0);
-        if !event.is_null() && flags != 0 {
+        if !event.is_null() {
             CGEventSetFlags(event, flags);
         }
         post(event, source)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn utf16_chunks_never_split_a_character() {
+        // One unit, then twelve surrogate pairs: a cut every 20 units lands inside a pair.
+        let text = format!("x{}", "😀".repeat(12));
+        let chunks = utf16_chunks(&text, UNICODE_STRING_UNITS);
+        assert_eq!(chunks.iter().map(Vec::len).collect::<Vec<_>>(), [19, 6]);
+        for chunk in &chunks {
+            assert!(String::from_utf16(chunk).is_ok(), "{chunk:?}");
+        }
+        assert_eq!(String::from_utf16(&chunks.concat()).unwrap(), text);
+
+        assert!(utf16_chunks("", 20).is_empty());
+        assert_eq!(
+            utf16_chunks("abcde", 2),
+            [vec![97, 98], vec![99, 100], vec![101]]
+        );
+        // A character wider than the limit still travels whole.
+        assert_eq!(utf16_chunks("😀", 1).len(), 1);
     }
 }

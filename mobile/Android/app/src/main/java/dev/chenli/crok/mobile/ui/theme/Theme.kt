@@ -20,8 +20,8 @@ import dev.chenli.crok.mobile.data.ThemeMode
 
 /**
  * Crok's semantic colour tokens (Telegram's Theme.java keys, iOS PresentationTheme): every screen asks for a role, not
- * a hex value. Light is Crok Day's neutrals, dark is Crok Night's, both with Telegram's blue accent (relay/DESIGN.md §5,
- * "Look"): links, buttons, switches, selection, unread badges, the Menu pill and ticks. Online dots stay green.
+ * a hex value. Light is Crok Day's neutrals, dark is Crok Night's, both with Telegram's blue accent:
+ * links, buttons, switches, selection, unread badges, the Menu pill and ticks. Online dots stay green.
  */
 @Immutable
 data class CrokColors(
@@ -57,7 +57,7 @@ data class CrokColors(
     val glassTint: Color,
     val glassRim: Color,
     val avatars: List<Color>,
-    /** Code highlighting (relay/DESIGN.md §5 "Replies in Markdown", GitHub's colours). */
+    /** Code highlighting. */
     val syntax: SyntaxColors,
 )
 

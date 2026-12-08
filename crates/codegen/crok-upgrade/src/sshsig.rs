@@ -135,10 +135,7 @@ fn parse_public_key(blob: &[u8]) -> Result<[u8; 32]> {
 }
 
 fn decode_armor(text: &str) -> Result<Vec<u8>> {
-    let mut lines = text
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty());
+    let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
     if lines.next() != Some("-----BEGIN SSH SIGNATURE-----") {
         bail!("missing the SSH signature header");
     }
@@ -243,9 +240,7 @@ YYwiBSa9FEacYwZYexifjKy4X2Md7OywI=
         let other =
             "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n";
         let keys = TrustedKeys::parse(other).unwrap();
-        let error = keys
-            .verify(MESSAGE, SIGNATURE, "crok-release")
-            .unwrap_err();
+        let error = keys.verify(MESSAGE, SIGNATURE, "crok-release").unwrap_err();
         assert!(error.to_string().contains("does not trust"), "{error}");
     }
 

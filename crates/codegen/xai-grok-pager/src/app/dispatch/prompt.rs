@@ -1765,11 +1765,7 @@ pub(super) fn handle_prompt_response(
             &result,
             Ok(pr) if !was_cancelling && pr.stop_reason == acp::StopReason::EndTurn
         );
-        if completed_end_turn
-            && offer_quick_feedback
-            && !agent.bash_turn
-            && !screen_is_minimal
-        {
+        if completed_end_turn && offer_quick_feedback && !agent.bash_turn && !screen_is_minimal {
             agent.arm_quick_feedback();
         }
         if execute_plan_settled {

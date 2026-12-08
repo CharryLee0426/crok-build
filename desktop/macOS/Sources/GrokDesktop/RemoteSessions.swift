@@ -1,6 +1,6 @@
 import Foundation
 
-// Sessions on the person's other computers (relay/DESIGN.md §4, "Sessions on other computers"). While this
+// Sessions on the person's other computers. While this
 // Mac is signed in to remote control, a harness of its own keeps running in the background ("the remote
 // host"): it makes the Mac reachable even with no task open, runs prompts other devices send to sessions
 // nobody has open here, and lists the other computers' sessions for the sidebar. Opening one makes a task

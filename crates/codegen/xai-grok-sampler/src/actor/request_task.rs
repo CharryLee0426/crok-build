@@ -367,6 +367,15 @@ async fn apply_retry_decision(
     let rate_limit_threshold = config
         .rate_limit_retry_threshold
         .unwrap_or(retry_policy.rate_limit_retry_threshold);
+    // The provider refused the output limit and a lower one was learned from the refusal, so the
+    // same request now asks for less: send it again at once. Each refusal lowers the limit, so
+    // this cannot go round on one limit, and the retry budget bounds it like any other retry.
+    if client.take_output_limit_lowered() && *retry_count + 1 < max_retries {
+        *retry_count += 1;
+        emit_retrying(event_tx, request_id, *retry_count, max_retries, err);
+        return true;
+    }
+
     let decision = classify_error(err, *retry_count, max_retries, rate_limit_threshold);
 
     // Connection-reset / broken-pipe on body upload often means nginx rejected an oversized payload before responding 413

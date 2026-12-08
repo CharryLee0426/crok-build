@@ -1,6 +1,6 @@
 import XCTest
 
-/// Replies in Markdown (relay/DESIGN.md §5) in demo mode: the showcase reply (relay/scripts/markdown-showcase.md) from
+/// Replies in Markdown in demo mode: the showcase reply (relay/scripts/markdown-showcase.md) from
 /// end to start in light and dark, its wide table and formula scrolled sideways, Copy on a code block, and a reply
 /// streaming in through an unclosed fence and an unclosed `$$`. Screenshots as in `DemoTourUITests`
 /// (`TEST_RUNNER_CROK_SCREENSHOT_DIR`).

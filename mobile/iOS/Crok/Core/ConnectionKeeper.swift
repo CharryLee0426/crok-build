@@ -1,6 +1,6 @@
 import Foundation
 
-/// Keeps a phone's link to the relay alive (relay/DESIGN.md §5 "Staying connected"). A phone's WebSocket dies when the
+/// Keeps a phone's link to the relay alive. A phone's WebSocket dies when the
 /// app is suspended or the network changes, and ConvexMobile does not always recover on its own: its connect has no
 /// timeout (a socket can stay "connecting" for good, and every query and mutation waits behind it), and on reconnect
 /// it keeps the old access token when a refresh fails. So, on returning to the foreground, on the network coming back

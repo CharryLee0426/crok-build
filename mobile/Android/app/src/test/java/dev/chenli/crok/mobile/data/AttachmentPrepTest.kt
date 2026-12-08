@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.net.Uri
+import androidx.core.content.FileProvider
 import androidx.test.core.app.ApplicationProvider
 import dev.chenli.crok.mobile.logic.AttachmentKind
 import java.io.File
@@ -17,7 +18,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** Preparing picks for upload (relay/DESIGN.md §5 "Preparing an upload"), on Robolectric's native graphics. */
+/** Preparing picks for upload, on Robolectric's native graphics. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [36])
@@ -76,6 +77,21 @@ class AttachmentPrepTest {
         assertEquals("text/markdown", outcome.mimeType)
         assertEquals("# Notes\n", outcome.file.readText())
         assertEquals(null, outcome.thumbFile)
+    }
+
+    @Test
+    fun aCameraCaptureIsGoneOnceItIsPrepared() {
+        // The camera app wrote the photo where the FileProvider's `camera` path points (res/xml/file_paths.xml).
+        val capture = File(File(context.cacheDir, RelayFiles.CAMERA_DIR).apply { mkdirs() }, "capture-1.jpg")
+        File(picture("IMG_2.jpg", 640, 480, Bitmap.CompressFormat.JPEG).path!!).copyTo(capture)
+        val uri = FileProvider.getUriForFile(context, RelayFiles.authority(context), capture)
+        val outcome = prepare(uri, fromPhotos = true) as PrepOutcome.Prepared
+        assertTrue("what is uploaded is the copy in the outbox", outcome.file.isFile && outcome.file.length() > 0)
+        assertTrue("the capture was only the way in", !capture.exists())
+        // A pick from anywhere else stays where it is.
+        val file = File(source, "notes.md").apply { writeText("# Notes\n") }
+        prepare(Uri.fromFile(file), fromPhotos = false) as PrepOutcome.Prepared
+        assertTrue(file.exists())
     }
 
     @Test

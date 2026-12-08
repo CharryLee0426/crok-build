@@ -184,7 +184,7 @@ enum GrokTutorial {
 
             Two of those deserve a second look:
 
-            - **`/compact`** takes an optional hint: `/compact keep the auth details`.
+            - **`/compact`** compresses the conversation history to free up context.
               Check context usage anytime with `/context` — Crok also auto-compacts
               when the window fills up.
             - **`/rewind`** (or **`/undo`**) rewinds the conversation to an earlier
@@ -272,8 +272,8 @@ enum GrokTutorial {
             codebase read-only, designs an approach, and presents a plan you approve
             *before* any code is written.
 
-            - **`Shift+Tab`** (prompt focused) cycles the mode: Normal → Plan →
-              Always-approve.
+            - **`Shift+Tab`** (prompt focused) cycles the mode: Normal → Plan → Auto →
+              Always-approve. Auto is skipped when the auto-mode gate is off.
             - **`/plan`** enters plan mode directly; `/plan <task>` plans that task in
               one step.
 

@@ -1,5 +1,6 @@
 package dev.chenli.crok.mobile.ui
 
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -26,6 +27,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -36,11 +38,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.createSavedStateHandle
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -59,6 +63,7 @@ import dev.chenli.crok.mobile.ui.common.CrokIcons
 import dev.chenli.crok.mobile.ui.common.GlassMenuRow
 import dev.chenli.crok.mobile.ui.common.GlassTab
 import dev.chenli.crok.mobile.ui.common.GlassTabScaffold
+import dev.chenli.crok.mobile.ui.common.errorWords
 import dev.chenli.crok.mobile.ui.session.InfoSetup
 import dev.chenli.crok.mobile.ui.session.NewSessionTarget
 import dev.chenli.crok.mobile.ui.session.SessionInfoSheet
@@ -140,7 +145,7 @@ data object AppearanceRoute
 fun CrokRoot(appViewModel: AppViewModel, browserMissing: StateFlow<String?>) {
     val settings by appViewModel.settings.collectAsStateWithLifecycle()
     val auth by appViewModel.authState.collectAsStateWithLifecycle()
-    val engine by appViewModel.engine.collectAsStateWithLifecycle()
+    val account by appViewModel.account.collectAsStateWithLifecycle()
     val missing by browserMissing.collectAsStateWithLifecycle()
     val theme = settings?.theme ?: ThemeMode.System
     val dark = isDarkFor(theme)
@@ -176,8 +181,16 @@ fun CrokRoot(appViewModel: AppViewModel, browserMissing: StateFlow<String?>) {
                         onOpenAgain = appViewModel::openAgain,
                         onCancel = appViewModel::cancelSignIn,
                     )
-                    is AuthState.SignedIn -> engine?.let { current ->
-                        SignedInApp(current, AppearanceUiState(theme, appearance), appViewModel)
+                    is AuthState.SignedIn -> account?.let { current ->
+                        // The screens' view models live in the sign-in's own store, cleared on sign-out: NavHost keeps
+                        // them wherever LocalViewModelStoreOwner says, which would be the activity. A navigation
+                        // controller cannot move to another store, so each sign-in gets its own, under a key that is
+                        // the same again after the app was killed (the saved stack is found).
+                        key(current.number) {
+                            CompositionLocalProvider(LocalViewModelStoreOwner provides current) {
+                                SignedInApp(current.engine, AppearanceUiState(theme, appearance), appViewModel)
+                            }
+                        }
                     }
                 }
             }
@@ -205,7 +218,7 @@ private fun SignedInApp(engine: CrokEngine, appearance: AppearanceUiState, appVi
     val nav = rememberNavController()
     val graph = (LocalContext.current.applicationContext as CrokApplication).graph
     // Keyed by the account so a different sign-in never reuses another account's screens.
-    androidx.compose.runtime.key(engine) {
+    key(engine) {
         NavHost(navController = nav, startDestination = HomeRoute) {
             composable<HomeRoute> {
                 HomeTabs(
@@ -330,10 +343,20 @@ private fun HomeTabs(
     fun pop() {
         savedStack = SessionsPage.save(stack.dropLast(1))
     }
+    val context = LocalContext.current
+    val resources = LocalResources.current
     LaunchedEffect(home) {
         home.events.collect { event ->
-            // Another computer: its list starts at the root (Telegram's account switch).
-            if (event is HomeEvent.ComputerChanged) savedStack = emptyList()
+            when (event) {
+                // Another computer: its list starts at the root (Telegram's account switch).
+                HomeEvent.ComputerChanged -> savedStack = emptyList()
+                // A toast: Mark All as Read is asked from the tab bar's menu and from several screens.
+                is HomeEvent.Failed -> Toast.makeText(
+                    context,
+                    resources.getString(R.string.sessions_action_failed, resources.errorWords(event.message)),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
         }
     }
     BackHandler(enabled = tab == 0 && stack.isNotEmpty()) { pop() }
@@ -442,7 +465,7 @@ data class HomeTabActions(
 const val O11Y_TAB = 2
 
 /**
- * The two tabs, Sessions and Profile, under a floating Liquid Glass tab bar (mobile/DESIGN.md "Tabs"), and o11y in
+ * The two tabs, Sessions and Profile, under a floating Liquid Glass tab bar, and o11y in
  * dev builds ([showO11y]). Sessions shows the selected computer's unread count, and a long press offers Mark All as
  * Read; Profile shows the account picture (ringed while selected) and the other computers' unread count, and a long
  * press opens the computer switcher. o11y has no badge and no menu.

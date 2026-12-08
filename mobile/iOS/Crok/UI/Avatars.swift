@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 /// Telegram's topic glyph: a speech bubble (a circle with a short tail at the bottom left) in the topic's colour, with
-/// the title's first letter (mobile/DESIGN.md "Topic icon").
+/// the title's first letter.
 struct TopicIconView: View {
     let sessionDocId: DocID
     let title: String

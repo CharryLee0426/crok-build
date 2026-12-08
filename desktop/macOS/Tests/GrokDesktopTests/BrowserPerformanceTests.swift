@@ -339,7 +339,7 @@ final class BrowserPerformanceTests: XCTestCase {
         try await eventually { tabs.allSatisfy { $0.title == "Tab page" && !$0.isLoading } }
         let loaded = Self.milliseconds(since: start)
         let open = Self.footprint
-        weak var view = tabs[0].webView
+        weak let view = tabs[0].webView
         XCTAssertNotNil(view)
         start = DispatchTime.now().uptimeNanoseconds
         tabs.forEach { browser.close($0) }

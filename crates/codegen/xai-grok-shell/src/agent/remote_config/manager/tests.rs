@@ -2259,8 +2259,14 @@ fn register_provider_model_routes_unlisted_openrouter_and_codex_models() {
     assert!(!mgr.has_fetched_real_catalog());
     let cfg = mgr.inner.cfg.read().clone();
     mgr.apply_config(cfg);
-    assert!(mgr.models().contains_key("openrouter/fixture-registration/new-chat"));
-    assert!(mgr.models().contains_key("openai-codex/future-codex-registration"));
+    assert!(
+        mgr.models()
+            .contains_key("openrouter/fixture-registration/new-chat")
+    );
+    assert!(
+        mgr.models()
+            .contains_key("openai-codex/future-codex-registration")
+    );
 }
 
 #[test]
@@ -2278,7 +2284,10 @@ fn register_provider_model_honors_disabled_and_allowed_models() {
         "openai-codex/disabled-registration",
     ] {
         mgr.register_provider_model(id);
-        assert!(!mgr.models().contains_key(id), "disabled models stay absent");
+        assert!(
+            !mgr.models().contains_key(id),
+            "disabled models stay absent"
+        );
     }
     for id in [
         "openrouter/fixture-registration/not-allowed",
@@ -2287,7 +2296,10 @@ fn register_provider_model_honors_disabled_and_allowed_models() {
         mgr.register_provider_model(id);
         let catalog = mgr.models();
         let model = catalog.get(id).expect("nonselectable metadata is retained");
-        assert!(!model.info.user_selectable, "registration cannot bypass allowlist");
+        assert!(
+            !model.info.user_selectable,
+            "registration cannot bypass allowlist"
+        );
         assert!(mgr.task_model_error(id).is_some());
     }
     let allowed = "openrouter/fixture-registration/allowed";
@@ -2324,7 +2336,9 @@ fn register_provider_model_keeps_configured_credentials_and_model_overrides() {
         let catalog = mgr.models();
         let model = catalog.get(id).unwrap();
         assert_eq!(
-            resolve_credentials(model, Some("xai-session-fixture")).api_key.as_deref(),
+            resolve_credentials(model, Some("xai-session-fixture"))
+                .api_key
+                .as_deref(),
             Some(expected_key),
         );
         assert!(model.effective_auth_provider().is_none());

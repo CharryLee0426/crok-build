@@ -38,6 +38,7 @@ import dev.chenli.crok.mobile.logic.BotCardKind
 import dev.chenli.crok.mobile.logic.BotCardProblem
 import dev.chenli.crok.mobile.logic.ComposerCommands
 import dev.chenli.crok.mobile.ui.common.CrokIcons
+import dev.chenli.crok.mobile.ui.common.errorWords
 import dev.chenli.crok.mobile.ui.theme.CrokTheme
 
 /** One button of a bot card's inline keyboard. */
@@ -114,7 +115,7 @@ fun BotCardRow(card: BotCard, bot: BotContext, onApply: (cardId: String, value: 
             when (val problem = card.problem) {
                 is BotCardProblem.NoMatch -> ProblemLine(stringResource(R.string.bot_no_match, problem.argument))
                 is BotCardProblem.Ambiguous -> ProblemLine(stringResource(R.string.bot_ambiguous, problem.argument))
-                is BotCardProblem.Failed -> ProblemLine(stringResource(R.string.bot_failed, problem.message))
+                is BotCardProblem.Failed -> ProblemLine(stringResource(R.string.bot_failed, errorWords(problem.message)))
                 null -> Unit
             }
         }

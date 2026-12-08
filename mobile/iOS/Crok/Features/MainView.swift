@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// Signed in: Sessions and Profile (mobile/DESIGN.md "Tabs"), and o11y in dev builds ("o11y"). Holding Sessions
+/// Signed in: Sessions and Profile, and o11y in dev builds ("o11y"). Holding Sessions
 /// offers Mark All as Read for the selected computer; holding Profile opens the computer switcher, the way Telegram
 /// switches accounts.
 struct MainView: View {
@@ -151,7 +151,7 @@ struct UIMenuButtonOverlay: UIViewRepresentable {
     }
 }
 
-/// A screen on the Sessions stack: a session, or a new one about to start (relay/DESIGN.md §5 "New sessions"), which
+/// A screen on the Sessions stack: a session, or a new one about to start, which
 /// becomes that session in the same entry once the relay made it.
 enum SessionRoute: Hashable {
     case session(DocID)

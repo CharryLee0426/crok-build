@@ -37,12 +37,16 @@ impl Permissions {
 /// Compares the new code at `new` with the installed code at `installed`, an app bundle or an
 /// executable.
 pub fn compare(installed: &Path, new: &Path) -> Permissions {
-    let Some(requirement) = designated_requirement(installed).filter(|req| names_a_signer(req)) else {
+    let Some(requirement) = designated_requirement(installed).filter(|req| names_a_signer(req))
+    else {
         return Permissions::NothingToKeep;
     };
     match meets(new, &requirement) {
         Ok(()) => Permissions::Kept,
-        Err(reason) => Permissions::Lost { requirement, reason },
+        Err(reason) => Permissions::Lost {
+            requirement,
+            reason,
+        },
     }
 }
 
@@ -91,7 +95,8 @@ fn parse_requirement(text: &str) -> Option<String> {
     text.lines()
         .find_map(|line| {
             let line = line.trim_start().trim_start_matches('#').trim_start();
-            line.strip_prefix("designated =>").map(|req| req.trim().to_string())
+            line.strip_prefix("designated =>")
+                .map(|req| req.trim().to_string())
         })
         .filter(|req| !req.is_empty())
 }
@@ -138,9 +143,15 @@ mod tests {
 
     #[test]
     fn only_a_named_signer_outlives_a_build() {
-        assert!(names_a_signer("identifier \"dev.chenli.crok\" and certificate leaf = H\"4d47\""));
-        assert!(names_a_signer("identifier \"com.apple.ls\" and anchor apple"));
-        assert!(!names_a_signer("cdhash H\"65208debc1ae387085711e415702ff4935cded28\""));
+        assert!(names_a_signer(
+            "identifier \"dev.chenli.crok\" and certificate leaf = H\"4d47\""
+        ));
+        assert!(names_a_signer(
+            "identifier \"com.apple.ls\" and anchor apple"
+        ));
+        assert!(!names_a_signer(
+            "cdhash H\"65208debc1ae387085711e415702ff4935cded28\""
+        ));
     }
 
     /// Ad hoc code names only its own hash, so there is nothing to keep, and a requirement naming
@@ -154,11 +165,21 @@ mod tests {
         for path in [&installed, &new] {
             std::fs::copy("/usr/bin/true", path).unwrap();
             let output = Command::new("/usr/bin/codesign")
-                .args(["--force", "--sign", "-", "--identifier", "dev.chenli.crok.unit-test"])
+                .args([
+                    "--force",
+                    "--sign",
+                    "-",
+                    "--identifier",
+                    "dev.chenli.crok.unit-test",
+                ])
                 .arg(path)
                 .output()
                 .unwrap();
-            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
         }
         assert!(!carries_over(&installed));
         assert_eq!(compare(&installed, &new), Permissions::NothingToKeep);

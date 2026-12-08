@@ -453,6 +453,203 @@ async fn retries_on_500_then_succeeds() {
     );
 }
 
+/// An OpenRouter stand-in for a model whose provider takes at most `limit` output tokens, whatever
+/// the catalog lists. A request asking for more is refused the way `refuse` says; one within the
+/// limit is answered. Returns the `max_tokens` of each request it received.
+async fn output_limit_server(
+    limit: u64,
+    refuse: fn(u64) -> axum::response::Response,
+) -> (MockServer, Arc<std::sync::Mutex<Vec<Option<u64>>>>) {
+    use axum::response::IntoResponse;
+    let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = Arc::clone(&asked);
+    let app = Router::new().route(
+        "/v1/chat/completions",
+        post(move |axum::Json(body): axum::Json<serde_json::Value>| {
+            let sink = Arc::clone(&sink);
+            async move {
+                let max_tokens = body.get("max_tokens").and_then(serde_json::Value::as_u64);
+                sink.lock().unwrap().push(max_tokens);
+                if max_tokens.is_some_and(|asked| asked > limit) {
+                    return refuse(limit);
+                }
+                let events = sse::chat_completion_events("ok", "fixture-model");
+                Sse::new(stream::iter(
+                    events.into_iter().map(Ok::<_, std::convert::Infallible>),
+                ))
+                .into_response()
+            }
+        }),
+    );
+    (MockServer::spawn(app).await, asked)
+}
+
+/// MiniMax's refusal as OpenRouter relays it: a 200 whose stream carries the error.
+fn refuse_inside_the_stream(limit: u64) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let error = json!({
+        "id": "gen-fixture", "object": "chat.completion.chunk", "created": 0,
+        "model": "minimax/minimax-m4", "provider": "Minimax",
+        "error": {
+            "code": 400,
+            "message": format!("Minimax midstream error: invalid params, model[MiniMax-M4] does not support max tokens > {limit}"),
+        },
+        "choices": [{"index": 0, "delta": {"content": ""}, "finish_reason": "error"}],
+    });
+    Sse::new(stream::iter([Ok::<_, std::convert::Infallible>(
+        Event::default().data(error.to_string()),
+    )]))
+    .into_response()
+}
+
+/// A provider's 400 as OpenRouter wraps it: its own message is inside `metadata.raw`.
+fn refuse_with_a_400(limit: u64) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let raw = json!({"error": {"message": format!(
+        "max_tokens is too large: 524288. This model supports at most {limit} completion tokens, whereas you provided 524288."
+    ), "type": "invalid_request_error"}});
+    (
+        StatusCode::BAD_REQUEST,
+        json!({"error": {
+            "message": "Provider returned error", "code": 400,
+            "metadata": {"raw": raw.to_string(), "provider_name": "Fixture"},
+        }})
+        .to_string(),
+    )
+        .into_response()
+}
+
+/// `model` on the stand-in, listed with twice the output its provider takes.
+fn listed_too_high(base_url: String, model: &str) -> SamplerConfig {
+    SamplerConfig {
+        api_backend: ApiBackend::OpenRouter,
+        max_completion_tokens: Some(524_288),
+        context_window: 1_000_000,
+        ..test_config(base_url, model)
+    }
+}
+
+/// OpenRouter listed MiniMax M4 with 524,288 output tokens; MiniMax refused more than 262,144
+/// inside the stream, and every turn failed with that error. The refusal now teaches the limit:
+/// the turn is sent again at once with it, and later requests start from it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_output_limit_is_learned_and_the_turn_sent_again_at_once() {
+    for (model, refuse, limit) in [
+        (
+            "fixture-refuses/in-the-stream",
+            refuse_inside_the_stream as fn(u64) -> axum::response::Response,
+            262_144,
+        ),
+        ("fixture-refuses/with-a-400", refuse_with_a_400, 16_384),
+    ] {
+        let (server, asked) = output_limit_server(limit, refuse).await;
+        let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+        let handle = SamplerActor::spawn(
+            listed_too_high(server.base_url(), model),
+            RetryPolicy::default(),
+            event_tx,
+        );
+
+        let started = tokio::time::Instant::now();
+        handle.submit(RequestId::from("req-refused"), user_request("hi"));
+        let events = drain_until_terminal(&mut event_rx, Duration::from_secs(15)).await;
+        assert!(
+            matches!(events.last(), Some(SamplingEvent::Completed { .. })),
+            "{model}: {:?}",
+            events.last()
+        );
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, SamplingEvent::Retrying { attempt: 1, .. })),
+            "{model}: the refusal is reported as a retry"
+        );
+        // An ordinary first retry waits about two seconds; this one has nothing to wait for.
+        assert!(
+            started.elapsed() < Duration::from_millis(1500),
+            "{model}: sent again at once, took {:?}",
+            started.elapsed()
+        );
+        assert_eq!(
+            *asked.lock().unwrap(),
+            vec![Some(524_288), Some(limit)],
+            "{model}"
+        );
+
+        // The next turn asks for the learned limit from the start.
+        handle.submit(RequestId::from("req-after"), user_request("again"));
+        let events = drain_until_terminal(&mut event_rx, Duration::from_secs(15)).await;
+        assert!(matches!(
+            events.last(),
+            Some(SamplingEvent::Completed { .. })
+        ));
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, SamplingEvent::Retrying { .. })),
+            "{model}: nothing is refused once the limit is known"
+        );
+        assert_eq!(
+            *asked.lock().unwrap(),
+            vec![Some(524_288), Some(limit), Some(limit)],
+            "{model}"
+        );
+        server.shutdown();
+    }
+}
+
+/// Side calls (titles, summaries) collect a whole reply without the actor's retry loop.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_side_call_refused_for_its_output_limit_is_sent_again_with_the_limit() {
+    let (server, asked) = output_limit_server(262_144, refuse_inside_the_stream).await;
+    let client = xai_grok_sampler::SamplingClient::new(listed_too_high(
+        server.base_url(),
+        "fixture-refuses/a-side-call",
+    ))
+    .unwrap();
+    let response = client
+        .conversation_collect(user_request("Name this session."))
+        .await
+        .unwrap();
+    assert_eq!(response.assistant().unwrap().content.as_ref(), "ok");
+    assert_eq!(*asked.lock().unwrap(), vec![Some(524_288), Some(262_144)]);
+    server.shutdown();
+}
+
+/// A 400 about anything else is still final: one request, no retry, nothing learned.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_400_that_is_not_about_the_output_limit_is_not_sent_again() {
+    fn refuse_the_request(_limit: u64) -> axum::response::Response {
+        use axum::response::IntoResponse;
+        (
+            StatusCode::BAD_REQUEST,
+            json!({"error": {"message": "tools.0.function.parameters is not a valid schema", "code": 400}})
+                .to_string(),
+        )
+            .into_response()
+    }
+    let (server, asked) = output_limit_server(0, refuse_the_request).await;
+    let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+    let handle = SamplerActor::spawn(
+        listed_too_high(server.base_url(), "fixture-refuses/something-else"),
+        RetryPolicy::default(),
+        event_tx,
+    );
+    handle.submit(RequestId::from("req-400"), user_request("hi"));
+    let events = drain_until_terminal(&mut event_rx, Duration::from_secs(15)).await;
+    assert!(matches!(events.last(), Some(SamplingEvent::Failed { .. })));
+    assert_eq!(*asked.lock().unwrap(), vec![Some(524_288)]);
+
+    handle.submit(RequestId::from("req-400-again"), user_request("hi"));
+    drain_until_terminal(&mut event_rx, Duration::from_secs(15)).await;
+    assert_eq!(
+        *asked.lock().unwrap(),
+        vec![Some(524_288), Some(524_288)],
+        "the limit asked for is unchanged"
+    );
+    server.shutdown();
+}
+
 /// A coded `invalid_image` 400 strips the image, emits ServerRejected, retries, and completes.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn invalid_image_code_strips_and_retries() {

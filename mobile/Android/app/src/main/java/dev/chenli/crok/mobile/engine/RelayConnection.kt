@@ -32,7 +32,7 @@ import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonElement
 
-/** How long the connection waits before it acts (relay/DESIGN.md §5, "Staying connected"); tests shorten nothing. */
+/** How long the connection waits before it acts; tests shorten nothing. */
 data class ConnectionTiming(
     /** Not synced for this long while the network is up (and the app is in front): refresh, then maybe replace. */
     val staleAfterMs: Long = 20_000,
@@ -63,8 +63,7 @@ internal class Link(val transport: RelayTransport, val number: Int) {
 
 /**
  * The engine's connection to the relay: the current transport, its sign-in, whether fresh data has arrived since it
- * last (re)connected, and the recovery that keeps it alive without the person killing the app (relay/DESIGN.md §5,
- * "Staying connected"):
+ * last (re)connected, and the recovery that keeps it alive without the person killing the app:
  *
  * - on returning to the foreground, on the network coming back or changing, on Refresh while it is not live, and when
  *   nothing has synced for [ConnectionTiming.staleAfterMs] while the network is up, it refreshes the token on the

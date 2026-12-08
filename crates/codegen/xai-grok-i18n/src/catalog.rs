@@ -29364,9 +29364,7 @@ static MESSAGES: &[Entry] = &[
 ];
 
 pub(crate) fn lookup(locale: Locale, key: &str) -> Option<&'static str> {
-    let idx = MESSAGES
-        .binary_search_by_key(&key, |e| e.key)
-        .ok()?;
+    let idx = MESSAGES.binary_search_by_key(&key, |e| e.key).ok()?;
     let entry = &MESSAGES[idx];
     Some(match locale {
         Locale::En => entry.en,

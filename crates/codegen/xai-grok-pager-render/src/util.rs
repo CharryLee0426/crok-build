@@ -408,7 +408,7 @@ mod tests {
     fn display_user_grok_path_joins_relative() {
         let path = display_user_grok_path(xai_grok_config::USER_CONFIG_FILENAME);
         assert!(path.ends_with("/config.toml") || path.ends_with("\\config.toml"));
-        assert!(path.contains(".grok") || path.contains("$CROK_HOME"));
+        assert!(path.contains(".crok") || path.contains("$CROK_HOME"));
     }
 
     #[test]

@@ -88,6 +88,13 @@ extension AppStore {
 /// Copy, Save, and Open, for the image on screen.
 @MainActor
 enum ImageViewerActions {
+    /// The whole image at an item's address, to show and to copy: a file or inline bytes decoded,
+    /// a web image fetched (opening the viewer on one is the reader asking for it).
+    static func image(at url: URL) async -> NSImage? {
+        if MarkdownImageCache.showsUnasked(url) { return await TranscriptImageCache.shared.load(url, maxPixels: 0) }
+        return await MarkdownImageCache.shared.fetch(url)
+    }
+
     static func copy(_ image: NSImage, pasteboard: NSPasteboard = .general) {
         pasteboard.clearContents()
         pasteboard.writeObjects([image])
@@ -100,11 +107,26 @@ enum ImageViewerActions {
         panel.nameFieldStringValue = "\(base.isEmpty ? "Image" : base).\(ext)"
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let destination = panel.url else { return }
+        // The viewer covers the window and its banner, so a failure is said in an alert.
+        do { try write(item, image: image, to: destination) } catch { NSAlert(error: error).runModal() }
+    }
+
+    /// Writes the image to `destination`. A file already there is replaced only once the new one
+    /// is whole beside it, so a copy that fails (the source gone, the disk full) leaves it as it was.
+    static func write(_ item: ImageViewerItem, image: NSImage, to destination: URL) throws {
         if let source = item.url, source.isFileURL {
-            try? FileManager.default.removeItem(at: destination)
-            try? FileManager.default.copyItem(at: source, to: destination)
+            let staged = destination.deletingLastPathComponent().appendingPathComponent(".\(destination.lastPathComponent).\(UUID().uuidString)")
+            do {
+                try FileManager.default.copyItem(at: source, to: staged)
+                _ = try FileManager.default.replaceItemAt(destination, withItemAt: staged)
+            } catch {
+                try? FileManager.default.removeItem(at: staged)
+                throw error
+            }
         } else if let png = pngData(image) {
-            try? png.write(to: destination, options: .atomic)
+            try png.write(to: destination, options: .atomic)
+        } else {
+            throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: destination.path])
         }
     }
 
@@ -256,18 +278,20 @@ struct ImageViewerOverlay: View {
 
     private func load() async {
         guard let item = request.current, loaded[item.id] == nil, let url = item.url else { return }
-        let image: NSImage?
-        if url.isFileURL || url.scheme == "data" {
-            image = await TranscriptImageCache.shared.load(url, maxPixels: 0)
-        } else {
-            image = MarkdownImageCache.shared.image(for: url)
-        }
+        let image = await ImageViewerActions.image(at: url)
         // Only the image on screen is held here; stepping back finds the others in the cache.
-        if let image { loaded = [item.id: image] }
+        if let image, !Task.isCancelled { loaded = [item.id: image] }
     }
 
+    /// The image's own pixels. A bitmap says them itself. An image made from a `CGImage` (every
+    /// file the transcript decodes) is asked for that image: its representation reports the
+    /// pixels of a snapshot at the screen's scale instead, twice the image's on a Retina display.
     static func pixelSize(_ image: NSImage) -> CGSize? {
+        if let bitmap = image.representations.first as? NSBitmapImageRep, bitmap.pixelsWide > 0, bitmap.pixelsHigh > 0 {
+            return CGSize(width: bitmap.pixelsWide, height: bitmap.pixelsHigh)
+        }
         guard let rep = image.representations.first, rep.pixelsWide > 0, rep.pixelsHigh > 0 else { return image.size.width > 0 ? image.size : nil }
+        if let whole = image.cgImage(forProposedRect: nil, context: nil, hints: nil) { return CGSize(width: whole.width, height: whole.height) }
         return CGSize(width: rep.pixelsWide, height: rep.pixelsHigh)
     }
 }
@@ -527,7 +551,7 @@ final class ImageViewerPresenter {
             request.setZoom(1); store.imageViewer = request
         case (_, true, "c"):
             guard let url = request.current?.url else { return true }
-            Task { if let image = await TranscriptImageCache.shared.load(url, maxPixels: 0) { ImageViewerActions.copy(image) } }
+            Task { if let image = await ImageViewerActions.image(at: url) { ImageViewerActions.copy(image) } }
         default:
             return false
         }

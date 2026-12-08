@@ -944,8 +944,16 @@ impl ModelsManager {
     pub(crate) fn start_provider_refresh_watcher(&self) {
         let weak = Arc::downgrade(&self.inner);
         tokio::spawn(async move {
+            // A start that went on with saved model lists due a refresh
+            // (`warm_catalog_at_start`) has them fetched now, behind it.
+            let mut wait = if crate::agent::builtin_providers::take_refresh_owed() {
+                std::time::Duration::ZERO
+            } else {
+                xai_grok_models::openrouter::CACHE_TTL
+            };
             loop {
-                tokio::time::sleep(xai_grok_models::openrouter::CACHE_TTL).await;
+                tokio::time::sleep(wait).await;
+                wait = xai_grok_models::openrouter::CACHE_TTL;
                 let Some(inner) = weak.upgrade() else {
                     break;
                 };

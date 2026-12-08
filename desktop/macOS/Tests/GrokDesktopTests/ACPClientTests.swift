@@ -94,6 +94,27 @@ sys.exit(9)
         XCTAssertFalse(client.isRunning)
     }
 
+    /// A process the harness started can outlive it holding its output pipes, which then never
+    /// end. The exit is still reported, so a task is not left working on a dead harness.
+    func testProcessDeathIsReportedWhileAChildStillHoldsThePipes() async throws {
+        let client = try startFixture(#"""
+import subprocess, sys
+sys.stdin.readline()
+subprocess.Popen(["/bin/sleep", "20"])
+sys.exit(3)
+"""#)
+        defer { client.stop() }
+        let started = Date()
+        do {
+            _ = try await client.request("session/prompt", timeout: 15)
+            XCTFail("A dead process must fail its pending request")
+        } catch ACPClientError.disconnected(let reason) {
+            XCTAssertTrue(reason.contains("status 3"), reason)
+        }
+        XCTAssertLessThan(Date().timeIntervalSince(started), ACPClient.drainGrace + 5)
+        XCTAssertFalse(client.isRunning)
+    }
+
     func testTimeoutAndCancellationLeaveConnectionUsable() async throws {
         let client = try startFixture(#"""
 import json, sys

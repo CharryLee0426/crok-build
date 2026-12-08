@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// A session in a project (Telegram's topic row, mobile/DESIGN.md "Project screen"): the topic icon, title and time,
+/// A session in a project (Telegram's topic row): the topic icon, title and time,
 /// where it runs when that adds something, then the preview in up to two lines, an animated "working…", or "Needs
 /// approval"; unread badge or pin on the right.
 ///

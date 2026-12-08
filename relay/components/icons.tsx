@@ -262,7 +262,7 @@ export const BoltIcon = (p: IconProps) => (
   </Icon>
 );
 
-/* Tool kinds (DESIGN.md §3): read, edit, delete, move, search, execute, think, fetch, other. */
+/* Tool kinds: read, edit, delete, move, search, execute, think, fetch, other. */
 export const FileIcon = (p: IconProps) => (
   <Icon {...p}>
     <path d="M6.5 3.5h7l4 4v12a1 1 0 0 1-1 1h-10a1 1 0 0 1-1-1v-15a1 1 0 0 1 1-1Z" />

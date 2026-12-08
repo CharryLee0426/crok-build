@@ -62,6 +62,8 @@ fn test_actor_inner(
             disk_full_notified: false,
             dirty_files: Default::default(),
             pending_write_error: None,
+            pending_bookkeeping: Default::default(),
+            pending_bookkeeping_since: None,
             last_usage_live: None,
             last_usage_turn: None,
             last_incoming_turn: None,
@@ -2518,4 +2520,332 @@ async fn stamp_session_identity_falls_back_to_snapshot_when_disk_has_none() {
     let on_disk = storage.load_summary(&info).await.unwrap();
     assert_eq!(on_disk.agent_id.as_deref(), Some("ag1.c0ffee"));
     assert_eq!(on_disk.attempt_id, Some(stamped.attempt_id));
+}
+
+fn thought_update(info: &Info, text: &str) -> SessionUpdate {
+    SessionUpdate::Acp(Box::new(acp::SessionNotification::new(
+        info.id.clone(),
+        acp::SessionUpdate::AgentThoughtChunk(acp::ContentChunk::new(acp::ContentBlock::Text(
+            acp::TextContent::new(text),
+        ))),
+    )))
+}
+
+/// Blocks the actor until the returned sender fires, so everything sent meanwhile reaches it as one burst.
+async fn hold_actor(actor: &ActorGuard) -> tokio::sync::oneshot::Sender<()> {
+    let (entered, entered_rx) = tokio::sync::oneshot::channel();
+    let (release, release_rx) = tokio::sync::oneshot::channel();
+    actor
+        .handle
+        .tx
+        .send(PersistenceMsg::HoldForTest {
+            entered,
+            release: release_rx,
+        })
+        .unwrap();
+    entered_rx.await.unwrap();
+    release
+}
+
+/// One summary patch for a burst leaves the counters exactly where one patch per record does.
+#[tokio::test]
+async fn deferred_bookkeeping_matches_one_patch_per_record() {
+    use crate::session::storage::DeferredBookkeeping;
+
+    let per_record_dir = tempfile::tempdir().unwrap();
+    let deferred_dir = tempfile::tempdir().unwrap();
+    let info = Info {
+        id: acp::SessionId::new("deferred-bookkeeping"),
+        cwd: "/test".into(),
+    };
+    let per_record =
+        JsonlStorageAdapter::with_explicit_session_dir(per_record_dir.path().to_path_buf());
+    let deferred =
+        JsonlStorageAdapter::with_explicit_session_dir(deferred_dir.path().to_path_buf());
+    for storage in [&per_record, &deferred] {
+        storage
+            .init_session(&info, default_model_id())
+            .await
+            .unwrap();
+    }
+
+    let mut owed = DeferredBookkeeping::default();
+    for i in 0..5 {
+        let update = neutral_update(&info, &format!("update {i}"));
+        per_record
+            .append_update_commit_aware(&info, &update)
+            .await
+            .unwrap();
+        owed.add(
+            deferred
+                .append_update_deferring_bookkeeping(&info, &update)
+                .await
+                .unwrap(),
+        );
+    }
+    for i in 0..3 {
+        let message = ConversationItem::user(format!("chat {i}"));
+        per_record
+            .append_chat_message_commit_aware(&info, &message)
+            .await
+            .unwrap();
+        owed.add(
+            deferred
+                .append_chat_message_deferring_bookkeeping(&info, &message)
+                .await
+                .unwrap(),
+        );
+    }
+    assert_eq!(
+        owed,
+        DeferredBookkeeping {
+            updates: 5,
+            chat_messages: 3
+        }
+    );
+    let unpaid = deferred.load_summary(&info).await.unwrap();
+    assert_eq!(
+        (unpaid.num_messages, unpaid.num_chat_messages),
+        (0, 0),
+        "a deferring append leaves the summary alone"
+    );
+
+    deferred
+        .apply_deferred_bookkeeping(&info, owed)
+        .await
+        .unwrap();
+    // Nothing owed is no rewrite at all.
+    let summary_path = deferred_dir.path().join("summary.json");
+    let rewrites = crate::session::storage::summary_write::patch_counter::count(&summary_path);
+    deferred
+        .apply_deferred_bookkeeping(&info, DeferredBookkeeping::default())
+        .await
+        .unwrap();
+    assert_eq!(
+        crate::session::storage::summary_write::patch_counter::count(&summary_path),
+        rewrites
+    );
+
+    let expected = per_record.load_summary(&info).await.unwrap();
+    let paid = deferred.load_summary(&info).await.unwrap();
+    assert_eq!((expected.num_messages, expected.num_chat_messages), (5, 3));
+    assert_eq!(
+        (
+            paid.num_messages,
+            paid.num_chat_messages,
+            paid.chat_format_version
+        ),
+        (
+            expected.num_messages,
+            expected.num_chat_messages,
+            expected.chat_format_version
+        )
+    );
+    assert!(paid.last_active_at.is_some(), "the burst records activity");
+    assert_eq!(
+        deferred.load_session(&info).await.unwrap().updates.len(),
+        per_record.load_session(&info).await.unwrap().updates.len()
+    );
+}
+
+/// A burst of records is counted in full, with a summary rewrite for the burst rather than one per record.
+#[tokio::test]
+async fn a_burst_of_appends_is_counted_in_full_with_few_summary_rewrites() {
+    let dir = tempfile::tempdir().unwrap();
+    let info = Info {
+        id: acp::SessionId::new("burst-bookkeeping"),
+        cwd: "/test".into(),
+    };
+    let storage = Arc::new(JsonlStorageAdapter::with_explicit_session_dir(
+        dir.path().to_path_buf(),
+    ));
+    storage
+        .init_session(&info, default_model_id())
+        .await
+        .unwrap();
+    let actor = test_actor(info.clone(), storage.clone());
+    let summary_path = dir.path().join("summary.json");
+
+    let release = hold_actor(&actor).await;
+    for i in 0..3 {
+        // Alternating kinds do not merge, so each one is its own record.
+        actor
+            .handle
+            .tx
+            .send(PersistenceMsg::Update(neutral_update(
+                &info,
+                &format!("message {i}"),
+            )))
+            .unwrap();
+        actor
+            .handle
+            .tx
+            .send(PersistenceMsg::Update(thought_update(
+                &info,
+                &format!("thought {i}"),
+            )))
+            .unwrap();
+    }
+    for i in 0..4 {
+        actor
+            .handle
+            .tx
+            .send(PersistenceMsg::Chat(ConversationItem::user(format!(
+                "chat {i}"
+            ))))
+            .unwrap();
+    }
+    let rewrites_before =
+        crate::session::storage::summary_write::patch_counter::count(&summary_path);
+    release.send(()).unwrap();
+    flush_ack(&actor.handle).await.unwrap();
+
+    let summary = storage.load_summary(&info).await.unwrap();
+    assert_eq!(
+        summary.num_messages, 6,
+        "every update of the burst is counted"
+    );
+    assert_eq!(
+        summary.num_chat_messages, 4,
+        "every chat message of the burst is counted"
+    );
+    assert!(summary.last_active_at.is_some());
+    assert_eq!(storage.load_session(&info).await.unwrap().updates.len(), 6);
+    let rewrites = crate::session::storage::summary_write::patch_counter::count(&summary_path)
+        - rewrites_before;
+    // One for the queued burst and one for the record the barrier drains.
+    // A stalled runner adds one per BOOKKEEPING_MAX_DEFER; one per record would be 10.
+    assert!(
+        (1..=4).contains(&rewrites),
+        "10 records must not cost a summary rewrite each, got {rewrites}"
+    );
+    actor.stop().await;
+}
+
+/// With nothing else queued, a record is counted at once: no barrier is needed to see it in the summary.
+#[tokio::test]
+async fn a_lone_append_is_counted_without_a_barrier() {
+    let dir = tempfile::tempdir().unwrap();
+    let info = Info {
+        id: acp::SessionId::new("lone-append"),
+        cwd: "/test".into(),
+    };
+    let storage = Arc::new(JsonlStorageAdapter::with_explicit_session_dir(
+        dir.path().to_path_buf(),
+    ));
+    storage
+        .init_session(&info, default_model_id())
+        .await
+        .unwrap();
+    let actor = test_actor(info.clone(), storage.clone());
+    actor
+        .handle
+        .tx
+        .send(PersistenceMsg::Chat(ConversationItem::user("hello")))
+        .unwrap();
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        if storage.load_summary(&info).await.unwrap().num_chat_messages == 1 {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "an append with an empty queue behind it must reach the summary by itself"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    actor.stop().await;
+}
+
+/// Counters owed by a burst land before the next message that is not an append, so that message sees them.
+#[tokio::test]
+async fn owed_bookkeeping_lands_before_a_message_that_is_not_an_append() {
+    let dir = tempfile::tempdir().unwrap();
+    let info = Info {
+        id: acp::SessionId::new("bookkeeping-order"),
+        cwd: "/test".into(),
+    };
+    let storage = Arc::new(JsonlStorageAdapter::with_explicit_session_dir(
+        dir.path().to_path_buf(),
+    ));
+    storage
+        .init_session(&info, default_model_id())
+        .await
+        .unwrap();
+    let actor = test_actor(info.clone(), storage.clone());
+
+    let release = hold_actor(&actor).await;
+    for i in 0..3 {
+        actor
+            .handle
+            .tx
+            .send(PersistenceMsg::Chat(ConversationItem::user(format!(
+                "chat {i}"
+            ))))
+            .unwrap();
+    }
+    // A second hold right behind the burst: when the actor enters it, the burst is behind it and nothing is flushing.
+    let (entered, entered_rx) = tokio::sync::oneshot::channel();
+    let (second_release, second_release_rx) = tokio::sync::oneshot::channel();
+    actor
+        .handle
+        .tx
+        .send(PersistenceMsg::HoldForTest {
+            entered,
+            release: second_release_rx,
+        })
+        .unwrap();
+    release.send(()).unwrap();
+    entered_rx.await.unwrap();
+
+    let summary = storage.load_summary(&info).await.unwrap();
+    assert_eq!(
+        summary.num_chat_messages, 3,
+        "the burst is counted before the next message is handled"
+    );
+    second_release.send(()).unwrap();
+    actor.stop().await;
+}
+
+/// A bookkeeping rewrite that fails after a burst is the old `Committed` outcome: the records stay and the barrier still acks.
+#[tokio::test]
+async fn failed_burst_bookkeeping_keeps_the_records_and_the_ack() {
+    let dir = tempfile::tempdir().unwrap();
+    let info = Info {
+        id: acp::SessionId::new("burst-bookkeeping-failure"),
+        cwd: "/test".into(),
+    };
+    let storage = Arc::new(JsonlStorageAdapter::with_explicit_session_dir(
+        dir.path().to_path_buf(),
+    ));
+    storage
+        .init_session(&info, default_model_id())
+        .await
+        .unwrap();
+    let actor = test_actor(info.clone(), storage.clone());
+
+    let release = hold_actor(&actor).await;
+    for i in 0..3 {
+        actor
+            .handle
+            .tx
+            .send(PersistenceMsg::Chat(ConversationItem::user(format!(
+                "chat {i}"
+            ))))
+            .unwrap();
+    }
+    break_summary_writes(dir.path());
+    release.send(()).unwrap();
+    flush_ack(&actor.handle)
+        .await
+        .expect("records that reached their file do not fail the barrier");
+
+    let chat = std::fs::read_to_string(dir.path().join("chat_history.jsonl")).unwrap();
+    assert_eq!(
+        chat.lines().count(),
+        3,
+        "every record of the burst is on disk"
+    );
+    actor.stop().await;
 }

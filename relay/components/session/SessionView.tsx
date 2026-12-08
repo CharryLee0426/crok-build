@@ -566,7 +566,7 @@ function answered(draft: QuestionDraft): boolean {
 }
 
 /**
- * The agent's questions the session waits on (relay/DESIGN.md §2, "Questions from any device"): each with its choices
+ * The agent's questions the session waits on: each with its choices
  * (radio buttons, or checkboxes for `multiSelect`) and a field for an answer in the person's own words, then Skip and
  * Send. Send needs one answered question and says how many are while some are left. The questions scroll inside the
  * card past about half the screen, so the buttons and the composer stay in sight. Keyed by the request's id, so a new

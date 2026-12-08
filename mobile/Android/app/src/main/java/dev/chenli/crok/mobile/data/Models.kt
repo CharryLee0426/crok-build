@@ -5,7 +5,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 
-// The relay's API shapes (relay/DESIGN.md §3, relay/convex/*.ts). Every number is a float64 on the wire: WireLong /
+// The relay's API shapes. Every number is a float64 on the wire: WireLong /
 // WireInt read it into Kotlin integers. Every field that the relay may leave out has a default.
 
 // ---- Sign-in (deviceAuth) ----
@@ -380,7 +380,7 @@ data class ListRefreshResult(val asked: WireInt = 0, val offline: WireInt = 0, v
 data class ListRefreshState(val pending: List<String> = emptyList())
 
 /**
- * A photo or file sent with a prompt (relay/DESIGN.md §2 "Photos and files"), on a transcript item or a pending prompt.
+ * A photo or file sent with a prompt, on a transcript item or a pending prompt.
  * [url] / [thumbUrl] are the relay's download links, null once the upload is gone; no [storageId] means a file that
  * exists only on the computer (attached there). [kind] is `image` only for PNG, JPEG, GIF and WebP.
  */

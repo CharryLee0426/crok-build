@@ -99,8 +99,13 @@ final class SessionViewModel {
     @ObservationIgnored private var blankRepairs = 0
     private static let maxBlankRepairs = 3
     @ObservationIgnored private var revealTicker: Task<Void, Never>?
-    /// The config commands bot cards wait on, by card id.
+    /// The commands followed until they end (`commands:get`), by key: a config change (a bot card's id, a pill) and
+    /// the answer to the pending request.
     @ObservationIgnored private var configWatches: [String: LiveQuery<CommandRecord?>] = [:]
+    /// Gives the request card's controls back when the computer never takes an answer (`followAnswer`).
+    @ObservationIgnored private var answerBackstop: Task<Void, Never>?
+    /// How long the card waits for the computer to take an answer before its controls come back (tests shorten it).
+    @ObservationIgnored var answerWait: Duration = .seconds(20)
     /// Opens a new session in this session's project (`/new`); the screen wires it to navigation.
     @ObservationIgnored var onNewSession: ((NewSessionTarget, String?) -> Void)?
 
@@ -160,6 +165,7 @@ final class SessionViewModel {
         revealTicker?.cancel()
         blankCheck?.cancel()
         followAnimation?.cancel()
+        answerBackstop?.cancel()
         detail.stop()
         commands.stop()
         slashCommands.stop()
@@ -205,7 +211,7 @@ final class SessionViewModel {
             let newest = previous.values.map(\.seq).max() ?? 0
             newWhileAway += newIds.filter { (current[$0]?.seq ?? 0) > newest }.count
         }
-        let latestAssistant = current.values.filter { $0.kind == .assistant }.max(by: { $0.seq < $1.seq })?.id
+        let streaming = Self.streamingReply(in: current.values)
         for event in current.values where event.kind == .assistant {
             let oldLength = previous[event.id]?.text.count
             let newLength = event.text.count
@@ -215,7 +221,7 @@ final class SessionViewModel {
                 pacers[event.id] = pacer
                 revealing.insert(event.id)
                 startRevealTicker()
-            } else if oldLength == nil, !olderPageLoad, event.id == latestAssistant, newLength > 0 {
+            } else if oldLength == nil, !olderPageLoad, event.id == streaming, newLength > 0 {
                 var pacer = TextRevealPacer(shown: 0, length: 0)
                 pacer.receive(length: newLength, at: now)
                 pacers[event.id] = pacer
@@ -224,10 +230,18 @@ final class SessionViewModel {
             }
         }
         // A reply is complete once something newer follows it.
-        for id in pacers.keys where id != latestAssistant {
+        for id in pacers.keys where id != streaming {
             finishReveal(id, at: now)
         }
         if detail.value?.isRunning == false { finishAllReveals() }
+    }
+
+    /// The reply that may still be growing: the transcript's newest item, when that is a reply. Anything after a
+    /// reply (a tool call, a thought, the next prompt) means it is complete, so its text is not held back any longer
+    /// (a reply followed by a long run of tool calls would otherwise be typed out at the pacer's starting rate).
+    static func streamingReply(in events: some Collection<TranscriptEvent>) -> DocID? {
+        guard let newest = events.max(by: { $0.seq < $1.seq }), newest.kind == .assistant else { return nil }
+        return newest.id
     }
 
     // MARK: Following the bottom
@@ -873,10 +887,37 @@ final class SessionViewModel {
     private func send(optionId: String, answers: [QuestionAnswer]?, to request: PendingInteraction) async {
         guard answeringRequestId == nil else { return }
         answeringRequestId = request.id
-        guard let error = await engine.answer(sessionDocId, interactionId: request.id, optionId: optionId, answers: answers)
-        else { return }
-        if answeringRequestId == request.id { answeringRequestId = nil }
-        if error.code != .expired { actionError = error }
+        switch await engine.answer(sessionDocId, interactionId: request.id, optionId: optionId, answers: answers) {
+        case .success(let commandId):
+            followAnswer(commandId, to: request.id)
+        case .failure(let error):
+            endAnswering(request.id)
+            if error.code != .expired { actionError = error }
+        }
+    }
+
+    private static let answerWatchKey = "answer"
+
+    /// Follows an answer the relay accepted. The card goes when the computer takes it (the request's id changes). When
+    /// the computer fails the command instead (its crok no longer waits on a request the relay still shows), or
+    /// nothing happens for `answerWait`, the controls come back, so a request that is still there can be answered
+    /// again instead of staying disabled for good. Quiet, like `EXPIRED`: mostly someone else was faster and the card
+    /// is about to go.
+    private func followAnswer(_ commandId: DocID, to requestId: String) {
+        follow(commandId, key: Self.answerWatchKey) { [weak self] outcome in
+            if case .failed = outcome { self?.endAnswering(requestId) }
+        }
+        answerBackstop?.cancel()
+        let wait = answerWait
+        answerBackstop = Task { [weak self] in
+            try? await Task.sleep(for: wait)
+            guard let self, !Task.isCancelled else { return }
+            self.endAnswering(requestId)
+        }
+    }
+
+    private func endAnswering(_ requestId: String) {
+        if answeringRequestId == requestId { answeringRequestId = nil }
     }
 
     func retry(_ message: UserMessage) async {
@@ -900,6 +941,8 @@ final class SessionViewModel {
 
     private func saveDraftNow() {
         draftTask?.cancel()
+        // Signed out: the drafts went with the account, and this screen is only on its way out.
+        guard !engine.isShutDown else { return }
         engine.drafts.setDraft(draft, for: sessionDocId)
     }
 }

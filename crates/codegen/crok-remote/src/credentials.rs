@@ -274,7 +274,11 @@ mod tests {
     fn prod_and_test_sign_ins_live_side_by_side() {
         let dir = tempfile::tempdir().unwrap();
         save_to(&dir.path().join("credentials.json"), &signed_in_to("prod")).unwrap();
-        save_to(&dir.path().join("credentials-dev.json"), &signed_in_to("dev")).unwrap();
+        save_to(
+            &dir.path().join("credentials-dev.json"),
+            &signed_in_to("dev"),
+        )
+        .unwrap();
         for env in ["prod", "dev", "prod", "dev"] {
             assert_eq!(load_in(dir.path(), env).unwrap(), Some(signed_in_to(env)));
         }

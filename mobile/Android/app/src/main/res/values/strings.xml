@@ -12,6 +12,7 @@
     <string name="action_undo">Undo</string>
     <string name="copied">Copied</string>
     <string name="error_generic">Something went wrong: %1$s</string>
+    <string name="error_unknown">unknown error</string>
     <string name="error_network">Can’t reach the server. Check your connection and try again.</string>
 
     <!-- Welcome (signed out) -->
@@ -25,6 +26,8 @@
     <string name="signin_error_revoked">This phone was signed out from another device.</string>
     <string name="signin_error_not_configured">The server isn’t set up for device sign-in yet.</string>
     <string name="signin_error_relay_changed">This build uses a different relay. Sign in again.</string>
+    <string name="signin_error_no_relay">This build has no relay address.</string>
+    <string name="signin_error_no_token">The server approved the sign-in without a token.</string>
     <string name="signin_no_browser">No browser can open the sign-in page. Open %1$s on any device and enter the code.</string>
 
     <!-- Waiting for approval -->
@@ -143,6 +146,7 @@
     <string name="info_session_id">Session ID</string>
     <string name="info_refreshing">Asking %1$s for fresh numbers…</string>
     <string name="info_refresh_failed">Couldn’t get fresh numbers: %1$s</string>
+    <string name="info_refresh_timed_out">%1$s didn’t answer in time.</string>
     <string name="info_offline_note">The computer is offline. These are the last numbers the relay saw.</string>
     <string name="info_not_open_note">Not open on %1$s right now: these are the last numbers it sent.</string>
     <string name="info_remove">Remove from relay</string>
@@ -241,7 +245,7 @@
     <string name="cd_more_options">More options</string>
     <string name="cd_drag_to_reorder">Drag to reorder</string>
 
-    <!-- New sessions, composer commands (relay/DESIGN.md §5) -->
+    <!-- New sessions, composer commands -->
     <string name="new_session_title">New session</string>
     <string name="new_session_subtitle">%1$s · %2$s</string>
     <string name="new_session_starts_in">Starts in %1$s on %2$s</string>
@@ -364,7 +368,7 @@
     <string name="o11y_status_ok">OK</string>
     <string name="o11y_status_warning">Warning</string>
 
-    <!-- Photos and files in prompts (relay/DESIGN.md §5) -->
+    <!-- Photos and files in prompts -->
     <string name="attach">Attach</string>
     <string name="attach_photos">Photos</string>
     <string name="attach_camera">Camera</string>

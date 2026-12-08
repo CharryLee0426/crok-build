@@ -187,6 +187,156 @@ final class ImageViewingTests: XCTestCase {
         XCTAssertNil(MarkdownImageCache.decodeDataURL(URL(string: "https://example.com/a.png")!))
     }
 
+    // MARK: Web images
+
+    /// A reply that shows a web image tells the image's server that it was read, and from where: a
+    /// page the agent fetched can have the model write such an image. Nothing is fetched unasked.
+    func testRepliesDoNotFetchWebImagesUnasked() async throws {
+        let address = WebImageRecorder.begin()
+        defer { WebImageRecorder.end() }
+        let box = TranscriptTextBox(style: .reply(.response), maxHeight: .infinity, width: 400)
+        box.update(text: "The chart:\n\n![the chart](\(address.absoluteString))\n")
+        let panel = NSHostingView(rootView: MarkdownContent(text: "![the chart](\(address.absoluteString)?panel)", style: .panel).frame(width: 400))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.ignoresMouseEvents = true
+        window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
+        window.contentView = panel
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil); window.contentView = nil }
+        try await Task.sleep(nanoseconds: 800_000_000)
+        XCTAssertEqual(WebImageRecorder.requests, [])
+        let storage = try XCTUnwrap(box.textView?.textStorage)
+        let index = (storage.string as NSString).range(of: "the chart").location
+        XCTAssertEqual(storage.attribute(.link, at: index, effectiveRange: nil) as? URL, address, "the image stays a link")
+
+        // Asking the cache for it as a reply's renderer does is not asking either.
+        MarkdownImageCache.shared.load(address) { XCTFail("a web image is not loaded for a reply") }
+        try await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertEqual(WebImageRecorder.requests, [])
+        XCTAssertNil(MarkdownImageCache.shared.image(for: address))
+    }
+
+    /// AsyncImage fetches as soon as it is on screen, through a session of its own that no test
+    /// can watch: no view may use it for an address that comes from text. The one use left shows
+    /// the signed-in account's own picture, whose address comes from the sign-in.
+    func testNoViewLoadsImagesWithAsyncImage() throws {
+        let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/GrokDesktop")
+        let files = try FileManager.default.contentsOfDirectory(at: sources, includingPropertiesForKeys: nil).filter { $0.pathExtension == "swift" }
+        XCTAssertGreaterThan(files.count, 100, "the scan found too few files to be reading the sources")
+        for file in files where file.lastPathComponent != "RemoteControlSettings.swift" {
+            XCTAssertFalse(try String(contentsOf: file, encoding: .utf8).contains("AsyncImage("), file.lastPathComponent)
+        }
+    }
+
+    /// A click on a web image's placeholder, or opening the viewer on one, is the reader asking.
+    func testAWebImageIsFetchedOnceWhenTheReaderAsks() async throws {
+        let address = WebImageRecorder.begin()
+        defer { WebImageRecorder.end() }
+        XCTAssertFalse(MarkdownImageCache.showsUnasked(address))
+        XCTAssertFalse(MarkdownImageCache.showsUnasked(URL(string: "HTTP://example.com/a.png")!))
+        XCTAssertTrue(MarkdownImageCache.showsUnasked(URL(fileURLWithPath: "/tmp/a.png")))
+        XCTAssertTrue(MarkdownImageCache.showsUnasked(URL(string: "data:image/png;base64,AAAA")!))
+
+        let shown = await ImageViewerActions.image(at: address)
+        XCTAssertEqual(shown.flatMap(ImageViewerOverlay.pixelSize), CGSize(width: 12, height: 8))
+        XCTAssertEqual(Set(WebImageRecorder.requests), [address])
+        // ⌘C copies the image the viewer shows, and neither that nor a placeholder fetches it again.
+        let asked = WebImageRecorder.requests.count
+        let copied = await ImageViewerActions.image(at: address)
+        XCTAssertNotNil(copied)
+        let again = await MarkdownImageCache.shared.fetch(address)
+        XCTAssertNotNil(again)
+        XCTAssertEqual(WebImageRecorder.requests.count, asked)
+
+        // The viewer still reads files and inline images as before.
+        let file = directory.appendingPathComponent("local.png")
+        try SidePanelAndAttachmentTests.png(width: 200, height: 100).write(to: file)
+        let local = await ImageViewerActions.image(at: file)
+        XCTAssertEqual(local?.size, CGSize(width: 200, height: 100))
+        // Its own pixels, not those of a snapshot at the screen's scale (twice as many on a Retina display).
+        XCTAssertEqual(local.flatMap(ImageViewerOverlay.pixelSize), CGSize(width: 200, height: 100))
+        let inline = try XCTUnwrap(URL(string: "data:image/png;base64," + SidePanelAndAttachmentTests.png(width: 6, height: 4).base64EncodedString()))
+        let decoded = await ImageViewerActions.image(at: inline)
+        XCTAssertEqual(decoded.flatMap(ImageViewerOverlay.pixelSize), CGSize(width: 6, height: 4))
+        XCTAssertNotNil(NSImage(systemSymbolName: "photo.badge.arrow.down", accessibilityDescription: nil), "the placeholder's symbol exists")
+    }
+
+    // MARK: Files that change
+
+    /// A message keeps the image it was sent with: the file it came from may be written again.
+    func testATranscriptImageIsTheOneItsMessageSaw() async throws {
+        let file = directory.appendingPathComponent("screenshot.png")
+        let first = SidePanelAndAttachmentTests.png(width: 40, height: 30)
+        try first.write(to: file)
+        let attachment = try XCTUnwrap(MessageAttachment.image(data: first, mimeType: "image/png", name: "screenshot.png", path: file.path))
+        let blob = try XCTUnwrap(attachment.blob)
+        try await eventually { FileManager.default.fileExists(atPath: ImageStore.url(blob).path) }
+        try SidePanelAndAttachmentTests.png(width: 80, height: 60).write(to: file)
+        XCTAssertEqual(attachment.fullImageURL, ImageStore.url(blob))
+        XCTAssertEqual(try Data(contentsOf: try XCTUnwrap(attachment.fullImageURL)), first)
+        XCTAssertEqual(attachment.revealablePath, file.path, "Show in Finder still goes to the file")
+        // Without the stored copy (swept, or never written) the file is what there is.
+        try FileManager.default.removeItem(at: ImageStore.url(blob))
+        XCTAssertEqual(attachment.fullImageURL, file)
+    }
+
+    /// A reply's image file is shown as it is now: one written after the reply was first drawn
+    /// appears, and one written again is read again.
+    func testAReplyImageFollowsItsFile() async throws {
+        let file = directory.appendingPathComponent("chart.png")
+        let cache = MarkdownImageCache.shared
+        var loads = 0
+        cache.load(file) { loads += 1 }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertNil(cache.image(for: file))
+        XCTAssertEqual(loads, 0)
+
+        try SidePanelAndAttachmentTests.png(width: 8, height: 8).write(to: file)
+        cache.load(file) { loads += 1 }
+        try await eventually { loads == 1 }
+        XCTAssertEqual(cache.image(for: file).flatMap(ImageViewerOverlay.pixelSize), CGSize(width: 8, height: 8))
+
+        try SidePanelAndAttachmentTests.png(width: 32, height: 16).write(to: file)
+        XCTAssertNil(cache.image(for: file), "the earlier picture is not shown for the new file")
+        cache.load(file) { loads += 1 }
+        try await eventually { loads == 2 }
+        XCTAssertEqual(cache.image(for: file).flatMap(ImageViewerOverlay.pixelSize), CGSize(width: 32, height: 16))
+    }
+
+    // MARK: Saving
+
+    func testSavingAnImageReplacesAFileOnlyWithAWholeCopy() throws {
+        let source = directory.appendingPathComponent("source.png")
+        let png = SidePanelAndAttachmentTests.png(width: 24, height: 24)
+        try png.write(to: source)
+        let image = try XCTUnwrap(NSImage(data: png))
+        let item = ImageViewerItem(name: "source.png", url: source)
+        let destination = directory.appendingPathComponent("saved.png")
+
+        try ImageViewerActions.write(item, image: image, to: destination)
+        XCTAssertEqual(try Data(contentsOf: destination), png, "a new file")
+        try Data("older".utf8).write(to: destination)
+        try ImageViewerActions.write(item, image: image, to: destination)
+        XCTAssertEqual(try Data(contentsOf: destination), png, "a file that was there is replaced")
+        try ImageViewerActions.write(item, image: image, to: source)
+        XCTAssertEqual(try Data(contentsOf: source), png, "saving over the image's own file keeps it")
+
+        // The source is gone: the save fails, says so, and what was at the destination stays.
+        try Data("keep me".utf8).write(to: destination)
+        let gone = ImageViewerItem(name: "gone.png", url: directory.appendingPathComponent("gone.png"))
+        XCTAssertThrowsError(try ImageViewerActions.write(gone, image: image, to: destination))
+        XCTAssertEqual(try Data(contentsOf: destination), Data("keep me".utf8))
+        let left = try FileManager.default.contentsOfDirectory(atPath: directory.path).filter { $0.hasPrefix(".saved.png") }
+        XCTAssertEqual(left, [], "no half-written copy is left beside it")
+
+        // An image with no file of its own is written as a PNG.
+        let inline = ImageViewerItem(name: "Image", url: URL(string: "data:image/png;base64,AAAA"))
+        try ImageViewerActions.write(inline, image: image, to: destination)
+        XCTAssertEqual(NSImage(contentsOf: destination).flatMap(ImageViewerOverlay.pixelSize), CGSize(width: 24, height: 24))
+    }
+
     // MARK: Viewer
 
     func testGalleryListsEveryImageInTranscriptOrder() {
@@ -345,6 +495,44 @@ final class ImageViewingTests: XCTestCase {
         try Data("not an image".utf8).write(to: notImage)
         XCTAssertNil(ImageLinkPreview.read(notImage, maxPixels: 640))
     }
+}
+
+/// Records the requests made for images on a host that does not exist, and answers each with a picture.
+final class WebImageRecorder: URLProtocol {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var seen: [URL] = []
+    nonisolated(unsafe) private static var picture = Data()
+    static let host = "images.crok.invalid"
+
+    static var requests: [URL] { lock.lock(); defer { lock.unlock() }; return seen }
+
+    /// Starts recording, and returns an address no test has asked for before.
+    @MainActor static func begin() -> URL {
+        let png = SidePanelAndAttachmentTests.png(width: 12, height: 8)
+        lock.lock(); seen = []; picture = png; lock.unlock()
+        URLProtocol.registerClass(WebImageRecorder.self)
+        return URL(string: "https://\(host)/\(UUID().uuidString).png")!
+    }
+
+    static func end() { URLProtocol.unregisterClass(WebImageRecorder.self) }
+
+    override class func canInit(with request: URLRequest) -> Bool {
+        guard let url = request.url, url.host == host else { return false }
+        lock.lock(); seen.append(url); lock.unlock()
+        return true
+    }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let url = request.url, let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "image/png"]) else { return }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        Self.lock.lock(); let png = Self.picture; Self.lock.unlock()
+        client?.urlProtocol(self, didLoad: png)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }
 
 /// PNGs of transcript images and the viewer, written when CROK_DESKTOP_SNAPSHOT_DIR is set.

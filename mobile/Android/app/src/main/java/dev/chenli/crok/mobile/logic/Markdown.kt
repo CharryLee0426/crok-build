@@ -33,7 +33,7 @@ import org.commonmark.node.ThematicBreak
 import org.commonmark.parser.Parser
 
 /**
- * An assistant reply as the app renders it (relay/DESIGN.md §5 "Replies in Markdown"): CommonMark + GFM parsed by
+ * An assistant reply as the app renders it: CommonMark + GFM parsed by
  * commonmark-java, with math found first by [MathExtractor]. Links keep only URLs that may open (http, https, mailto);
  * images become links that are never fetched; raw HTML stays literal text except `<br>`.
  */

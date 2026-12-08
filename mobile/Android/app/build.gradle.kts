@@ -6,7 +6,7 @@ plugins {
 }
 
 /**
- * The relay each build signs in to; nobody types its address (relay/DESIGN.md §4). Debug builds use the development
+ * The relay each build signs in to; nobody types its address. Debug builds use the development
  * relay and release builds the production one, both read from relay/environments/<env>.env (its CONVEX_URL line).
  * `-PcrokRelayEnv=prod|dev` picks one environment for both build types (mobile/scripts/build-apps.sh passes it).
  */
@@ -66,8 +66,10 @@ android {
         applicationId = "dev.chenli.crok.mobile"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        // mobile/scripts/build-apps.sh passes the repository's VERSION (2.1.1) and a code made from it
+        // (20101); a build from Android Studio keeps these.
+        versionCode = providers.gradleProperty("crokVersionCode").orNull?.toInt() ?: 1
+        versionName = providers.gradleProperty("crokVersionName").orNull ?: "1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

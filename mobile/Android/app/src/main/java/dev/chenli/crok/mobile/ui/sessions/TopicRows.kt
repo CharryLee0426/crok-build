@@ -90,7 +90,7 @@ data class RowMoves(val up: Boolean, val down: Boolean) {
 }
 
 /**
- * A session row as a topic of its project's group (mobile/DESIGN.md "Project screen"): the topic glyph, title and
+ * A session row as a topic of its project's group: the topic glyph, title and
  * time, the folder when it is not the project's and "offline" while the computer is (or, with [projectLine], the
  * project's name), the preview in up to two lines, and the unread count or a pin. Swipes: Pin / Unpin from the start,
  * Archive (Unarchive) from the end; a long press opens the rest.

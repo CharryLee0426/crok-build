@@ -734,16 +734,30 @@ impl JsonlStorageAdapter {
     ) -> Result<(), super::AppendUpdateError> {
         self.append_update_to_file(self.updates_file(info), update, durability)
             .await?;
-        self.apply_summary_patch(
-            info,
-            super::summary_write::SummaryPatch {
-                record_activity: true,
-                messages: Some(super::summary_write::CounterOp::Increment(1)),
-                ..Default::default()
-            },
-        )
-        .await
-        .map_err(super::AppendUpdateError::Committed)
+        self.apply_summary_patch(info, Self::bookkeeping_patch(Self::ONE_UPDATE))
+            .await
+            .map_err(super::AppendUpdateError::Committed)
+    }
+    const ONE_UPDATE: super::DeferredBookkeeping = super::DeferredBookkeeping {
+        updates: 1,
+        chat_messages: 0,
+    };
+    const ONE_CHAT_MESSAGE: super::DeferredBookkeeping = super::DeferredBookkeeping {
+        updates: 0,
+        chat_messages: 1,
+    };
+    /// The summary patch that records `owed` appended records.
+    /// The single source for append bookkeeping, so one patch for a burst and one patch per record cannot drift apart.
+    fn bookkeeping_patch(owed: super::DeferredBookkeeping) -> super::summary_write::SummaryPatch {
+        use super::summary_write::CounterOp;
+        super::summary_write::SummaryPatch {
+            record_activity: true,
+            messages: (owed.updates > 0).then_some(CounterOp::Increment(owed.updates)),
+            chat_messages: (owed.chat_messages > 0)
+                .then_some(CounterOp::Increment(owed.chat_messages)),
+            chat_format_version: (owed.chat_messages > 0).then_some(CHAT_FORMAT_VERSION),
+            ..Default::default()
+        }
     }
     /// The borrowing envelope and `&RawValue` avoid an intermediate `Value` allocation.
     /// Corruption-tolerant like [`Self::read_chat_history_sync`]: a torn line (crashed or racing append) is skipped with a warning.
@@ -1382,6 +1396,36 @@ impl StorageAdapter for JsonlStorageAdapter {
         self.append_update_with_bookkeeping(info, update, AppendDurability::Durable)
             .await
     }
+    async fn append_update_deferring_bookkeeping(
+        &self,
+        info: &Info,
+        update: &super::SessionUpdate,
+    ) -> Result<super::DeferredBookkeeping, super::AppendUpdateError> {
+        self.append_update_to_file(self.updates_file(info), update, AppendDurability::Buffered)
+            .await?;
+        Ok(Self::ONE_UPDATE)
+    }
+    async fn append_chat_message_deferring_bookkeeping(
+        &self,
+        info: &Info,
+        message: &ConversationItem,
+    ) -> Result<super::DeferredBookkeeping, super::AppendChatError> {
+        self.append_jsonl(self.chat_file(info), message)
+            .await
+            .map_err(super::AppendChatError::NotCommitted)?;
+        Ok(Self::ONE_CHAT_MESSAGE)
+    }
+    async fn apply_deferred_bookkeeping(
+        &self,
+        info: &Info,
+        owed: super::DeferredBookkeeping,
+    ) -> io::Result<()> {
+        if owed.is_empty() {
+            return Ok(());
+        }
+        self.apply_summary_patch(info, Self::bookkeeping_patch(owed))
+            .await
+    }
     async fn append_chat_message(&self, info: &Info, message: &ConversationItem) -> io::Result<()> {
         self.append_chat_message_commit_aware(info, message)
             .await
@@ -1395,17 +1439,9 @@ impl StorageAdapter for JsonlStorageAdapter {
         self.append_jsonl(self.chat_file(info), message)
             .await
             .map_err(super::AppendChatError::NotCommitted)?;
-        self.apply_summary_patch(
-            info,
-            super::summary_write::SummaryPatch {
-                record_activity: true,
-                chat_messages: Some(super::summary_write::CounterOp::Increment(1)),
-                chat_format_version: Some(CHAT_FORMAT_VERSION),
-                ..Default::default()
-            },
-        )
-        .await
-        .map_err(super::AppendChatError::Committed)
+        self.apply_summary_patch(info, Self::bookkeeping_patch(Self::ONE_CHAT_MESSAGE))
+            .await
+            .map_err(super::AppendChatError::Committed)
     }
     async fn append_cwd_switch_commit_aware(
         &self,

@@ -1,5 +1,5 @@
 //! Remote control: mirrors this process's sessions to the relay, runs commands from phones, the web and the person's
-//! other computers, and opens those other computers' sessions here (`relay/DESIGN.md` §4).
+//! other computers, and opens those other computers' sessions here.
 //!
 //! A host (the TUI's agent thread, or a `crok agent stdio` process for Crok Desktop) wires it in three places, all
 //! on the agent's `LocalSet`:
@@ -680,7 +680,12 @@ impl<A: acp::Agent> acp::Agent for ObservedAgent<A> {
             let value = value
                 .as_str()
                 .map(str::to_owned)
-                .or_else(|| value.get("value").and_then(Value::as_str).map(str::to_owned))
+                .or_else(|| {
+                    value
+                        .get("value")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                })
                 .ok_or_else(|| acp::Error::invalid_params().data("expected a value id"))?;
             return self
                 .viewer()?

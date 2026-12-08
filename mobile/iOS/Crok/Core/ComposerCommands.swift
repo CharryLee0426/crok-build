@@ -1,6 +1,6 @@
 import Foundation
 
-// The composer's slash commands (relay/DESIGN.md §5 "Commands in the composer", Telegram's bot menu): this device's
+// The composer's slash commands: this device's
 // own commands first, then the session's (`sessions:commands`); `/model` and `/think` answer with a bot card.
 
 /// A command the phone handles itself.

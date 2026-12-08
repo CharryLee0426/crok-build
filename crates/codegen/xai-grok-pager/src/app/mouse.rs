@@ -1012,10 +1012,9 @@ impl AgentView {
                 } else if self.dock_hovered.take().is_some() {
                     changed = true;
                 }
-                changed |= self
-                    .set_hovered_quick_feedback_chip(
-                        self.quick_feedback_chip_at(mouse.column, mouse.row),
-                    );
+                changed |= self.set_hovered_quick_feedback_chip(
+                    self.quick_feedback_chip_at(mouse.column, mouse.row),
+                );
                 changed |= self
                     .set_hovered_follow_up_chip(self.follow_up_chip_at(mouse.column, mouse.row));
                 changed |= self.hit_context.update_hover(mouse.column, mouse.row);

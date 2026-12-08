@@ -252,7 +252,7 @@ pub async fn resolve_boot_startup_settings(
         async {
             tokio::select! {
                 _ = cancel.cancelled() => {},
-                _ = super::builtin_providers::warm_catalog(cfg) => {},
+                _ = super::builtin_providers::warm_catalog_at_start(cfg) => {},
             }
         },
     );

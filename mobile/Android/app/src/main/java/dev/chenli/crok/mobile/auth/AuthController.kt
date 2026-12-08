@@ -32,6 +32,11 @@ sealed interface SignInError {
     data object NotConfigured : SignInError
     /** The saved sign-in was made on another relay than the one this build uses (a prod build over a debug one). */
     data object RelayChanged : SignInError
+    /** This build has no relay address (the build checks RELAY_URL, so only a hand-edited one). */
+    data object NoRelay : SignInError
+    /** The relay approved the sign-in but sent no device id or refresh token with it. */
+    data object NoToken : SignInError
+    /** Anything else, in the relay's or the system's own words; blank when the error came without any. */
     data class Other(val message: String) : SignInError
 }
 
@@ -108,7 +113,7 @@ class AuthController(
         // The build checks RELAY_URL, so this only fails in a hand-edited build.
         val serverUrl = ConvexHttpApi.normalizeServerUrl(relayUrl)
         if (serverUrl == null) {
-            _state.value = AuthState.SignedOut(SignInError.Other("This build has no relay address."))
+            _state.value = AuthState.SignedOut(SignInError.NoRelay)
             return
         }
         _state.value = AuthState.SignedOut(busy = true)
@@ -205,7 +210,7 @@ class AuthController(
         val deviceId = result.deviceId
         val refreshToken = result.refreshToken
         if (deviceId == null || refreshToken == null) {
-            finish(AuthState.SignedOut(SignInError.Other("The server approved the sign-in without a token.")))
+            finish(AuthState.SignedOut(SignInError.NoToken))
             return
         }
         val credentials = StoredCredentials(
@@ -284,7 +289,7 @@ class AuthController(
             RelayErrorCode.NOT_CONFIGURED -> SignInError.NotConfigured
             else -> SignInError.Other(e.message ?: e.code.name)
         }
-        else -> SignInError.Other(e.message ?: e.javaClass.simpleName)
+        else -> SignInError.Other(e.message.orEmpty())
     }
 
     companion object {

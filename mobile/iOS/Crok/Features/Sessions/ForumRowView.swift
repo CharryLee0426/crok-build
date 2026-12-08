@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// A project on the Sessions tab (Telegram's row for a group with topics, mobile/DESIGN.md "Sessions tab"): the
+/// A project on the Sessions tab (Telegram's row for a group with topics): the
 /// rounded-square avatar, the name and time, its newest topics, then what is going on in it and its unread total.
 struct ForumRowView: View {
     let group: ProjectGroup

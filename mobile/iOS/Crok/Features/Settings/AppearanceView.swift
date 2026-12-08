@@ -1,7 +1,7 @@
 import PhotosUI
 import SwiftUI
 
-/// Profile › Appearance (Telegram's Settings › Appearance, mobile/DESIGN.md "Appearance"): a preview of a session, the
+/// Profile › Appearance (Telegram's Settings › Appearance): a preview of a session, the
 /// session themes, a photo as the background, and light or dark.
 struct AppearanceView: View {
     @AppStorage("crok.appearance") private var appearance = Appearance.system.rawValue

@@ -120,15 +120,12 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-// Photos and files in prompts (relay/DESIGN.md §5 "Photos and files in prompts"; Telegram's attach menu, media bubbles
+// Photos and files in prompts (Telegram's attach menu, media bubbles
 // and photo viewer).
 
 /** The app's language (observed, so a language change redraws the rows). */
 @Composable
 private fun currentLocale(): Locale = LocalConfiguration.current.locales[0] ?: Locale.ROOT
-
-/** The FileProvider's authority (AndroidManifest.xml). */
-private fun authority(context: Context) = "${context.packageName}.files"
 
 // ---- Picking ----
 
@@ -155,9 +152,9 @@ fun rememberAttachLaunchers(onPicked: (List<AttachmentPick>) -> Unit): AttachLau
         if (taken && uri != null) onPicked(listOf(AttachmentPick(uri.toUri(), fromPhotos = true)))
     }
     val startCapture = {
-        val dir = File(context.cacheDir, "camera").apply { mkdirs() }
+        val dir = File(context.cacheDir, RelayFiles.CAMERA_DIR).apply { mkdirs() }
         val file = File(dir, "capture-${System.currentTimeMillis()}.jpg")
-        val uri = FileProvider.getUriForFile(context, authority(context), file)
+        val uri = FileProvider.getUriForFile(context, RelayFiles.authority(context), file)
         pendingCapture = uri.toString()
         runCatching { capture.launch(uri) }
     }
@@ -440,11 +437,11 @@ class FileOpener(private val context: Context, private val scope: CoroutineScope
 
 /** A copy of [file] named [name] that the FileProvider hands out (`cache/shared`). */
 private fun sharedCopy(context: Context, file: File, name: String): Uri? = runCatching {
-    val dir = File(context.cacheDir, "shared/${file.name.hashCode().toUInt()}").apply { mkdirs() }
+    val dir = File(context.cacheDir, "${RelayFiles.SHARED_DIR}/${file.name.hashCode().toUInt()}").apply { mkdirs() }
     val safe = name.replace(Regex("[\\\\/:*?\"<>|\\u0000-\\u001f]"), "_").ifBlank { "file" }
     val copy = File(dir, safe)
     if (!copy.exists() || copy.length() != file.length()) file.copyTo(copy, overwrite = true)
-    FileProvider.getUriForFile(context, authority(context), copy)
+    FileProvider.getUriForFile(context, RelayFiles.authority(context), copy)
 }.getOrNull()
 
 private fun share(context: Context, uri: Uri, mime: String) {

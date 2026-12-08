@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The Sessions tab (mobile/DESIGN.md "Sessions tab"): the selected computer's projects as groups with topics, in the
+/// The Sessions tab: the selected computer's projects as groups with topics, in the
 /// order people put them in (shared with the web and the other phones), its archived sessions in the first row, and a
 /// search over its sessions. The title is the computer and opens the switcher, like an account in Telegram.
 struct SessionsListView: View {

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Checks the web's rules for photos and files in prompts (relay/DESIGN.md §5 "Photos and files in prompts") without a
+ * Checks the web's rules for photos and files in prompts without a
  * browser: limits, which files are images and how they are re-encoded, sizes, names, the file rows' words and the
  * media grid, from lib/attachments.ts.
  *
