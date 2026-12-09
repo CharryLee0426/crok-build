@@ -11,7 +11,7 @@ Start here. These guides cover what you need on your first day.
 | # | Document | Description |
 |---|----------|-------------|
 | 1 | [Getting Started](01-getting-started.md) | Installation, first launch, authentication, basic interaction, and key concepts |
-| 2 | [Authentication](02-authentication.md) | Browser login, API keys, OIDC/SSO, external auth providers, and device-code flow |
+| 2 | [Authentication](02-authentication.md) | OpenAI Codex, OpenRouter, Claude API, DeepSeek, Meta Model API, and GLM Coding Plan |
 | 3 | [Keyboard Shortcuts](03-keyboard-shortcuts.md) | Reference for every key binding and mouse action in the TUI |
 | 4 | [Slash Commands](04-slash-commands.md) | Every `/` command, including goals, deep research, and workflow run management |
 | 5 | [Configuration](05-configuration.md) | `config.toml`, `pager.toml`, environment variables, and file locations |
@@ -55,6 +55,7 @@ Automate, script, and integrate Crok Build with other systems.
 | 25 | [Status Line](25-status-line.md) | The bottom status row: built-in segments, command scripts, and the stdin JSON contract |
 | 26 | [Configuration Reference](26-config-reference.md) | Field list for `config.toml`, `managed_config.toml`, and `requirements.toml` |
 | 27 | [Agent Trace Explorer](27-agent-traces.md) | Inspect agent events, tools, usage, and context in the terminal or an offline HTML report |
+| 27b | [crok clone](27-grok-clone.md) | Depth-1 Grove clone, `--full-history`, and safe deepen/switch commands |
 | 28 | [Browser and Computer Use](28-browser-and-computer-use.md) | Let Crok work in web pages and use the mouse and keyboard, with any model provider |
 | 29 | [Phone Use](29-phone-use.md) | Let Crok use your iPhone (through iPhone Mirroring) or Android phone (over adb), with any model provider |
 | 30 | [Remote Control](30-remote-control.md) | Follow and steer this computer's sessions from the Crok phone app or the web |

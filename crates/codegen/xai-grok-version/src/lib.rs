@@ -13,6 +13,14 @@ pub const VERSION: &str = match option_env!("GROK_VERSION") {
     None => env!("CARGO_PKG_VERSION"),
 };
 
+/// Crok's own release version (from the repository root `VERSION` file, overridable via `CROK_VERSION`).
+/// User-facing TUI and CLI version displays show this number, while [`VERSION`] remains the upstream
+/// grok CLI version for xAI API headers, remote config caches, and upstream changelogs.
+pub const CROK_VERSION: &str = match option_env!("CROK_VERSION") {
+    Some(v) => v,
+    None => env!("CROK_RELEASE_VERSION"),
+};
+
 /// The release pipeline always injects `GROK_VERSION`; without it the build is from source.
 pub const IS_DEV_BUILD: bool = option_env!("GROK_VERSION").is_none();
 
@@ -26,9 +34,9 @@ pub fn set_full_version(v: &'static str) {
     let _ = FULL_VERSION.set(v);
 }
 
-/// The injected version-with-commit string, or plain [`VERSION`] when no binary has called [`set_full_version`] (e.g. lib tests, dev harnesses).
+/// The injected version-with-commit string, or plain [`CROK_VERSION`] when no binary has called [`set_full_version`] (e.g. lib tests, dev harnesses).
 pub fn full_version() -> &'static str {
-    FULL_VERSION.get().copied().unwrap_or(VERSION)
+    FULL_VERSION.get().copied().unwrap_or(CROK_VERSION)
 }
 
 /// Returns the [`TEST_VERSION_ENV`] override when set, otherwise [`VERSION`].
@@ -43,10 +51,15 @@ pub fn installed_semver() -> Result<Version, semver::Error> {
     Version::parse(&installed())
 }
 
-/// Formats the compiled version with a channel label for user-facing display, e.g. `"0.2.5 [stable]"`.
+/// Formats the compiled upstream version with a channel label, e.g. `"0.2.5 [stable]"`.
 /// `channel_label` is pre-formatted by `xai_grok_update::channel_label()`: `" [alpha]"`, `" [stable]"`, or `""` when no pointer is cached.
 pub fn display_version(channel_label: &str) -> String {
     format!("{}{}", VERSION, channel_label)
+}
+
+/// Formats Crok's release version with an optional channel label for user-facing display, e.g. `"2.2.0"`.
+pub fn display_crok_version(channel_label: &str) -> String {
+    format!("{}{}", CROK_VERSION, channel_label)
 }
 
 /// Like [`display_version`], but for the full `"0.2.5 (abc1234)"` string.
@@ -81,14 +94,16 @@ mod tests {
                 label,
             );
         }
-        // display_version uses compiled VERSION, so verify only that the label appends
+        // display_version uses compiled VERSION, display_crok_version uses CROK_VERSION
         assert_eq!(display_version(""), VERSION);
         assert!(display_version(" [stable]").ends_with("[stable]"));
+        assert_eq!(display_crok_version(""), CROK_VERSION);
+        assert!(display_crok_version(" [stable]").ends_with("[stable]"));
     }
 
     #[test]
     fn full_version_falls_back_then_first_set_wins() {
-        assert_eq!(full_version(), VERSION);
+        assert_eq!(full_version(), CROK_VERSION);
         set_full_version("first (aaaaaaa)");
         assert_eq!(full_version(), "first (aaaaaaa)");
         set_full_version("second (bbbbbbb)");

@@ -628,6 +628,9 @@ impl AgentView {
         let mut scrollback_diagram_affordances: Vec<
             crate::scrollback::render::DiagramAffordancePlacement,
         > = Vec::new();
+        // Clear scrollback inline media only before fullscreen modals that return early before
+        // inline-media placement. `/btw` is a docked panel below the scrollback, so clearing here
+        // would delete and re-transmit every scrollback image on every animation frame.
         if self.inline_media_active
             && (self.image_viewer.is_some()
                 || self.video_viewer.is_some()
@@ -636,7 +639,6 @@ impl AgentView {
                 || self.extensions_modal.is_some()
                 || self.feedback_modal.is_some()
                 || self.agents_modal.is_some()
-                || self.btw_state.is_some()
                 || self.line_viewer.is_some()
                 || self.active_modal.is_some())
         {
@@ -649,6 +651,7 @@ impl AgentView {
             });
             self.inline_media_ids.clear();
             self.inline_media_iterm_emitted.clear();
+            self.last_placed_ids.clear();
         }
         if let Some(ref child_sid) = self.active_subagent.clone() {
             if let Some(esc) = self.take_own_inline_media_clear_escapes() {
@@ -4867,6 +4870,78 @@ mod overlay_post_flush_tests {
         post_flush.write_to(&mut Vec::new()).unwrap();
         let after_emit = crate::terminal::overlay::static_image(&png(), 20, 10, 0, 0, 42).unwrap();
         assert!(after_emit.as_str().contains("a=T"));
+    }
+    #[test]
+    fn btw_panel_preserves_scrollback_inline_media_without_retransmit() {
+        let _guard = crate::terminal::image::set_protocol_for_test(
+            crate::terminal::image::GraphicsProtocol::Kitty,
+        );
+        crate::terminal::overlay::reset_owner();
+        let mut agent = make_agent();
+        let path = std::path::PathBuf::from("/tmp/crok-btw-flicker-test.png");
+        let mut png_bytes = Vec::new();
+        {
+            use image::ImageEncoder;
+            let encoder = image::codecs::png::PngEncoder::new(&mut png_bytes);
+            encoder
+                .write_image(
+                    &[255u8; 16 * 16 * 4],
+                    16,
+                    16,
+                    image::ExtendedColorType::Rgba8,
+                )
+                .unwrap();
+        }
+        agent.inline_media_cache.insert(path.clone(), png_bytes);
+        let mut user = crate::scrollback::blocks::UserPromptBlock::new("check this image");
+        user.images.push(crate::prompt_images::ScrollbackImageRef {
+            path: path.clone(),
+            dimensions: Some((16, 16)),
+            alt_text: String::new(),
+        });
+        agent
+            .scrollback
+            .push(crate::scrollback::entry::ScrollbackEntry::new(
+                crate::scrollback::block::RenderBlock::UserPrompt(user),
+            ));
+        agent.btw_state = Some(crate::views::btw_overlay::BtwOverlayState::Loading {
+            question: "quick question".into(),
+        });
+
+        let first = draw(&mut agent).expect("first frame transmits and places scrollback image");
+        assert!(
+            first.as_str().contains("a=t"),
+            "first frame must transmit image: {}",
+            first.as_str()
+        );
+        assert!(
+            first.as_str().contains("a=p"),
+            "first frame must place image: {}",
+            first.as_str()
+        );
+        let first_id = *agent
+            .inline_media_ids
+            .get(&path)
+            .expect("image id recorded after first frame");
+        assert!(agent.inline_media_active);
+        first.write_to(&mut Vec::new()).unwrap();
+
+        // Subsequent animation ticks while a task runs and /btw stays open must not clear or re-transmit.
+        let second = draw(&mut agent).expect("second frame keeps placing scrollback image");
+        assert_eq!(agent.inline_media_ids.get(&path).copied(), Some(first_id));
+        assert!(agent.inline_media_active);
+        assert!(
+            !second.as_str().contains("a=t"),
+            "second frame with /btw open must not re-transmit image: {}",
+            second.as_str()
+        );
+        assert!(
+            !second
+                .as_str()
+                .contains(&crate::terminal::image::clear_kitty_image(first_id)),
+            "second frame with /btw open must not delete image {first_id}: {}",
+            second.as_str()
+        );
     }
 }
 #[cfg(test)]

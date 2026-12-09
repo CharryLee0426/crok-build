@@ -566,7 +566,7 @@ pub(super) fn render_version_badge(
                     .add_modifier(Modifier::BOLD),
             ));
             spans.push(Span::styled(
-                format!("{}{}", xai_grok_version::VERSION, channel),
+                format!("{}{}", xai_grok_version::CROK_VERSION, channel),
                 Style::default().fg(theme.gray),
             ));
         }
@@ -586,7 +586,7 @@ pub(super) fn render_version_badge(
                     .add_modifier(Modifier::BOLD),
             ));
             spans.push(Span::styled(
-                xai_grok_version::VERSION,
+                xai_grok_version::CROK_VERSION,
                 Style::default().fg(theme.gray),
             ));
         }
@@ -2787,7 +2787,15 @@ mod tests {
             );
         }
         assert!(full.contains("Crok Build"), "full badge: {full:?}");
+        assert!(
+            full.contains(xai_grok_version::CROK_VERSION),
+            "full badge must show Crok version: {full:?}"
+        );
         assert!(inline.contains("Crok Build"), "inline badge: {inline:?}");
+        assert!(
+            inline.contains(xai_grok_version::CROK_VERSION),
+            "inline badge must show Crok version: {inline:?}"
+        );
         assert!(footer.contains("acme"), "footer keeps the team: {footer:?}");
         assert!(
             !footer.ends_with('\u{2502}'),

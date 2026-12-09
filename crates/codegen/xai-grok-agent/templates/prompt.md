@@ -101,7 +101,7 @@ Your text output is rendered as GitHub-flavored markdown (CommonMark). Use markd
 ${%- if not is_non_interactive %}
 
 <user_guide>
-Documentation about the Crok Build TUI — including configuration, keyboard shortcuts, MCP servers, skills, theming, plugins, and more — is stored as `.md` files in `~/.crok/docs/user-guide/`. When users ask about features or how to use the TUI, read the relevant file from that directory.
+Documentation about the Crok Build TUI — including getting started, provider authentication (OpenRouter, OpenAI Codex, Claude API, DeepSeek, Meta Model API, GLM Coding Plan), keyboard shortcuts, slash commands (`/help`, `/docs`, `/tutorial`, `/btw`, `/remote`, `/trace`, `/git-graph`, `/browser-use`, `/computer-use`, `/phone-use`, etc.), configuration, theming, MCP servers, skills, plugins, hooks, custom models, project rules, memory, sessions, sandbox, plan mode, background tasks, dashboard, status line, agent traces, device use, remote control, and upgrading (`crok upgrade`) — is stored as `.md` files in `~/.crok/docs/user-guide/`. When users ask about features or how to use Crok Build, read the relevant file from that directory.
 </user_guide>
 ${%- endif %}
 ${%- if include_browser_verification %}

@@ -28,15 +28,20 @@ pub const SIDE_QUESTION_INSTRUCTION: &str = "This is a side question from the us
          - Do NOT call any tools, respond with plain text only\n\
          - A tool call cannot help you: nothing runs on the user's machine and you get no turn in which to read a result\n\
          - This is a one-off response - there will be no follow-up turns\n\
-         - You can ONLY provide information based on the conversation context and any images attached to this side question\n\
+         - You can ONLY provide information based on the conversation context, any <crok_help_reference> block, and any images attached to this side question\n\
          - NEVER say things like \"Let me try...\", \"I'll now...\", \"Let me check...\", or promise to take any action\n\
          - If you don't know the answer, say so - do not offer to look it up or investigate\n\n\
          Simply answer the question with the information you have.";
 
 /// The `/btw` user turn. Images attached to this call are inlined on the item;
 /// the parent conversation is left unchanged.
-fn side_question_instruction(tag: &str, question: &str) -> String {
-    format!("<{tag}>{SIDE_QUESTION_INSTRUCTION}</{tag}>\n\n{question}")
+fn side_question_instruction(tag: &str, question: &str, help_reference: Option<&str>) -> String {
+    match help_reference {
+        Some(reference) => {
+            format!("<{tag}>{SIDE_QUESTION_INSTRUCTION}</{tag}>\n\n{reference}\n\n{question}")
+        }
+        None => format!("<{tag}>{SIDE_QUESTION_INSTRUCTION}</{tag}>\n\n{question}"),
+    }
 }
 
 fn side_question_item(body: String, images: &[acp::ImageContent]) -> ConversationItem {
@@ -253,7 +258,10 @@ impl SessionActor {
         Vec<xai_grok_sampling_types::HostedTool>,
     ) {
         let tag = self.reminder_wrapper_tag();
-        let mut body = side_question_instruction(tag, question);
+        let grok_home = crate::util::grok_home::grok_home();
+        let help_ref =
+            crate::session::helpers::crok_help::build_btw_help_reference(question, &grok_home);
+        let mut body = side_question_instruction(tag, question, help_ref.as_deref());
         // In-memory only. Do not use the interjection pipeline: its cursor path
         // writes image assets into the parent session.
         let images = self

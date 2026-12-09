@@ -97,6 +97,38 @@ Rename the current session. Alias: `/title`.
 
 `--auto` unpins a manual title and lets auto-titling resume. It applies to Build sessions only — chat conversations have no local auto-titler. It must be the only argument (`/rename --auto Something` is an error). A session cannot be named `--auto` via this command; use the dashboard rename editor (`Ctrl+R`) for that pathological case.
 
+### `/recap`
+
+Summarize the session so far ("where was I") as a short scrollback line without adding anything to the model conversation. Alias: `/summarize`. Shown when the shell enables session recap.
+
+### `/transcript`
+
+Render the current session's full transcript to a temporary Markdown file and open it in `$PAGER` (default `less`). Alias: `/log`. Works in both fullscreen and minimal modes.
+
+### `/tasks`
+
+List running background commands, subagents, and scheduled tasks as a read-only summary in the scrollback. Works in both fullscreen and minimal modes.
+
+### `/queue`
+
+List the prompts queued behind the running turn as a read-only summary in the scrollback. Works in both fullscreen and minimal modes.
+
+### `/find`
+
+Search the conversation scrollback for text and jump between matches (`n`/`N` or arrow keys, `Enter` to jump, `Esc` to dismiss). Fullscreen only; in Vim mode, pressing `/` while the scrollback is focused opens the same search.
+
+### `/jump`
+
+Open a picker listing your prompts in the current session to jump straight to any turn. Fullscreen only.
+
+### `/cd [path]`
+
+Change the working directory new sessions spawn in from the [Agent Dashboard](23-dashboard.md). With no argument, opens the dashboard's location picker. Dashboard only.
+
+### `/share`
+
+Share the current session via a public URL (temporarily disabled in this build).
+
 ---
 
 ## Model and Mode
@@ -383,14 +415,21 @@ feedback evaluation.
 
 ### `/btw`
 
-Send an aside to the agent without interrupting the current task. In minimal mode (`--minimal`), the answer shows up in a dismissible panel above the prompt: `Esc` dismisses it, a finished answer is saved into native scrollback, and a late reply to an already-dismissed panel is dropped. The side question and its answer aren't part of the main turn.
+Send an aside to the agent without interrupting the current task. In fullscreen mode the answer opens in a docked panel above the prompt (`Up`/`Down`/`PageUp`/`PageDown` scroll when focused, `Esc` dismisses and saves it to scrollback as a collapsed block); in minimal mode (`--minimal`), `Esc` dismisses it, a finished answer is saved into native scrollback, and a late reply to an already-dismissed panel is dropped. The side question and its answer aren't part of the main turn.
+
+`/btw` can also answer questions about Crok Build itself — slash commands, keyboard shortcuts, providers, configuration, remote control, device use, and how-to guides — using Crok's built-in help reference and extracted guides without needing tool calls.
 
 `/btw` can also appear mid-message: the whole message (minus the token) becomes the side question and nothing goes to the main turn. Only `/btw` works this way; other commands must start the message. For a multi-line side question, use `Alt+Enter` (over SSH) or `Shift+Enter`, a trailing `\`, or `/ml`. Do not rely on `Cmd+Enter`: Apple Terminal inserts a newline locally via CoreGraphics; a delivered `SUPER+Enter` (Kitty) also inserts a newline rather than sending; over SSH Cmd never arrives and the chord sends.
 
 ```
 /btw also check the error handling
+/btw what shortcut switches focus between scrollback and prompt?
 fix the retry loop first. /btw what does WBC stand for?
 ```
+
+### `/help`
+
+Open the searchable command palette (the same browser as `Ctrl+P`, or `?` from the scrollback). Filter by command name, alias, label, or description to run slash commands, open the full **Keyboard Shortcuts** cheatsheet (`Ctrl+.` / `Ctrl+X`), browse **How-to Guides** (`/docs`), or launch the **Tutorial** (`/tutorial`).
 
 ### `/mcps`
 
@@ -403,6 +442,10 @@ Check the current session for terminal, clipboard, color, input, notification, a
 ### `/release-notes`
 
 View release notes for the current version. Alias: `/changelog`.
+
+### `/announcements hide | show`
+
+Hide or show the session announcement banner. Only shown in the menu when session announcements are active.
 
 ### `/docs`
 
@@ -479,6 +522,22 @@ Open the settings modal to view and change configuration interactively. Aliases:
 ### `/timestamps`
 
 Toggle message timestamps on or off.
+
+### `/timeline`
+
+Toggle the turn timeline rail along the side of the scrollback. Fullscreen only.
+
+### `/expand`
+
+Expand or collapse verbose tool/thinking blocks in minimal mode (minimal mode only; in fullscreen mode, focus the scrollback with `Tab` and press `→`/`←`).
+
+### `/voice`
+
+Toggle voice dictation into the prompt (`Ctrl+Space` or `F8`; `Esc` or `Enter` stops, and `Enter` also sends). Capture behavior (`toggle` or `hold` on Kitty-protocol terminals) follows `[ui] voice_capture_mode`. Shown when voice mode is enabled.
+
+### `/toggle-mouse-reporting`
+
+Toggle terminal mouse capture on or off so you can use native terminal click-drag copy/paste without leaving the session. Requires `[ui] mouse_reporting_toggle = true` in `~/.crok/config.toml`.
 
 ---
 

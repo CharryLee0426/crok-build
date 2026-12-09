@@ -57,7 +57,7 @@ crok agent stdio
 
 ## Installation
 
-Crok has no prebuilt release; build it from the repository checkout:
+Install Crok from a signed GitHub release (Crok Desktop `.dmg` on macOS or the standalone `crok` tarball) and update anytime with `crok upgrade`, or build from a repository checkout:
 
 ```bash
 make deploy          # builds the release TUI and installs ~/.local/bin/crok

@@ -1,5 +1,6 @@
 pub mod chat;
 pub mod compaction_context;
+pub mod crok_help;
 pub mod full_replace_compaction;
 pub mod memory_context;
 pub mod memory_flush_window;

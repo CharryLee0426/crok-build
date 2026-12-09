@@ -2264,6 +2264,7 @@ async fn async_main(mut args: PagerArgs) -> Result<()> {
                         "currentVersion": env!("VERSION_WITH_COMMIT"),
                         "channel": xai_grok_update::channel_name().unwrap_or("unknown"),
                         "release": env!("CROK_RELEASE_VERSION"),
+                        "upstreamVersion": xai_grok_version::VERSION,
                         // The Agent Observability endpoint built in, or null (release/publish.sh checks it).
                         "agentObservability": xai_grok_agento11y::built_in_host(),
                         // The relay built in (prod or dev) and its sign-in file: release/publish.sh checks the
@@ -3090,6 +3091,7 @@ mod tests {
             let output = String::from_utf8(output).unwrap();
             assert!(output.starts_with("crok "));
             assert!(output.contains(env!("VERSION_WITH_COMMIT")));
+            assert!(output.contains(env!("CROK_RELEASE_VERSION")));
             assert!(output.ends_with(expected_suffix), "{output:?}");
         }
     }

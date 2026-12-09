@@ -8,7 +8,7 @@ You can use it interactively as a full-screen TUI, run it headlessly for scripti
 
 ## Installation
 
-Crok has no prebuilt release; build it from the repository checkout (see the repository README for the Rust and DotSlash requirements):
+Install Crok from a signed GitHub release (Crok Desktop `.dmg` on macOS, or the standalone `crok` binary tarball), or build it from a repository checkout (see the repository README for the Rust toolchain requirements):
 
 ```bash
 make deploy          # builds the release TUI and installs ~/.local/bin/crok

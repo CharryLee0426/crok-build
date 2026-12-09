@@ -61,7 +61,8 @@ enum ReleaseNotesLoader {
         return String(data: data, encoding: .utf8)
     }
 
-    /// The runtime's version from `crok version --json` (`{"currentVersion": "1.0.41 (abc123)"}`).
+    /// The upstream runtime version from `crok version --json` (`upstreamVersion`, falling back to
+    /// `currentVersion` for older binaries).
     static func cliVersion(binary: String) async -> String? {
         guard let output = try? await GrokCLI.run(binary, arguments: ["version", "--json"], timeout: 10), output.status == 0 else { return nil }
         return parseVersion(output.stdout)
@@ -69,7 +70,7 @@ enum ReleaseNotesLoader {
 
     static func parseVersion(_ data: Data) -> String? {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let current = object["currentVersion"] as? String else { return nil }
+              let current = (object["upstreamVersion"] as? String) ?? (object["currentVersion"] as? String) else { return nil }
         return current.split(separator: " ").first.map(String.init)
     }
 }

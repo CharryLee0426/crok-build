@@ -431,6 +431,11 @@ pub(crate) fn default_palette_entries(
             command: PaletteCommand::SlashCommand("/resume".into()),
         },
         PaletteEntry {
+            label: tlm("Fork Session").into(),
+            shortcut: "/fork".into(),
+            command: PaletteCommand::SlashCommand("/fork".into()),
+        },
+        PaletteEntry {
             label: tlm("Share Session").into(),
             shortcut: "/share".into(),
             command: PaletteCommand::SlashCommand("/share".into()),
@@ -444,6 +449,71 @@ pub(crate) fn default_palette_entries(
             label: tlm("Session Info").into(),
             shortcut: "/session-info".into(),
             command: PaletteCommand::SlashCommand("/session-info".into()),
+        },
+        PaletteEntry {
+            label: tlm("Recap Session").into(),
+            shortcut: "/recap".into(),
+            command: PaletteCommand::SlashCommand("/recap".into()),
+        },
+        PaletteEntry {
+            label: tlm("Token Usage & Cost").into(),
+            shortcut: "/usage".into(),
+            command: PaletteCommand::SlashCommand("/usage".into()),
+        },
+        PaletteEntry {
+            label: tlm("Agent Trace Explorer").into(),
+            shortcut: "/trace".into(),
+            command: PaletteCommand::SlashCommand("/trace".into()),
+        },
+        PaletteEntry {
+            label: tlm("Git Commit Graph").into(),
+            shortcut: "/git-graph".into(),
+            command: PaletteCommand::SlashCommand("/git-graph".into()),
+        },
+        PaletteEntry {
+            label: tlm("View Transcript").into(),
+            shortcut: "/transcript".into(),
+            command: PaletteCommand::SlashCommand("/transcript".into()),
+        },
+        PaletteEntry {
+            label: tlm("Export Conversation").into(),
+            shortcut: "/export".into(),
+            command: PaletteCommand::SlashCommand("/export".into()),
+        },
+        PaletteEntry {
+            label: tlm("Copy Last Response").into(),
+            shortcut: "/copy".into(),
+            command: PaletteCommand::SlashCommand("/copy".into()),
+        },
+        PaletteEntry {
+            label: tlm("Search Scrollback").into(),
+            shortcut: "/find".into(),
+            command: PaletteCommand::SlashCommand("/find".into()),
+        },
+        PaletteEntry {
+            label: tlm("Prompt History").into(),
+            shortcut: "/history".into(),
+            command: PaletteCommand::SlashCommand("/history".into()),
+        },
+        PaletteEntry {
+            label: tlm("Jump to Turn").into(),
+            shortcut: "/jump".into(),
+            command: PaletteCommand::SlashCommand("/jump".into()),
+        },
+        PaletteEntry {
+            label: tlm("Background Tasks").into(),
+            shortcut: "/tasks".into(),
+            command: PaletteCommand::SlashCommand("/tasks".into()),
+        },
+        PaletteEntry {
+            label: tlm("Prompt Queue").into(),
+            shortcut: "/queue".into(),
+            command: PaletteCommand::SlashCommand("/queue".into()),
+        },
+        PaletteEntry {
+            label: tlm("Ask Side Question").into(),
+            shortcut: "/btw ".into(),
+            command: PaletteCommand::SlashCommand("/btw ".into()),
         },
         PaletteEntry {
             label: tlm("Send Feedback").into(),
@@ -466,6 +536,16 @@ pub(crate) fn default_palette_entries(
             command: PaletteCommand::SlashCommand("/context".into()),
         },
         PaletteEntry {
+            label: tlm("Rewind Conversation").into(),
+            shortcut: "/rewind".into(),
+            command: PaletteCommand::SlashCommand("/rewind".into()),
+        },
+        PaletteEntry {
+            label: tlm("Plan Mode").into(),
+            shortcut: "/plan".into(),
+            command: PaletteCommand::SlashCommand("/plan".into()),
+        },
+        PaletteEntry {
             label: tlm("View Plan").into(),
             shortcut: "/view-plan".into(),
             command: PaletteCommand::SlashCommand("/view-plan".into()),
@@ -474,6 +554,26 @@ pub(crate) fn default_palette_entries(
             label: tlm("Memory").into(),
             shortcut: "/memory".into(),
             command: PaletteCommand::Memory,
+        },
+        PaletteEntry {
+            label: tlm("Remember Note").into(),
+            shortcut: "/remember ".into(),
+            command: PaletteCommand::SlashCommand("/remember ".into()),
+        },
+        PaletteEntry {
+            label: tlm("Flush Memory").into(),
+            shortcut: "/flush".into(),
+            command: PaletteCommand::SlashCommand("/flush".into()),
+        },
+        PaletteEntry {
+            label: tlm("Consolidate Memory").into(),
+            shortcut: "/dream".into(),
+            command: PaletteCommand::SlashCommand("/dream".into()),
+        },
+        PaletteEntry {
+            label: tlm("Expand / Collapse Blocks").into(),
+            shortcut: "/expand".into(),
+            command: PaletteCommand::SlashCommand("/expand".into()),
         },
         PaletteEntry {
             label: tlm("Model & Input").into(),
@@ -486,6 +586,21 @@ pub(crate) fn default_palette_entries(
             command: PaletteCommand::SlashCommand("/model ".into()),
         },
         PaletteEntry {
+            label: tlm("Set Reasoning Effort").into(),
+            shortcut: "/effort".into(),
+            command: PaletteCommand::SlashCommand("/effort ".into()),
+        },
+        PaletteEntry {
+            label: tlm("Set Context Window").into(),
+            shortcut: "/context-window".into(),
+            command: PaletteCommand::SlashCommand("/context-window ".into()),
+        },
+        PaletteEntry {
+            label: tlm("Auto-Review Mode").into(),
+            shortcut: "/auto".into(),
+            command: PaletteCommand::SlashCommand("/auto".into()),
+        },
+        PaletteEntry {
             label: tlm("Always Approve Mode").into(),
             shortcut: "/always-approve".into(),
             command: PaletteCommand::SlashCommand("/always-approve".into()),
@@ -494,6 +609,11 @@ pub(crate) fn default_palette_entries(
             label: tlm("Multiline Input").into(),
             shortcut: "/multiline".into(),
             command: PaletteCommand::SlashCommand("/multiline".into()),
+        },
+        PaletteEntry {
+            label: tlm("Voice Dictation").into(),
+            shortcut: "/voice".into(),
+            command: PaletteCommand::SlashCommand("/voice".into()),
         },
         PaletteEntry {
             label: tlm("Edit Prompt in External Editor").into(),
@@ -553,6 +673,36 @@ pub(crate) fn default_palette_entries(
             command: PaletteCommand::OpenAgentsModal,
         },
         PaletteEntry {
+            label: tlm("Personas").into(),
+            shortcut: "/personas".into(),
+            command: PaletteCommand::SlashCommand("/personas".into()),
+        },
+        PaletteEntry {
+            label: tlm("Browser Use").into(),
+            shortcut: "/browser-use".into(),
+            command: PaletteCommand::SlashCommand("/browser-use ".into()),
+        },
+        PaletteEntry {
+            label: tlm("Computer Use").into(),
+            shortcut: "/computer-use".into(),
+            command: PaletteCommand::SlashCommand("/computer-use ".into()),
+        },
+        PaletteEntry {
+            label: tlm("Phone Use").into(),
+            shortcut: "/phone-use".into(),
+            command: PaletteCommand::SlashCommand("/phone-use ".into()),
+        },
+        PaletteEntry {
+            label: tlm("Remote Control").into(),
+            shortcut: "/remote".into(),
+            command: PaletteCommand::SlashCommand("/remote ".into()),
+        },
+        PaletteEntry {
+            label: tlm("Schedule Loop").into(),
+            shortcut: "/loop ".into(),
+            command: PaletteCommand::SlashCommand("/loop ".into()),
+        },
+        PaletteEntry {
             label: tlm("Other").into(),
             shortcut: String::new(),
             command: PaletteCommand::SectionHeader("Other".into()),
@@ -566,6 +716,56 @@ pub(crate) fn default_palette_entries(
             label: tlm("Settings").into(),
             shortcut: "F2".into(),
             command: PaletteCommand::OpenSettings,
+        },
+        PaletteEntry {
+            label: tlm("Toggle Vim Mode").into(),
+            shortcut: "/vim-mode".into(),
+            command: PaletteCommand::SlashCommand("/vim-mode".into()),
+        },
+        PaletteEntry {
+            label: tlm("Toggle Compact Mode").into(),
+            shortcut: "/compact-mode".into(),
+            command: PaletteCommand::SlashCommand("/compact-mode".into()),
+        },
+        PaletteEntry {
+            label: tlm("Toggle Timestamps").into(),
+            shortcut: "/timestamps".into(),
+            command: PaletteCommand::SlashCommand("/timestamps".into()),
+        },
+        PaletteEntry {
+            label: tlm("Toggle Timeline Rail").into(),
+            shortcut: "/timeline".into(),
+            command: PaletteCommand::SlashCommand("/timeline".into()),
+        },
+        PaletteEntry {
+            label: tlm("Switch to Minimal Mode").into(),
+            shortcut: "/minimal".into(),
+            command: PaletteCommand::SlashCommand("/minimal".into()),
+        },
+        PaletteEntry {
+            label: tlm("Switch to Fullscreen Mode").into(),
+            shortcut: "/fullscreen".into(),
+            command: PaletteCommand::SlashCommand("/fullscreen".into()),
+        },
+        PaletteEntry {
+            label: tlm("Toggle Mouse Reporting").into(),
+            shortcut: "/toggle-mouse-reporting".into(),
+            command: PaletteCommand::SlashCommand("/toggle-mouse-reporting".into()),
+        },
+        PaletteEntry {
+            label: tlm("Terminal Diagnostics").into(),
+            shortcut: "/doctor".into(),
+            command: PaletteCommand::SlashCommand("/doctor".into()),
+        },
+        PaletteEntry {
+            label: tlm("Release Notes").into(),
+            shortcut: "/release-notes".into(),
+            command: PaletteCommand::SlashCommand("/release-notes".into()),
+        },
+        PaletteEntry {
+            label: tlm("Import Claude Settings").into(),
+            shortcut: "/import-claude".into(),
+            command: PaletteCommand::SlashCommand("/import-claude".into()),
         },
         PaletteEntry {
             label: tlm("Keyboard Shortcuts").into(),
@@ -600,12 +800,19 @@ pub(crate) fn default_palette_entries(
         }
         if let PaletteCommand::SlashCommand(text) = &entry.command
             && let Some(invocation) = crate::slash::parse_invocation(text.trim())
-            && !slash
+        {
+            if matches!(invocation.token, "recap" | "voice")
+                && slash.registry().get(invocation.token).is_none()
+            {
+                return false;
+            }
+            if !slash
                 .registry()
                 .mode_support(invocation.token)
                 .supports(screen_mode)
-        {
-            return false;
+            {
+                return false;
+            }
         }
         true
     });
@@ -643,12 +850,28 @@ pub(crate) fn filter_palette_entries(
             pending_header = Some(entry);
             section_has_match = false;
         } else {
-            // The row shows the label in the interface language: match what is shown, and the English too
-            let matches = entry.label.to_lowercase().contains(&query_lower)
+            // The row shows the label in the interface language: match what is shown, the English,
+            // the shortcut, and any backing slash command's aliases and description.
+            let mut matches = entry.label.to_lowercase().contains(&query_lower)
                 || xai_grok_i18n::tl(&entry.label)
                     .to_lowercase()
                     .contains(&query_lower)
                 || entry.shortcut.to_lowercase().contains(&query_lower);
+            if !matches
+                && let PaletteCommand::SlashCommand(ref text) = entry.command
+                && let Some(invocation) = crate::slash::parse_invocation(text.trim())
+                && let Some(cmd) = slash.registry().get(invocation.token)
+            {
+                let desc = cmd.description();
+                matches = cmd
+                    .aliases()
+                    .iter()
+                    .any(|alias| alias.to_lowercase().contains(&query_lower))
+                    || desc.to_lowercase().contains(&query_lower)
+                    || xai_grok_i18n::tl(desc)
+                        .to_lowercase()
+                        .contains(&query_lower);
+            }
             if matches {
                 if let Some(h) = pending_header.take() {
                     result.push(h);
@@ -1547,6 +1770,57 @@ mod palette_sharing_tests {
         assert_eq!(
             entries.first().map(|e| e.title.as_str()),
             Some("Getting Started")
+        );
+    }
+    #[test]
+    fn palette_covers_core_crok_commands_and_matches_aliases_and_descriptions() {
+        let controller = slash(crate::app::ScreenMode::Fullscreen);
+        let rows = slash_rows(crate::app::ScreenMode::Fullscreen);
+        for expected in [
+            "/btw",
+            "/remote",
+            "/browser-use",
+            "/computer-use",
+            "/phone-use",
+            "/trace",
+            "/git-graph",
+            "/rewind",
+            "/fork",
+            "/effort",
+            "/doctor",
+            "/release-notes",
+            "/usage",
+            "/plan",
+            "/tasks",
+            "/queue",
+        ] {
+            assert!(
+                rows.contains(&expected.to_string()),
+                "palette missing {expected}: {rows:?}"
+            );
+        }
+        // Alias matching: "undo" -> /rewind, "changelog" -> /release-notes.
+        let undo = filter_palette_entries("undo", true, &controller);
+        assert!(
+            undo.iter().any(
+                |e| matches!(&e.command, PaletteCommand::SlashCommand(s) if s.trim() == "/rewind")
+            ),
+            "searching 'undo' should match /rewind via alias"
+        );
+        let changelog = filter_palette_entries("changelog", true, &controller);
+        assert!(
+            changelog.iter().any(
+                |e| matches!(&e.command, PaletteCommand::SlashCommand(s) if s.trim() == "/release-notes")
+            ),
+            "searching 'changelog' should match /release-notes via alias"
+        );
+        // Description matching: "side question" -> /btw.
+        let aside = filter_palette_entries("without interrupting", true, &controller);
+        assert!(
+            aside.iter().any(
+                |e| matches!(&e.command, PaletteCommand::SlashCommand(s) if s.trim() == "/btw")
+            ),
+            "searching description text should match /btw"
         );
     }
 }
