@@ -90,6 +90,7 @@ private struct AppCommands: Commands {
             Button("Import Harness Tasks") { store.syncHistory() }.disabled(!menu.hasProject || menu.isSyncing)
             Divider()
             Button(L10n.t("side_panel", "Side Panel"), action: inWindow { store.toggleSidePanel() }).keyboardShortcut("j")
+            Button(L10n.t("overview", "Overview"), action: inWindow { store.showSidePanel(.overview) }).disabled(!menu.hasProject)
             Button(L10n.t("files", "Files"), action: inWindow { store.showSidePanel(.files) }).disabled(!menu.hasProject)
             Button("Side Chat", action: inWindow { store.showSidePanel(.sideChat); store.features.sideChat.requestFocus() })
             Button(L10n.t("terminal", "Terminal"), action: inWindow { store.openTerminal() }).keyboardShortcut("`", modifiers: .control).disabled(!menu.hasProject)

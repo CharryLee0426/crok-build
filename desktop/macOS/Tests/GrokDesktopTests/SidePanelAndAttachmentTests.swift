@@ -46,9 +46,10 @@ final class SidePanelAndAttachmentTests: XCTestCase {
 
     func testTheTabBarFitsItsTabsAtEveryWidth() {
         let (store, _) = makeStore()
-        XCTAssertEqual(SidePanelTabDensity.fitting(barWidth: SidePanelView.defaultWidth), .compact, "every tab is named in a panel of the default width")
-        XCTAssertEqual(SidePanelTabDensity.fitting(barWidth: SidePanelView.defaultBrowserWidth), .regular)
+        XCTAssertEqual(SidePanelTabDensity.fitting(barWidth: SidePanelTabDensity.minimumBarWidth(.compact)), .compact, "every tab is named at the compact width")
+        XCTAssertEqual(SidePanelTabDensity.fitting(barWidth: SidePanelTabDensity.minimumBarWidth(.regular)), .regular)
         XCTAssertEqual(SidePanelTabDensity.fitting(barWidth: SidePanelView.minimumWidth), .icons, "the narrowest panel names only the selected tab")
+        XCTAssertLessThan(SidePanelTabDensity.minimumBarWidth(.compact), SidePanelTabDensity.minimumBarWidth(.regular))
         // The density is computed, not tried: at the narrowest width that picks it, the row must really fit.
         for density in [SidePanelTabDensity.regular, .compact, .icons] {
             let available = density == .icons ? SidePanelView.minimumWidth : SidePanelTabDensity.minimumBarWidth(density)

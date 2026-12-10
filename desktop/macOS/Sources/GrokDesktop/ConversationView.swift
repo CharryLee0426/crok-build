@@ -21,7 +21,9 @@ struct ConversationView: View {
             VStack(spacing: 10) {
                 if let goal = store.run.goal { goalStatus(goal) }
                 if !store.run.subagents.isEmpty {
-                    Button { store.featurePanel = .agents } label: {
+                    Button {
+                        if store.project != nil { store.showSidePanel(.overview) } else { store.featurePanel = .agents }
+                    } label: {
                         HStack(spacing: 8) {
                             Image(systemName: "person.2")
                             Text("\(store.run.subagents.count) subagents")

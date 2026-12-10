@@ -16,6 +16,7 @@ final class DesktopFeatures {
     let extensions: ExtensionFeatureModel
     let extras: ExtrasFeatureModel
     let attachments: PromptAttachmentsModel
+    let overview: OverviewPanelModel
     let files: FilesPanelModel
     let sideChat: SideChatModel
     let terminals: TerminalSessions
@@ -31,6 +32,7 @@ final class DesktopFeatures {
         extensions = ExtensionFeatureModel(store: store)
         extras = ExtrasFeatureModel(store: store)
         attachments = PromptAttachmentsModel(store: store)
+        overview = OverviewPanelModel(store: store)
         files = FilesPanelModel(store: store)
         sideChat = SideChatModel(store: store)
         terminals = TerminalSessions()
@@ -196,6 +198,7 @@ extension View {
             .environmentObject(store.features.extensions)
             .environmentObject(store.features.extras)
             .environmentObject(store.features.attachments)
+            .environmentObject(store.features.overview)
             .environmentObject(store.features.files)
             .environmentObject(store.features.sideChat)
             .environmentObject(store.features.terminals)

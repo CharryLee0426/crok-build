@@ -115,7 +115,7 @@ struct ContentView: View {
                     withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { store.showInspector.toggle() }
                 } label: {
                     Label(L10n.t("side_panel_label", "Side panel"), systemImage: "sidebar.right")
-                }.help(store.showInspector ? L10n.t("side_panel_hide", "Hide side panel · ⌘J") : L10n.t("side_panel_show", "Show files, side chat, terminal, and browser · ⌘J"))
+                }.help(store.showInspector ? L10n.t("side_panel_hide", "Hide side panel · ⌘J") : L10n.t("side_panel_show", "Show overview, files, side chat, terminal, and browser · ⌘J"))
             }
         }
     }

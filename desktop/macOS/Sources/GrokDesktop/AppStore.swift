@@ -118,9 +118,9 @@ final class AppStore: ObservableObject {
         didSet { if let mainWindow { mainWindowKeeper.keep(mainWindow) } }
     }
     private let mainWindowKeeper = MainWindowKeeper()
-    /// The side panel beside the conversation: files, side chat, and terminal.
+    /// The side panel beside the conversation: overview, files, side chat, terminal, and browser.
     @Published var showInspector = false
-    @Published var sidePanelTab: SidePanelTab = .files {
+    @Published var sidePanelTab: SidePanelTab = .overview {
         didSet { defaults.set(sidePanelTab.rawValue, forKey: "sidePanelTab") }
     }
     @Published var showArchived = false

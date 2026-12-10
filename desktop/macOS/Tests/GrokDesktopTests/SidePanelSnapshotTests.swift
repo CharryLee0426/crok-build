@@ -80,6 +80,36 @@ final class SidePanelSnapshotTests: XCTestCase {
         try write(SidePanelView(containerWidth: 1200).desktopEnvironment(store).frame(width: 400, height: 720).foregroundStyle(Theme.ink), "side-panel-changes", size: size)
         store.sidePanelTab = .sideChat
         try write(SidePanelView(containerWidth: 1200).desktopEnvironment(store).frame(width: 400, height: 720).foregroundStyle(Theme.ink), "side-panel-side-chat", size: size)
+        store.features.overview.showPullRequests(PullRequestSnapshot(
+            repository: GitHubRepository(owner: "example", name: "demo"),
+            pullRequests: [
+                PullRequestInfo(
+                    number: 38,
+                    title: "chore: add cloud environment setup (.agents/environment.json)",
+                    url: "https://github.com/example/demo/pull/38",
+                    state: .merged,
+                    headBranch: "feature/window",
+                    baseBranch: "main",
+                    author: "charlie",
+                    reviewState: .approved,
+                    checkState: .passing,
+                    additions: 142,
+                    deletions: 18,
+                    changedFiles: 4,
+                    updatedAt: Date(),
+                    isCurrentBranch: true
+                ),
+            ],
+            source: .ghCLI
+        ))
+        if let taskID = store.state.selectedConversationID {
+            store.runs[taskID] = RunState(subagents: [
+                SubagentState(id: "sub-1", title: "Audit side panel layout", agentType: "explorer", status: "running", tokensUsed: 8_400, toolCalls: 6, turns: 3),
+                SubagentState(id: "sub-2", title: "Check L10n parity", agentType: "reviewer", status: "completed", tokensUsed: 3_200, toolCalls: 2, turns: 1),
+            ])
+        }
+        store.sidePanelTab = .overview
+        try write(SidePanelView(containerWidth: 1200).desktopEnvironment(store).frame(width: 400, height: 720).foregroundStyle(Theme.ink), "side-panel-overview", size: size)
     }
 
     func testComposerWithAttachments() throws {
