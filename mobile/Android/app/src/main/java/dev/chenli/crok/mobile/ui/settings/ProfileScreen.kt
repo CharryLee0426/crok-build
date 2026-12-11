@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -21,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,8 +38,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.Color
 import androidx.core.net.toUri
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.chenli.crok.mobile.BuildConfig
 import dev.chenli.crok.mobile.R
+import dev.chenli.crok.mobile.data.AppUpdateController
+import dev.chenli.crok.mobile.data.UpdatePhase
 import dev.chenli.crok.mobile.logic.ComputerAccount
 import dev.chenli.crok.mobile.ui.AccountInfo
 import dev.chenli.crok.mobile.ui.common.AccountAvatar
@@ -47,6 +52,7 @@ import dev.chenli.crok.mobile.ui.common.CrokIcons
 import dev.chenli.crok.mobile.ui.common.GlassScaffold
 import dev.chenli.crok.mobile.ui.common.Section
 import dev.chenli.crok.mobile.ui.common.SectionRow
+import dev.chenli.crok.mobile.ui.common.ServicePill
 import dev.chenli.crok.mobile.ui.common.SettingsIcon
 import dev.chenli.crok.mobile.ui.common.glassBarColors
 import dev.chenli.crok.mobile.ui.sessions.UnreadBadge
@@ -62,6 +68,7 @@ data class ProfileUiState(
     val deviceCount: Int? = null,
     val version: String = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
     val demo: Boolean = false,
+    val update: UpdatePhase = UpdatePhase.Idle,
 )
 
 data class ProfileActions(
@@ -70,6 +77,7 @@ data class ProfileActions(
     val onDevices: () -> Unit = {},
     val onAppearance: () -> Unit = {},
     val onLanguage: (() -> Unit)? = null,
+    val onCheckForUpdates: () -> Unit = {},
     val onOpenUrl: (String) -> Unit = {},
     val onSignOut: () -> Unit = {},
 )
@@ -86,13 +94,17 @@ private object RowColors {
     val appearance = Color(0xFF3D8BF2)
     val language = Color(0xFFA65EEB)
     val version = Color(0xFF8E8E93)
+    val update = Color(0xFF34C759)
     val github = Color(0xFF24292F)
     val x = Color(0xFF000000)
 }
 
 @Composable
-fun ProfileScreen(state: ProfileUiState, actions: ProfileActions) {
+fun ProfileScreen(state: ProfileUiState, actions: ProfileActions, updater: AppUpdateController) {
     val context = LocalContext.current
+    val updatePhase by updater.phase.collectAsStateWithLifecycle()
+    var showUpdateSheet by rememberSaveable { mutableStateOf(false) }
+    val openUrl: (String) -> Unit = { url -> runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) } }
     val language: (() -> Unit)? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         {
             val intent = Intent(Settings.ACTION_APP_LOCALE_SETTINGS, Uri.fromParts("package", context.packageName, null))
@@ -102,12 +114,20 @@ fun ProfileScreen(state: ProfileUiState, actions: ProfileActions) {
         null
     }
     ProfileContent(
-        state,
+        state.copy(update = updatePhase),
         actions.copy(
             onLanguage = language,
-            onOpenUrl = { url -> runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) } },
+            onCheckForUpdates = { showUpdateSheet = true },
+            onOpenUrl = openUrl,
         ),
     )
+    if (showUpdateSheet) {
+        AppUpdateSheet(
+            updater = updater,
+            onOpenUrl = openUrl,
+            onDismiss = { showUpdateSheet = false },
+        )
+    }
 }
 
 @Composable
@@ -205,6 +225,7 @@ fun ProfileContent(state: ProfileUiState, actions: ProfileActions) {
                     leading = { SettingsIcon(CrokIcons.Info, RowColors.version) },
                     divider = true,
                 ) { Text(state.version, color = colors.textSecondary, fontSize = 15.sp) }
+                UpdateRow(phase = state.update, onClick = actions.onCheckForUpdates)
                 if (state.demo) {
                     SectionRow(stringResource(R.string.profile_mode), leading = { SettingsIcon(CrokIcons.Bulb, RowColors.version) }, divider = true) {
                         Text(stringResource(R.string.profile_mode_demo), color = colors.textSecondary, fontSize = 15.sp)
@@ -243,6 +264,58 @@ fun ProfileContent(state: ProfileUiState, actions: ProfileActions) {
             onConfirm = actions.onSignOut,
             onDismiss = { confirmSignOut = false },
         )
+    }
+}
+
+/** Profile › Check for updates: shows live status when checking, downloading, or when a newer release is ready. */
+@Composable
+private fun UpdateRow(phase: UpdatePhase, onClick: () -> Unit) {
+    val colors = CrokTheme.colors
+    SectionRow(
+        stringResource(R.string.profile_check_updates),
+        leading = { SettingsIcon(CrokIcons.SystemUpdate, RowColors.update) },
+        divider = true,
+        onClick = onClick,
+        modifier = Modifier.testTag("profile-check-updates"),
+    ) {
+        when (phase) {
+            UpdatePhase.Checking, is UpdatePhase.Verifying -> {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                    color = colors.accent,
+                )
+            }
+            is UpdatePhase.UpToDate -> {
+                Text(stringResource(R.string.update_status_up_to_date), color = colors.textSecondary, fontSize = 15.sp)
+                Icon(CrokIcons.ChevronRight, contentDescription = null, tint = colors.textTertiary)
+            }
+            is UpdatePhase.Available -> {
+                ServicePill(phase.release.version.toString(), color = Color.White, background = colors.accent)
+                Icon(CrokIcons.ChevronRight, contentDescription = null, tint = colors.textTertiary)
+            }
+            is UpdatePhase.Downloading -> {
+                val total = phase.totalBytes
+                if (total != null && total > 0L) {
+                    val pct = ((phase.downloadedBytes * 100L) / total).coerceIn(0L, 100L)
+                    Text("$pct%", color = colors.accent, fontSize = 15.sp)
+                } else {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = colors.accent,
+                    )
+                }
+                Icon(CrokIcons.ChevronRight, contentDescription = null, tint = colors.textTertiary)
+            }
+            is UpdatePhase.ReadyToInstall -> {
+                ServicePill(stringResource(R.string.update_install), color = Color.White, background = colors.accent)
+                Icon(CrokIcons.ChevronRight, contentDescription = null, tint = colors.textTertiary)
+            }
+            UpdatePhase.Idle, is UpdatePhase.Failed -> {
+                Icon(CrokIcons.ChevronRight, contentDescription = null, tint = colors.textTertiary)
+            }
+        }
     }
 }
 

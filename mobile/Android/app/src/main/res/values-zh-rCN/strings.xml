@@ -375,4 +375,32 @@
     <string name="media_download_failed">无法下载文件</string>
     <string name="media_count">%1$d / %2$d</string>
     <string name="media_close">关闭</string>
+
+    <!-- App updates (GitHub Releases) -->
+    <string name="profile_check_updates">检查更新</string>
+    <string name="update_title">应用更新</string>
+    <string name="update_current_version">Crok %1$s</string>
+    <string name="update_checking">正在检查更新…</string>
+    <string name="update_status_up_to_date">已是最新</string>
+    <string name="update_up_to_date">Crok %1$s 已是最新版本。</string>
+    <string name="update_check_again">重新检查</string>
+    <string name="update_available">有新版本 Crok %1$s 可用</string>
+    <string name="update_verify_note">从 GitHub 下载 APK，并在安装前验证发行版签名。</string>
+    <string name="update_no_apk">此发行版未包含 Android APK。</string>
+    <string name="update_release_notes">发行说明</string>
+    <string name="update_download_and_install">下载并安装</string>
+    <string name="update_open_github">在 GitHub 上打开</string>
+    <string name="update_downloading">正在下载 Crok %1$s…</string>
+    <string name="update_verifying">正在验证下载…</string>
+    <string name="update_ready">Crok %1$s 已准备好安装</string>
+    <string name="update_ready_note">APK 已通过发行版签名和 SHA-256 校验。</string>
+    <string name="update_permission_note">请在 Android 设置中允许 Crok 安装应用，然后返回此处完成安装。</string>
+    <string name="update_allow_and_install">允许并安装</string>
+    <string name="update_install">安装</string>
+    <string name="update_install_failed">无法打开 Android 安装程序。</string>
+    <string name="update_failed_title">更新未完成</string>
+    <string name="update_error_network">无法连接到 GitHub，请检查网络后重试。</string>
+    <string name="update_error_no_release">尚未发布任何 GitHub 发行版。</string>
+    <string name="update_error_verification">发行版签名或校验和验证失败，已取消安装。</string>
+    <string name="update_error_download">无法下载更新 APK。</string>
 </resources>

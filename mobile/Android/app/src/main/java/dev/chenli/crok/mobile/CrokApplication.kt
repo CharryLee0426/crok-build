@@ -7,11 +7,13 @@ import android.provider.Settings
 import androidx.lifecycle.ProcessLifecycleOwner
 import dev.chenli.crok.mobile.auth.AuthStore
 import dev.chenli.crok.mobile.auth.DeviceInfo
+import dev.chenli.crok.mobile.data.AppUpdateController
 import dev.chenli.crok.mobile.data.AttachmentDrafts
 import dev.chenli.crok.mobile.data.AttachmentPreparer
 import dev.chenli.crok.mobile.data.ComputerSelectionStore
 import dev.chenli.crok.mobile.data.DeviceAuthApiFactory
 import dev.chenli.crok.mobile.data.DraftStore
+import dev.chenli.crok.mobile.data.GitHubReleaseClient
 import dev.chenli.crok.mobile.data.HttpDeviceAuthApi
 import dev.chenli.crok.mobile.data.KeystoreSecretBox
 import dev.chenli.crok.mobile.data.O11yRangeStore
@@ -53,6 +55,15 @@ class AppGraph(val context: Context) {
     val attachments: AttachmentDrafts by lazy {
         val preparer = AttachmentPreparer(context).also { appScope.launch(Dispatchers.IO) { it.clearOld() } }
         AttachmentDrafts(appScope, preparer::prepare, keep = { id, file -> RelayFiles.store(context, id, file) })
+    }
+
+    /** Checks GitHub Releases and downloads verified APKs (Profile › Check for updates). */
+    val updater: AppUpdateController by lazy {
+        AppUpdateController(
+            source = GitHubReleaseClient(),
+            cacheDir = File(context.cacheDir, GitHubReleaseClient.UPDATES_DIR),
+            scope = appScope,
+        ).also { appScope.launch(Dispatchers.IO) { it.clearOldCache() } }
     }
 
     /** The Photo session theme's picture (Profile › Appearance › Choose a Photo), downscaled; kept across sign-ins. */

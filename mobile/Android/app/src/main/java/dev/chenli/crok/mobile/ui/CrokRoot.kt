@@ -441,6 +441,7 @@ private fun HomeTabs(
                     onAppearance = onAppearance,
                     onSignOut = appViewModel::signOut,
                 ),
+                updater = graph.updater,
             )
         }
     }

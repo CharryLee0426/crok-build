@@ -385,4 +385,32 @@
     <string name="media_download_failed">Die Datei konnte nicht geladen werden</string>
     <string name="media_count">%1$d von %2$d</string>
     <string name="media_close">Schließen</string>
+
+    <!-- App updates (GitHub Releases) -->
+    <string name="profile_check_updates">Nach Updates suchen</string>
+    <string name="update_title">App-Update</string>
+    <string name="update_current_version">Crok %1$s</string>
+    <string name="update_checking">Nach Updates wird gesucht…</string>
+    <string name="update_status_up_to_date">Aktuell</string>
+    <string name="update_up_to_date">Crok %1$s ist die neueste Version.</string>
+    <string name="update_check_again">Erneut suchen</string>
+    <string name="update_available">Crok %1$s ist verfügbar</string>
+    <string name="update_verify_note">Lädt die APK von GitHub herunter und prüft die Release-Signatur vor der Installation.</string>
+    <string name="update_no_apk">Dieses Release enthält keine Android-APK.</string>
+    <string name="update_release_notes">Versionshinweise</string>
+    <string name="update_download_and_install">Laden &amp; installieren</string>
+    <string name="update_open_github">Auf GitHub öffnen</string>
+    <string name="update_downloading">Crok %1$s wird heruntergeladen…</string>
+    <string name="update_verifying">Download wird geprüft…</string>
+    <string name="update_ready">Crok %1$s ist bereit zur Installation</string>
+    <string name="update_ready_note">Die APK hat die Signatur- und SHA-256-Prüfung bestanden.</string>
+    <string name="update_permission_note">Erlauben Sie Crok in den Android-Einstellungen die App-Installation und kehren Sie dann hierher zurück.</string>
+    <string name="update_allow_and_install">Erlauben &amp; installieren</string>
+    <string name="update_install">Installieren</string>
+    <string name="update_install_failed">Der Android-Paketinstaller konnte nicht geöffnet werden.</string>
+    <string name="update_failed_title">Das Update wurde nicht abgeschlossen</string>
+    <string name="update_error_network">GitHub ist nicht erreichbar. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.</string>
+    <string name="update_error_no_release">Es wurde noch kein GitHub-Release veröffentlicht.</string>
+    <string name="update_error_verification">Die Prüfung der Release-Signatur oder Prüfsumme ist fehlgeschlagen; es wurde nichts installiert.</string>
+    <string name="update_error_download">Die Update-APK konnte nicht heruntergeladen werden.</string>
 </resources>
