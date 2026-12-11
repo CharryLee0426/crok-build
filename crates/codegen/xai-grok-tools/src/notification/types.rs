@@ -468,6 +468,44 @@ pub enum ToolNotification {
 
     /// A streaming event from a monitor background process.
     MonitorEvent(MonitorEvent),
+
+    /// An A2UI v1.0 declarative UI surface was created, updated, or deleted.
+    A2uiSurfaceUpdated(A2uiSurfaceUpdated),
+
+    /// An A2A agent team changed membership, task state, or was disbanded.
+    A2aTeamUpdated(A2aTeamUpdated),
+}
+
+/// Notification payload emitted when an agent creates, updates, or deletes an A2UI surface.
+#[derive(Debug, Clone, PartialEq, Eq, schemars::JsonSchema)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct A2uiSurfaceUpdated {
+    pub surface_id: String,
+    pub catalog_id: String,
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub title: Option<String>,
+    /// Raw A2UI v1.0 wire envelope messages that produced this update.
+    pub messages: Vec<serde_json::Value>,
+    /// Materialized surface snapshot JSON (`A2uiSurfaceSnapshot`).
+    pub snapshot: serde_json::Value,
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub deleted: bool,
+}
+
+/// Notification payload emitted when an A2A agent team's state changes.
+#[derive(Debug, Clone, PartialEq, Eq, schemars::JsonSchema)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct A2aTeamUpdated {
+    pub team_id: String,
+    pub name: String,
+    pub goal: String,
+    /// Serialized `TeamSnapshot` JSON.
+    pub snapshot: serde_json::Value,
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub disbanded: bool,
 }
 
 /// Single source of truth for the `(variant tag => payload type)` mapping of [`ToolNotification`],
@@ -525,6 +563,8 @@ notification_variants! {
     ScheduledTaskRemoved => ScheduledTaskRemoved,
     ScheduledTaskCreated => ScheduledTaskCreated,
     MonitorEvent => MonitorEvent,
+    A2uiSurfaceUpdated => A2uiSurfaceUpdated,
+    A2aTeamUpdated => A2aTeamUpdated,
 }
 
 #[cfg(test)]

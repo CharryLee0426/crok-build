@@ -571,6 +571,34 @@ final class CrokEngine {
         deliver(prompt.clientId, in: sessionDocId)
     }
 
+    func sendA2uiAction(
+        _ payload: A2UIActionPayload,
+        to sessionDocId: DocID
+    ) {
+        let commands = self.commands
+        let clientId = UUID().uuidString.lowercased()
+        Task { [weak self] in
+            do {
+                _ = try await commands.sendA2uiAction(
+                    sessionDocId,
+                    surfaceId: payload.surfaceId,
+                    name: payload.name,
+                    sourceComponentId: payload.sourceComponentId,
+                    contextJson: payload.contextJson,
+                    dataModelJson: payload.dataModelJson,
+                    clientId: clientId
+                )
+            } catch {
+                let relayError = (error as? RelayError) ?? RelayError(.server, error.localizedDescription)
+                if relayError.isRevoked {
+                    self?.handleRevoked()
+                } else if relayError.code == .unauthenticated {
+                    self?.handleUnauthenticated()
+                }
+            }
+        }
+    }
+
     private func deliver(_ clientId: String, in sessionDocId: DocID) {
         guard let prompt = localPrompts[sessionDocId]?.first(where: { $0.clientId == clientId }) else { return }
         let commands = self.commands

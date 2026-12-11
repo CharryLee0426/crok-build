@@ -28,7 +28,7 @@ enum HostApp: String, LenientStringEnum {
 }
 
 enum EventKind: String, LenientStringEnum {
-    case user, assistant, thought, tool, system, error, unknown
+    case user, assistant, thought, tool, system, error, a2ui, unknown
     static let unknownValue = EventKind.unknown
 }
 

@@ -10,6 +10,8 @@ import { renderMarkdown } from "@/lib/markdown";
 import type { PendingPrompt, PromptCommand, TranscriptEvent } from "@/lib/types";
 import { sentCopies } from "@/lib/upload";
 import { useI18n } from "../I18nProvider";
+import type { A2uiActionPayload } from "@/lib/a2ui";
+import { A2uiSurfaceView } from "./A2uiSurfaceView";
 import { MediaViewer, MessageMedia } from "./Attachments";
 import type { BotCard } from "./BotCommands";
 import {
@@ -61,6 +63,7 @@ function itemSide(item: Item): Side {
     case "assistant":
     case "thought":
     case "tool":
+    case "a2ui":
       return "agent";
     default:
       return "system";
@@ -103,6 +106,7 @@ export type TranscriptProps = {
   loadMore: () => void;
   onRetry: (prompt: PendingPrompt) => void;
   onDiscard: (prompt: PendingPrompt) => void;
+  onA2uiAction?: (action: A2uiActionPayload) => void;
   now: number;
   /**
    * Set while the transcript is still only on the computer (a session listed from its disk, `historyState` none or
@@ -279,6 +283,7 @@ export function Transcript(props: TranscriptProps) {
                     commandsById={commandsById}
                     onRetry={props.onRetry}
                     onDiscard={props.onDiscard}
+                    onA2uiAction={props.onA2uiAction}
                     renderCard={props.renderCard}
                     computer={props.computer ?? ""}
                     onOpenImage={openImage}
@@ -323,6 +328,7 @@ function GroupView({
   commandsById,
   onRetry,
   onDiscard,
+  onA2uiAction,
   renderCard,
   computer,
   onOpenImage,
@@ -331,6 +337,7 @@ function GroupView({
   commandsById: Map<string, PromptCommand>;
   onRetry: (p: PendingPrompt) => void;
   onDiscard: (p: PendingPrompt) => void;
+  onA2uiAction?: (action: A2uiActionPayload) => void;
   renderCard?: (card: BotCard) => ReactNode;
   computer: string;
   onOpenImage: OpenImage;
@@ -384,7 +391,7 @@ function GroupView({
       </div>
     );
   }
-  // Agent side: replies, thoughts and tool calls; long runs of tool calls collapse.
+  // Agent side: replies, thoughts, A2UI surfaces, and tool calls; long runs of tool calls collapse.
   const blocks: ReactNode[] = [];
   let run: TranscriptEvent[] = [];
   const flushRun = () => {
@@ -403,6 +410,11 @@ function GroupView({
     flushRun();
     if (event.kind === "assistant") blocks.push(<AssistantBubble key={event._id} event={event} />);
     else if (event.kind === "thought") blocks.push(<ThoughtBlock key={event._id} event={event} />);
+    else if (event.kind === "a2ui") {
+      blocks.push(
+        <A2uiSurfaceView key={event._id} rawText={event.text} title={event.title} onAction={onA2uiAction} />,
+      );
+    }
   }
   flushRun();
   const last = group.items[group.items.length - 1];

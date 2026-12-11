@@ -552,6 +552,27 @@ class CrokEngine(
 
         suspend fun retry(commandId: String) = callUnit("commands:retry", mapOf("commandId" to commandId))
 
+        suspend fun sendA2uiAction(
+            sessionDocId: String,
+            surfaceId: String,
+            name: String,
+            sourceComponentId: String,
+            contextJson: String? = null,
+            dataModelJson: String? = null,
+            clientId: String? = null,
+        ): String {
+            val args = buildMap<String, Any?> {
+                put("sessionDocId", sessionDocId)
+                put("surfaceId", surfaceId)
+                put("name", name)
+                put("sourceComponentId", sourceComponentId)
+                if (contextJson != null) put("contextJson", contextJson)
+                if (dataModelJson != null) put("dataModelJson", dataModelJson)
+                if (clientId != null) put("clientId", clientId)
+            }
+            return call("commands:sendA2uiAction", args, CommandRef.serializer()).commandId
+        }
+
         suspend fun discard(commandId: String) = callUnit("commands:discard", mapOf("commandId" to commandId))
     }
 

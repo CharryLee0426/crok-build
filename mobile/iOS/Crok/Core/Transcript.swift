@@ -165,6 +165,8 @@ struct TranscriptItem: Identifiable, Equatable, Sendable {
         case notice(text: String, style: NoticeStyle)
         /// The phone's own answer to `/model` or `/think` (never on the relay).
         case botCard(BotCard)
+        /// Declarative Google A2UI v1.0 interactive surface.
+        case a2ui(raw: String, title: String?)
     }
 
     /// Position inside a run of items by one author, for spacing and bubble corners (Telegram merges neighbours the
@@ -316,6 +318,8 @@ enum TranscriptBuilder {
         case .error:
             let text = event.text.isEmpty ? String(localized: "Something went wrong.") : event.text
             return TranscriptItem(id: event.id, kind: .notice(text: text, style: .error), date: date, seq: event.seq)
+        case .a2ui:
+            return TranscriptItem(id: event.id, kind: .a2ui(raw: event.text, title: event.title), date: date, seq: event.seq)
         }
     }
 
@@ -339,7 +343,7 @@ enum TranscriptBuilder {
     private static func author(of item: TranscriptItem) -> Author {
         switch item.kind {
         case .user: .user
-        case .assistant, .thought, .tool: .agent
+        case .assistant, .thought, .tool, .a2ui: .agent
         case .notice, .day, .botCard: .other
         }
     }

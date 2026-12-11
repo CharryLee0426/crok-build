@@ -321,6 +321,11 @@ class DemoTransport(
                 runPrompt(command.sessionDocId, command.id, command.text, command.attachments)
             }
             "commands:answer" -> return answer(sessionDocId, args["interactionId"] as? String, args["optionId"] as? String, args["answers"] as? List<*>)
+            "commands:sendA2uiAction" -> {
+                val session = session(sessionDocId)
+                val id = newCommand(session.id, CommandType.A2UI_ACTION, status = CommandStatus.DONE)
+                return ref(id)
+            }
             "commands:discard" -> {
                 val id = args["commandId"] as? String
                 state.update { s -> s.copy(commands = s.commands.filterNot { it.id == id && it.status == CommandStatus.FAILED }) }

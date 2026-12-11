@@ -271,6 +271,33 @@ extension AppStore {
             updateSubagent(update, id: id)
             if state.selectedConversationID == id, featurePanel == .agents { featureRows = runs[id]?.subagents.map(\.row) ?? [] }
             return true
+        case "a2ui_surface":
+            if var surface = A2UISurfaceSnapshot(update: update) {
+                var surfaces = runs[id]?.a2uiSurfaces ?? []
+                if surface.deleted {
+                    surfaces.removeAll { $0.surfaceID == surface.surfaceID }
+                } else if let idx = surfaces.firstIndex(where: { $0.surfaceID == surface.surfaceID }) {
+                    surface.revision = surfaces[idx].revision + 1
+                    surfaces[idx] = surface
+                } else {
+                    surfaces.append(surface)
+                }
+                runs[id, default: RunState()].a2uiSurfaces = surfaces
+            }
+            return true
+        case "a2a_team_updated":
+            if let team = A2ATeamState(update: update) {
+                var teams = runs[id]?.a2aTeams ?? []
+                if team.disbanded {
+                    teams.removeAll { $0.id == team.id }
+                } else if let idx = teams.firstIndex(where: { $0.id == team.id }) {
+                    teams[idx] = team
+                } else {
+                    teams.append(team)
+                }
+                runs[id, default: RunState()].a2aTeams = teams
+            }
+            return true
         case "response_started":
             // Anthropic's cache diagnostics: this request differs from the one before it, so only part of the cache was read.
             guard let miss = PromptCacheMiss(update["cache_miss"]) else { return false }
@@ -280,12 +307,45 @@ extension AppStore {
         }
     }
 
+    func dismissA2UISurface(_ surfaceID: String, conversationID: UUID? = nil) {
+        guard let id = conversationID ?? state.selectedConversationID else { return }
+        runs[id]?.a2uiSurfaces.removeAll { $0.surfaceID == surfaceID }
+    }
+
+    func sendA2UIAction(
+        surfaceID: String,
+        name: String,
+        sourceComponentID: String,
+        context: [String: Any],
+        dataModel: Any?
+    ) {
+        guard let id = state.selectedConversationID,
+              let session = task(id)?.sessionID,
+              let client = clients[id] else { return }
+        var params: [String: Any] = [
+            "sessionId": session,
+            "surfaceId": surfaceID,
+            "name": name,
+            "sourceComponentId": sourceComponentID,
+            "context": context,
+        ]
+        if let dataModel { params["dataModel"] = dataModel }
+        Task { [weak self] in
+            do {
+                _ = try await client.request("_x.ai/a2ui/action", params: params, timeout: 120)
+            } catch {
+                self?.featureError = "A2UI action failed: \(error.localizedDescription)"
+            }
+        }
+    }
+
     func refreshAfterRewind(id: UUID, conversationChanged: Bool) async {
         let projectID = task(id)?.projectID
         if conversationChanged {
             discardConnection(id)
             staleTranscripts.insert(id)
             runs[id]?.plan = []; runs[id]?.subagents = []; runs[id]?.goal = nil
+            runs[id]?.a2uiSurfaces = []; runs[id]?.a2aTeams = []
             if state.selectedConversationID == id {
                 savedPlanContent = nil; savedPlanError = nil
                 await loadImportedConversation()

@@ -71,6 +71,15 @@ protocol CommandsAPI: Sendable {
     func forSession(_ sessionDocId: DocID) -> RelayStream<[PromptCommand]>
     func retry(_ commandId: DocID) async throws
     func discard(_ commandId: DocID) async throws
+    func sendA2uiAction(
+        _ sessionDocId: DocID,
+        surfaceId: String,
+        name: String,
+        sourceComponentId: String,
+        contextJson: String?,
+        dataModelJson: String?,
+        clientId: String
+    ) async throws -> DocID
 }
 
 extension CommandsAPI {
@@ -80,6 +89,19 @@ extension CommandsAPI {
 
     func sendPrompt(_ sessionDocId: DocID, text: String, clientId: String) async throws -> DocID {
         try await sendPrompt(sessionDocId, text: text, clientId: clientId, attachments: [])
+    }
+
+    func sendA2uiAction(
+        _ sessionDocId: DocID,
+        surfaceId: String,
+        name: String,
+        sourceComponentId: String,
+        contextJson: String?,
+        dataModelJson: String?,
+        clientId: String
+    ) async throws -> DocID {
+        let fallback = "[A2UI Action] \(name) on \(surfaceId) (\(sourceComponentId)) \(contextJson ?? "{}")"
+        return try await sendPrompt(sessionDocId, text: fallback, clientId: clientId, attachments: [])
     }
 }
 

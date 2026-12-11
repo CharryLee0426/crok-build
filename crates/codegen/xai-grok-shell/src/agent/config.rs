@@ -718,6 +718,12 @@ pub struct Config {
     pub goal: GoalConfig,
     #[serde(default)]
     pub workflows: WorkflowsConfig,
+    /// `[a2a]` section: Google Agent2Agent (A2A v0.3.0) team & server configuration.
+    #[serde(default)]
+    pub a2a: A2aConfig,
+    /// `[a2ui]` section: Google A2UI v1.0 generative UI configuration.
+    #[serde(default)]
+    pub a2ui: A2uiConfig,
     /// `[doom_loop_recovery]` section: the shared settings struct.
     /// ONE type serves this TOML table and the remote settings `doom_loop_recovery` object.
     /// See [`crate::util::config::DoomLoopRecoverySettings`].
@@ -1125,6 +1131,8 @@ impl Default for Config {
             features: Features::default(),
             goal: GoalConfig::default(),
             workflows: WorkflowsConfig::default(),
+            a2a: A2aConfig::default(),
+            a2ui: A2uiConfig::default(),
             doom_loop_recovery: crate::util::config::DoomLoopRecoverySettings::default(),
             long_reasoning_reminder: crate::util::config::LongReasoningReminderSettings::default(),
             worktree: WorktreeConfigSection::default(),
@@ -4143,6 +4151,79 @@ pub struct GoalConfig {
 pub struct WorkflowsConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
+}
+/// Pre-configured remote Google A2A agent member in `[[a2a.agents]]`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct A2aAgentConfig {
+    pub id: String,
+    pub name: String,
+    pub url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auth_token: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auth_env: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub headers: BTreeMap<String, String>,
+}
+impl A2aAgentConfig {
+    pub fn resolve_auth_token(&self) -> Option<String> {
+        if let Some(tok) = &self.auth_token
+            && !tok.trim().is_empty()
+        {
+            return Some(tok.clone());
+        }
+        if let Some(env_name) = &self.auth_env
+            && let Ok(val) = std::env::var(env_name)
+            && !val.trim().is_empty()
+        {
+            return Some(val);
+        }
+        None
+    }
+}
+/// `[a2a]` section: Google Agent2Agent (A2A v0.3.0) agent team & server settings.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct A2aConfig {
+    pub enabled: bool,
+    pub server_enabled: bool,
+    pub server_bind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auth_token: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub agents: Vec<A2aAgentConfig>,
+}
+impl Default for A2aConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            server_enabled: false,
+            server_bind: "127.0.0.1:8787".to_string(),
+            server_url: None,
+            auth_token: None,
+            agents: Vec::new(),
+        }
+    }
+}
+/// `[a2ui]` section: Google A2UI v1.0 declarative generative UI settings.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct A2uiConfig {
+    pub enabled: bool,
+    pub catalog_id: String,
+}
+impl Default for A2uiConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            catalog_id: xai_grok_a2a::A2UI_BASIC_CATALOG_ID.to_string(),
+        }
+    }
 }
 /// `[auto_mode]` section: server-side configuration for Auto permission mode. ONE struct serves both the local `[auto_mode]` TOML table and the remote settings `auto_mode` JSON object, so the two stay 1:1.
 /// The remote object is coerced via `serde_json::from_value`. All fields are plain scalars/enums, so they deserialize cleanly from both formats (no custom tolerant deser needed). Unset fields stay `None` here.

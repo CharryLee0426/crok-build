@@ -70,6 +70,8 @@ impl From<&crate::types::ToolInput> for AccessKind {
             ToolInput::Browser(b) => b.access_kind(),
             ToolInput::Computer(c) => c.access_kind(),
             ToolInput::Phone(p) => p.access_kind(),
+            ToolInput::A2aTeam(_) => AccessKind::Tool("a2a_team".to_owned()),
+            ToolInput::RenderA2ui(_) => AccessKind::Tool("render_a2ui".to_owned()),
             ToolInput::Dynamic(value) => access_kind_from_dynamic(value),
             #[allow(unreachable_patterns)]
             _ => AccessKind::Tool("unclassified_tool".to_owned()),

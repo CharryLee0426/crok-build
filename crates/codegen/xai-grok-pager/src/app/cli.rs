@@ -182,6 +182,49 @@ See ~/.crok/README.md for more information.
     /// The dashboard shows every session, top-level and subagents.
     /// Disabled when `[dashboard].enabled = false` in `~/.crok/config.toml` or when the `CROK_AGENT_DASHBOARD=0` env var is set.
     Dashboard,
+    /// Google A2A (Agent2Agent v0.3.0) server & agent discovery commands.
+    A2a(A2aArgs),
+}
+/// Arguments for `crok a2a`.
+#[derive(Debug, clap::Args, Clone)]
+pub struct A2aArgs {
+    #[command(subcommand)]
+    pub command: A2aCommand,
+}
+#[derive(Debug, Subcommand, Clone)]
+pub enum A2aCommand {
+    /// Expose this Crok instance as a Google A2A v0.3.0 HTTP server (/.well-known/agent-card.json + JSON-RPC/REST/SSE).
+    Serve {
+        /// Address to listen on (e.g. 127.0.0.1:8787).
+        #[arg(long, default_value = "127.0.0.1:8787")]
+        bind: String,
+        /// Public base URL advertised in the Agent Card (defaults to http://<bind>).
+        #[arg(long)]
+        url: Option<String>,
+        /// Human-readable agent name advertised in the Agent Card.
+        #[arg(long)]
+        name: Option<String>,
+        /// Agent description advertised in the Agent Card.
+        #[arg(long)]
+        description: Option<String>,
+        /// Optional Bearer/API-Key auth token required on A2A RPC calls.
+        #[arg(long)]
+        auth_token: Option<String>,
+        /// Working directory for executed A2A tasks (defaults to current directory).
+        #[arg(long)]
+        cwd: Option<PathBuf>,
+        /// Optional model override for executed A2A tasks.
+        #[arg(long)]
+        model: Option<String>,
+    },
+    /// Discover and print a remote A2A agent's Agent Card (/.well-known/agent-card.json).
+    Discover {
+        /// Base URL (or direct agent-card.json URL) of the remote A2A agent.
+        url: String,
+        /// Optional Bearer token for authenticated discovery.
+        #[arg(long)]
+        auth_token: Option<String>,
+    },
 }
 /// Arguments for `crok upgrade`.
 #[derive(Debug, clap::Args, Clone, Default)]

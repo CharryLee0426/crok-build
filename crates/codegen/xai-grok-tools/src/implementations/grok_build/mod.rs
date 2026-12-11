@@ -8,6 +8,7 @@
 //! The [`register_all()`] function is the single entry-point for wiring up
 //! the standard toolset. It inserts shared resources (`Terminal`,
 //! `AvailableSkills`, `BashParams`) and registers every built-in tool.
+pub mod a2a_team;
 #[path = "app_builder_stub.rs"]
 pub mod app_builder;
 pub mod ask_user_question;
@@ -31,6 +32,7 @@ pub mod media_bearer;
 pub mod monitor;
 pub mod phone_use;
 pub mod read_file;
+pub mod render_a2ui;
 pub mod scheduler;
 pub mod search_replace;
 pub mod send_feedback;
@@ -44,6 +46,10 @@ pub mod video_gen;
 pub mod web_fetch;
 pub mod web_search;
 pub mod workflow;
+pub use a2a_team::{
+    A2A_TEAM_TOOL_NAME, A2aTeamTool, ConfiguredA2aAgentsResource, NotificationTeamObserver,
+    SharedA2aTeamManager, SharedLocalA2aRunner, get_or_init_team_manager,
+};
 pub use app_builder::AppBuilderDeployerConfig;
 pub use ask_user_question::AskUserQuestionTool;
 pub use bash::BashTool;
@@ -67,6 +73,10 @@ pub use lsp::LspTool;
 pub use monitor::tool::MonitorTool;
 pub use phone_use::{PHONE_TOOL_NAME, PhoneTool};
 pub use read_file::ReadFileTool;
+pub use render_a2ui::{
+    RENDER_A2UI_TOOL_NAME, RenderA2uiTool, SharedA2uiRegistry, emit_a2ui_updates,
+    get_or_init_a2ui_registry,
+};
 pub use scheduler::create::{
     SCHEDULER_CREATE_TOOL_NAME, SchedulerCreateTool, loop_schedule_instruction, loop_usage_message,
 };

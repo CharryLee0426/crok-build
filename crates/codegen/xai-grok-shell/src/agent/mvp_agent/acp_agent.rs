@@ -2079,6 +2079,12 @@ impl acp::Agent for MvpAgent {
                     Ok(serde_json::json!({"ok": true})),
                 )
             }
+            crate::extensions::a2ui::A2UI_ACTION_METHOD => {
+                crate::extensions::a2ui::handle_a2ui_action(self, &args).await
+            }
+            crate::extensions::a2ui::A2A_STATUS_METHOD => {
+                crate::extensions::a2ui::handle_a2a_status(self, &args).await
+            }
             "x.ai/interject" => crate::extensions::interject::handle(self, &args).await,
             "x.ai/feedback" | "x.ai/feedback/dismiss" | "x.ai/feedback/rating"
             | "x.ai/feedback/drafts/list" | "x.ai/feedback/drafts/get"

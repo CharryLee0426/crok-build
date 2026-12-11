@@ -932,6 +932,39 @@ impl Viewer {
         Ok(json!({ "usage": totals }))
     }
 
+    /// `x.ai/a2ui/action` for a session of another computer: forwards an A2UI user action through the relay.
+    pub(crate) async fn send_a2ui_action(
+        self: &Rc<Self>,
+        acp_id: &str,
+        params: &Value,
+    ) -> acp::Result<Value> {
+        let doc = doc_id(acp_id)
+            .ok_or_else(|| error("Not a session of another computer."))?
+            .to_string();
+        let surface_id = str_of(params, "surfaceId").unwrap_or_default().to_string();
+        let name = str_of(params, "name").unwrap_or_default().to_string();
+        let source_component_id = str_of(params, "sourceComponentId")
+            .unwrap_or_default()
+            .to_string();
+        let context_json = params.get("context").map(Value::to_string);
+        let data_model_json = params.get("dataModel").map(Value::to_string);
+        let mut args = json!({
+            "sessionDocId": doc,
+            "surfaceId": surface_id,
+            "name": name,
+            "sourceComponentId": source_component_id,
+            "clientId": uuid::Uuid::new_v4().to_string(),
+        });
+        if let Some(ctx) = context_json {
+            set(&mut args, "contextJson", json!(ctx));
+        }
+        if let Some(dm) = data_model_json {
+            set(&mut args, "dataModelJson", json!(dm));
+        }
+        self.call(CallKind::Mutation, "commands:sendA2uiAction", args)
+            .await
+    }
+
     /// `x.ai/remote/git` for a session of another computer: a read (or a branch change) in its folder, run by a
     /// crok on that computer.
     pub(crate) async fn git(self: &Rc<Self>, acp_id: &str, params: &Value) -> acp::Result<Value> {
@@ -1615,6 +1648,40 @@ impl Viewer {
                             }
                             out.push((view.acp_id.clone(), update, view.turn_prompt.clone()));
                         }
+                        "a2ui" if text != prev.text || status != prev.status => {
+                            if let Ok(snapshot) = serde_json::from_str::<Value>(&text) {
+                                let surface_id = snapshot
+                                    .get("surfaceId")
+                                    .and_then(Value::as_str)
+                                    .map(str::to_owned)
+                                    .or_else(|| key.strip_prefix("a2ui:").map(str::to_owned))
+                                    .unwrap_or_else(|| key.clone());
+                                let deleted = snapshot
+                                    .get("deleted")
+                                    .and_then(Value::as_bool)
+                                    .unwrap_or_else(|| status.as_deref() == Some("deleted"));
+                                let catalog_id = snapshot
+                                    .get("catalogId")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or(xai_grok_a2a::A2UI_BASIC_CATALOG_ID)
+                                    .to_string();
+                                self.ext_notify(
+                                    "x.ai/session_notification",
+                                    json!({
+                                        "sessionId": view.acp_id,
+                                        "update": {
+                                            "sessionUpdate": "a2ui_surface",
+                                            "surface_id": surface_id,
+                                            "catalog_id": catalog_id,
+                                            "title": title,
+                                            "messages": [],
+                                            "snapshot": snapshot,
+                                            "deleted": deleted,
+                                        }
+                                    }),
+                                );
+                            }
+                        }
                         _ => {}
                     }
                     if textual {
@@ -1706,6 +1773,40 @@ impl Viewer {
                             set(&mut update, "content", tool_content(&text));
                         }
                         out.push((view.acp_id.clone(), update, view.turn_prompt.clone()));
+                    }
+                    "a2ui" if !text.is_empty() => {
+                        if let Ok(snapshot) = serde_json::from_str::<Value>(&text) {
+                            let surface_id = snapshot
+                                .get("surfaceId")
+                                .and_then(Value::as_str)
+                                .map(str::to_owned)
+                                .or_else(|| key.strip_prefix("a2ui:").map(str::to_owned))
+                                .unwrap_or_else(|| key.clone());
+                            let deleted = snapshot
+                                .get("deleted")
+                                .and_then(Value::as_bool)
+                                .unwrap_or_else(|| status.as_deref() == Some("deleted"));
+                            let catalog_id = snapshot
+                                .get("catalogId")
+                                .and_then(Value::as_str)
+                                .unwrap_or(xai_grok_a2a::A2UI_BASIC_CATALOG_ID)
+                                .to_string();
+                            self.ext_notify(
+                                "x.ai/session_notification",
+                                json!({
+                                    "sessionId": view.acp_id,
+                                    "update": {
+                                        "sessionUpdate": "a2ui_surface",
+                                        "surface_id": surface_id,
+                                        "catalog_id": catalog_id,
+                                        "title": title,
+                                        "messages": [],
+                                        "snapshot": snapshot,
+                                        "deleted": deleted,
+                                    }
+                                }),
+                            );
+                        }
                     }
                     "error" if !text.is_empty() => {
                         out.push((

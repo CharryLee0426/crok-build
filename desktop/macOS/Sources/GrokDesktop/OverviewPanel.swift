@@ -252,6 +252,9 @@ struct OverviewPanelView: View {
             VStack(alignment: .leading, spacing: 12) {
                 overviewCard
                 pullRequestsCard
+                if !store.run.a2aTeams.isEmpty {
+                    a2aTeamsCard
+                }
                 subagentsCard
             }
             .padding(12)
@@ -455,6 +458,57 @@ struct OverviewPanelView: View {
             } else {
                 overviewEmptyCaption(L10n.t("overview_pr_empty", "No open pull requests."))
             }
+        }
+    }
+
+    // MARK: - A2A Agent Teams card
+
+    private var a2aTeamsCard: some View {
+        OverviewSectionCard {
+            HStack(spacing: 6) {
+                Text("A2A Agent Team")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Theme.muted)
+                OverviewCountPill(count: store.run.a2aTeams.count, accented: true, spinning: false)
+                Spacer(minLength: 4)
+            }
+            .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 6)
+
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(store.run.a2aTeams) { team in
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "network").font(.system(size: 11)).foregroundStyle(Theme.accent)
+                            Text(team.name).font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
+                            Spacer()
+                            Text("\(team.members.count) agents").font(.system(size: 11)).foregroundStyle(Theme.muted)
+                        }
+                        if !team.goal.isEmpty {
+                            Text(team.goal).font(.system(size: 11.5)).foregroundStyle(Theme.muted).lineLimit(2)
+                        }
+                        ForEach(team.members) { member in
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(member.status == "working" ? Theme.accent : member.status == "completed" ? Theme.green : Theme.muted.opacity(0.6))
+                                    .frame(width: 6, height: 6)
+                                Text(member.name).font(.system(size: 12, weight: .medium)).lineLimit(1)
+                                Text(member.transport == "a2a-remote" ? "Remote A2A" : "Local")
+                                    .font(.system(size: 10))
+                                    .padding(.horizontal, 5).padding(.vertical, 1)
+                                    .background(Theme.hover.opacity(0.7), in: Capsule())
+                                    .foregroundStyle(Theme.muted)
+                                Spacer()
+                                Text(member.status.replacingOccurrences(of: "_", with: " ").capitalized)
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(Theme.muted)
+                            }
+                        }
+                    }
+                    .padding(8)
+                    .background(Theme.hover.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
+                }
+            }
+            .padding(.horizontal, 12).padding(.bottom, 12)
         }
     }
 

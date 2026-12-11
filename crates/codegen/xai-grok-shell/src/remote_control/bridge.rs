@@ -2324,6 +2324,25 @@ impl Bridge {
                     self.start_prompt(command);
                 }
             }
+            CommandType::A2uiAction => {
+                let mut prompt_cmd = command;
+                let raw = prompt_cmd.text.clone().unwrap_or_default();
+                let formatted =
+                    serde_json::from_str::<crate::extensions::a2ui::A2uiActionRequest>(&raw)
+                        .map(|req| crate::extensions::a2ui::format_a2ui_action_prompt(&req))
+                        .unwrap_or_else(|_| format!("[A2UI Action]\n```json\n{raw}\n```"));
+                prompt_cmd.kind = CommandType::Prompt;
+                prompt_cmd.text = Some(formatted);
+                if mirror.turn_running
+                    || mirror.remote_running.is_some()
+                    || mirror.opening
+                    || !mirror.registered
+                {
+                    mirror.queue.push_back(prompt_cmd);
+                } else {
+                    self.start_prompt(prompt_cmd);
+                }
+            }
             CommandType::Config => {
                 if mirror.opening || !mirror.registered {
                     mirror.queue.push_back(command);

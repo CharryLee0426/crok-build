@@ -858,6 +858,29 @@ class SessionViewModel(
         }
     }
 
+    /** Dispatches an interactive A2UI surface action back to the agent running on the computer. */
+    fun sendA2uiAction(payload: dev.chenli.crok.mobile.logic.A2uiActionPayload) {
+        val id = docId.value ?: return
+        val clientId = UUID.randomUUID().toString()
+        viewModelScope.launch {
+            try {
+                engine.commands.sendA2uiAction(
+                    sessionDocId = id,
+                    surfaceId = payload.surfaceId,
+                    name = payload.actionName,
+                    sourceComponentId = payload.sourceComponentId ?: "root",
+                    contextJson = payload.contextJson,
+                    dataModelJson = payload.dataModelJson,
+                    clientId = clientId,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _events.trySend(SessionEvent.AnswerFailed(describe(e)))
+            }
+        }
+    }
+
     private fun replace(clientId: String, change: (OptimisticPrompt) -> OptimisticPrompt) {
         optimistic.update { list -> list.map { if (it.clientId == clientId) change(it) else it } }
     }

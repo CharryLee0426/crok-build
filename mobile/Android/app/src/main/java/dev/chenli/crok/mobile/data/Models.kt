@@ -420,6 +420,7 @@ object EventKind {
     const val TOOL = "tool"
     const val SYSTEM = "system"
     const val ERROR = "error"
+    const val A2UI = "a2ui"
 }
 
 /**
@@ -458,6 +459,7 @@ object CommandType {
     const val PROMPT = "prompt"
     const val CREATE = "create"
     const val CONFIG = "config"
+    const val A2UI_ACTION = "a2ui_action"
 }
 
 /** `commands:setConfig`'s two settings. */

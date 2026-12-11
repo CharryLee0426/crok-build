@@ -776,6 +776,11 @@ impl<A: acp::Agent> acp::Agent for ObservedAgent<A> {
                         serde_json::from_str(args.params.get()).unwrap_or(Value::Null);
                     ext_response(&viewer.git(session_id, &params).await?)
                 }
+                "x.ai/a2ui/action" => {
+                    let params: Value =
+                        serde_json::from_str(args.params.get()).unwrap_or(Value::Null);
+                    ext_response(&viewer.send_a2ui_action(session_id, &params).await?)
+                }
                 "x.ai/session/close" => {
                     viewer.close(session_id);
                     ext_response(&json!({}))

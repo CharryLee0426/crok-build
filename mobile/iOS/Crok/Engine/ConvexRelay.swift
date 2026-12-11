@@ -559,6 +559,28 @@ final class ConvexRelay: RelayBackend, SessionsAPI, CommandsAPI, DevicesAPI, Acc
         return ref.commandId
     }
 
+    func sendA2uiAction(
+        _ sessionDocId: DocID,
+        surfaceId: String,
+        name: String,
+        sourceComponentId: String,
+        contextJson: String?,
+        dataModelJson: String?,
+        clientId: String
+    ) async throws -> DocID {
+        var args: [String: JSONValue] = [
+            "sessionDocId": .string(sessionDocId),
+            "surfaceId": .string(surfaceId),
+            "name": .string(name),
+            "sourceComponentId": .string(sourceComponentId),
+            "clientId": .string(clientId),
+        ]
+        if let contextJson { args["contextJson"] = .string(contextJson) }
+        if let dataModelJson { args["dataModelJson"] = .string(dataModelJson) }
+        let ref: CommandRef = try await call("commands:sendA2uiAction", args)
+        return ref.commandId
+    }
+
     func stop(_ sessionDocId: DocID) async throws -> DocID {
         let ref: CommandRef = try await call("commands:stop", ["sessionDocId": .string(sessionDocId)])
         return ref.commandId

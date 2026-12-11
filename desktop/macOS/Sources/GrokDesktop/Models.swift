@@ -247,6 +247,8 @@ struct RunState {
     var availableTools: [String]?
     var goal: GoalState?
     var subagents: [SubagentState] = []
+    var a2uiSurfaces: [A2UISurfaceSnapshot] = []
+    var a2aTeams: [A2ATeamState] = []
 }
 
 struct DesktopState: Codable, Sendable {
