@@ -11,6 +11,7 @@ fn git_stdout(args: &[&str]) -> Option<String> {
 }
 fn main() {
     println!("cargo:rerun-if-env-changed=GROK_VERSION");
+    println!("cargo:rerun-if-env-changed=CROK_VERSION");
     let mut watch_paths = Vec::new();
     watch_paths.extend(git_stdout(&["rev-parse", "--git-path", "HEAD"]));
     watch_paths.extend(git_stdout(&["rev-parse", "--git-path", "logs/HEAD"]));
@@ -24,21 +25,28 @@ fn main() {
         .map(|s| s.chars().take(12).collect::<String>())
         .filter(|s| s.len() == 12)
         .unwrap_or_else(|| "unknown".to_string());
-    let version = std::env::var("GROK_VERSION")
-        .or_else(|_| std::env::var("CARGO_PKG_VERSION"))
-        .unwrap_or_else(|_| "0.0.0".to_string());
-    println!("cargo:rustc-env=VERSION_WITH_COMMIT={version} ({commit})");
     // The fork's release number, shared by this binary and Crok Desktop: VERSION at the repository
     // root. `crok upgrade` compares it with the latest GitHub release. A tree without the file
-    // (an upstream checkout) gets 0.0.0, which every release is newer than.
+    // (an upstream checkout) gets 0.0.0 for CROK_RELEASE_VERSION and falls back to GROK_VERSION /
+    // CARGO_PKG_VERSION for VERSION_WITH_COMMIT.
     let release_file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../VERSION");
     println!("cargo:rerun-if-changed={}", release_file.display());
-    let release_version = std::fs::read_to_string(&release_file)
+    let file_release_version = std::fs::read_to_string(&release_file)
         .map(|text| text.trim().to_string())
         .ok()
-        .filter(|text| !text.is_empty())
+        .filter(|text| !text.is_empty());
+    let release_version = file_release_version
+        .clone()
         .unwrap_or_else(|| "0.0.0".to_string());
     println!("cargo:rustc-env=CROK_RELEASE_VERSION={release_version}");
+    let display_version = std::env::var("CROK_VERSION")
+        .ok()
+        .filter(|text| !text.is_empty())
+        .or(file_release_version)
+        .or_else(|| std::env::var("GROK_VERSION").ok())
+        .or_else(|| std::env::var("CARGO_PKG_VERSION").ok())
+        .unwrap_or_else(|| "0.0.0".to_string());
+    println!("cargo:rustc-env=VERSION_WITH_COMMIT={display_version} ({commit})");
     // What Agent Observability groups by (gen_ai.agent.version): the release plus the commit, as
     // semver build metadata, so a dev build or an experiment run is told apart from the release.
     let short_commit = commit.get(..8).unwrap_or(&commit);

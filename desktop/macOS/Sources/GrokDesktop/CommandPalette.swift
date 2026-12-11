@@ -94,7 +94,7 @@ struct CommandPaletteAction: Identifiable, Equatable {
         .init("Context Usage", "/context", "gauge.with.dots.needle.33percent", .context, .command("context")),
         .init("View Plan", "/view-plan", "list.bullet.clipboard", .context, .command("view-plan")),
         .init("Memory", "/memory", "brain.head.profile", .context, .command("memory")),
-        .init("Switch Model", "/model", "brain", .modelAndInput, .command("model")),
+        .init("Switch Model", "/model", "sparkles", .modelAndInput, .command("model")),
         .init("Always Approve Mode", "/always-approve", "checkmark.shield", .modelAndInput, .command("always-approve")),
         .init("Multiline Input", "/multiline", "text.justify.left", .modelAndInput, .command("multiline")),
         .init("Edit Prompt in External Editor", "/edit-prompt", "rectangle.and.pencil.and.ellipsis", .modelAndInput, .editPrompt),

@@ -375,4 +375,32 @@
     <string name="media_download_failed">ファイルをダウンロードできませんでした</string>
     <string name="media_count">%1$d / %2$d</string>
     <string name="media_close">閉じる</string>
+
+    <!-- App updates (GitHub Releases) -->
+    <string name="profile_check_updates">アップデートを確認</string>
+    <string name="update_title">アプリのアップデート</string>
+    <string name="update_current_version">Crok %1$s</string>
+    <string name="update_checking">アップデートを確認しています…</string>
+    <string name="update_status_up_to_date">最新です</string>
+    <string name="update_up_to_date">Crok %1$s は最新バージョンです。</string>
+    <string name="update_check_again">再確認</string>
+    <string name="update_available">Crok %1$s が利用できます</string>
+    <string name="update_verify_note">GitHub から APK をダウンロードし、インストール前にリリース署名を検証します。</string>
+    <string name="update_no_apk">このリリースには Android APK が含まれていません。</string>
+    <string name="update_release_notes">リリースノート</string>
+    <string name="update_download_and_install">ダウンロードしてインストール</string>
+    <string name="update_open_github">GitHub で開く</string>
+    <string name="update_downloading">Crok %1$s をダウンロードしています…</string>
+    <string name="update_verifying">ダウンロードを検証しています…</string>
+    <string name="update_ready">Crok %1$s をインストールできます</string>
+    <string name="update_ready_note">APK はリリース署名と SHA-256 の検証に合格しました。</string>
+    <string name="update_permission_note">Android の設定で Crok からのアプリのインストールを許可してから、ここに戻ってインストールを完了してください。</string>
+    <string name="update_allow_and_install">許可してインストール</string>
+    <string name="update_install">インストール</string>
+    <string name="update_install_failed">Android のインストーラーを開けませんでした。</string>
+    <string name="update_failed_title">アップデートを完了できませんでした</string>
+    <string name="update_error_network">GitHub に接続できません。接続を確認してもう一度お試しください。</string>
+    <string name="update_error_no_release">まだ GitHub リリースが公開されていません。</string>
+    <string name="update_error_verification">リリース署名またはチェックサムの検証に失敗したため、インストールは行われませんでした。</string>
+    <string name="update_error_download">アップデート APK をダウンロードできませんでした。</string>
 </resources>

@@ -23,6 +23,10 @@ struct TranscriptRow: View {
             BotCardView(card: card, choices: model.choices(for: card)) { choice in
                 model.choose(choice, on: card)
             }
+        case .a2ui(let raw, let title):
+            A2UISurfaceView(raw: raw, fallbackTitle: title) { action in
+                model.sendA2uiAction(action)
+            }
         }
     }
 }

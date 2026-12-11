@@ -4,6 +4,8 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Install newer release APKs downloaded from GitHub Releases (Profile › Check for updates). -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Save to Pictures/Crok below Android 10; from 10 on, MediaStore needs no permission for the app's own pictures. -->
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"

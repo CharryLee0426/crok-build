@@ -219,6 +219,7 @@ fun SessionScreen(
                 onRetry = viewModel::retry,
                 onDelete = viewModel::discard,
                 onApplyConfig = viewModel::applyConfig,
+                onA2uiAction = viewModel::sendA2uiAction,
             ),
         ),
     )

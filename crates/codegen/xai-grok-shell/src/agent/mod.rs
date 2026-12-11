@@ -1,3 +1,4 @@
+pub mod a2a_server;
 pub mod activity;
 pub mod app;
 pub mod auth_method;

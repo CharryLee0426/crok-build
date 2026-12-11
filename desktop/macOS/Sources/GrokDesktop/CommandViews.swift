@@ -205,7 +205,11 @@ struct FeatureBrowser: View {
                     if panel == .models { store.setModel(option) } else { store.setReasoning(option) }
                     store.featurePanel = nil
                 } label: {
-                    HStack {
+                    HStack(spacing: 10) {
+                        if panel == .models {
+                            ModelProviderIcon(brand: ModelProviderBrand.detect(option), size: 16)
+                                .frame(width: 20)
+                        }
                         VStack(alignment: .leading, spacing: 5) { Text(option.name).fontWeight(.medium); Text(option.id).font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.muted) }
                         Spacer()
                         if option.id == (panel == .models ? store.run.modelID : store.run.reasoningID) { Image(systemName: "checkmark") }

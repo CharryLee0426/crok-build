@@ -67,20 +67,46 @@ struct DesktopTextField: View {
     }
 }
 
-struct ComposerControlLabel: View {
+struct ComposerControlLabel<Leading: View>: View {
     let title: String
-    var symbol: String? = nil
+    private let hasLeading: Bool
+    private let leading: Leading
+
+    init(title: String, @ViewBuilder leading: () -> Leading) {
+        self.title = title
+        self.hasLeading = true
+        self.leading = leading()
+    }
 
     var body: some View {
         HStack(spacing: 6) {
-            if let symbol {
-                Image(systemName: symbol).font(.system(size: 13)).foregroundStyle(Theme.muted)
-                    .frame(width: 16).accessibilityHidden(true)
+            if hasLeading {
+                leading.frame(width: 16).accessibilityHidden(true)
             }
             Text(title).font(.system(size: 12, weight: .medium)).lineLimit(1).truncationMode(.middle)
             Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold)).foregroundStyle(Theme.muted)
                 .accessibilityHidden(true)
         }.padding(.horizontal, 10).frame(height: 30).contentShape(Capsule())
+    }
+}
+
+extension ComposerControlLabel where Leading == EmptyView {
+    init(title: String) {
+        self.title = title
+        self.hasLeading = false
+        self.leading = EmptyView()
+    }
+}
+
+extension ComposerControlLabel where Leading == AnyView {
+    init(title: String, symbol: String?) {
+        self.title = title
+        self.hasLeading = symbol != nil
+        if let symbol {
+            self.leading = AnyView(Image(systemName: symbol).font(.system(size: 13)).foregroundStyle(Theme.muted))
+        } else {
+            self.leading = AnyView(EmptyView())
+        }
     }
 }
 

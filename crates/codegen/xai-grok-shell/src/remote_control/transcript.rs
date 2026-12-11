@@ -605,6 +605,68 @@ impl Transcript {
                 self.notice(EventKind::Error, &message, Some("failed"), at);
                 (Vec::new(), true)
             }
+            "a2ui_surface" => {
+                self.close_text();
+                if let Some(surface_id) = string("surface_id").or_else(|| string("surfaceId")) {
+                    let deleted = update
+                        .get("deleted")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    let title = string("title");
+                    let snapshot = update.get("snapshot").cloned().unwrap_or_else(|| {
+                        serde_json::json!({
+                            "version": "1.0",
+                            "surfaceId": surface_id,
+                            "deleted": deleted,
+                        })
+                    });
+                    let text = serde_json::to_string(&snapshot).unwrap_or_default();
+                    let key = format!("a2ui:{surface_id}");
+                    self.mark(EventInput {
+                        key,
+                        kind: EventKind::A2ui,
+                        text,
+                        title: title.clone(),
+                        tool_kind: Some("a2ui".to_string()),
+                        status: Some(if deleted { "deleted" } else { "active" }.to_string()),
+                        origin: None,
+                        command_id: None,
+                        from_label: None,
+                        attachments: None,
+                        at,
+                    });
+                    let preview_text = title
+                        .map(|t| format!("Interactive UI: {t}"))
+                        .unwrap_or_else(|| format!("Interactive UI ({surface_id})"));
+                    if !deleted {
+                        self.last_message = Some((EventKind::A2ui, preview_text));
+                    }
+                    return (Vec::new(), true);
+                }
+                (Vec::new(), false)
+            }
+            "a2a_team_updated" => {
+                if let Some(name) = string("name") {
+                    let disbanded = update
+                        .get("disbanded")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    let summary = if disbanded {
+                        format!("A2A Team disbanded: {name}")
+                    } else {
+                        let member_count = update
+                            .get("snapshot")
+                            .and_then(|s| s.get("members"))
+                            .and_then(Value::as_array)
+                            .map(|a| a.len())
+                            .unwrap_or(0);
+                        format!("A2A Team '{name}' active ({member_count} member(s))")
+                    };
+                    self.notice(EventKind::System, &summary, Some("a2a_team"), at);
+                    return (Vec::new(), true);
+                }
+                (Vec::new(), false)
+            }
             _ => (Vec::new(), false),
         }
     }

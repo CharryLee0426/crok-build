@@ -29,12 +29,14 @@ export const eventKind = v.union(
   v.literal("tool"),
   v.literal("system"),
   v.literal("error"),
+  v.literal("a2ui"),
 );
 
 /**
  * `history`: the relay asks any running crok on the computer to read a session's transcript from disk. `answer`: a
  * choice for the session's pending permission request. `create`: open a new crok session for a `pending:` row (and run
  * its first prompt, `text`). `config`: set the session's model or thinking level (`configId`, value in `text`).
+ * `a2ui_action`: user action triggered on a rendered A2UI v1.0 surface (`text` is the JSON action payload).
  */
 export const commandType = v.union(
   v.literal("prompt"),
@@ -45,6 +47,7 @@ export const commandType = v.union(
   v.literal("create"),
   v.literal("config"),
   v.literal("git"),
+  v.literal("a2ui_action"),
 );
 
 /** The settings `commands:setConfig` changes, named as crok's `session/set_config_option` names them. */

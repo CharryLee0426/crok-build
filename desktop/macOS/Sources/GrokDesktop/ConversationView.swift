@@ -21,7 +21,9 @@ struct ConversationView: View {
             VStack(spacing: 10) {
                 if let goal = store.run.goal { goalStatus(goal) }
                 if !store.run.subagents.isEmpty {
-                    Button { store.featurePanel = .agents } label: {
+                    Button {
+                        if store.project != nil { store.showSidePanel(.overview) } else { store.featurePanel = .agents }
+                    } label: {
                         HStack(spacing: 8) {
                             Image(systemName: "person.2")
                             Text("\(store.run.subagents.count) subagents")
@@ -30,6 +32,29 @@ struct ConversationView: View {
                             Image(systemName: "chevron.right").font(.system(size: 10))
                         }.font(.system(size: 12, weight: .medium)).padding(11).background(Theme.surface, in: RoundedRectangle(cornerRadius: 10))
                     }.buttonStyle(.plain)
+                }
+                if !store.run.a2aTeams.isEmpty {
+                    Button {
+                        store.showSidePanel(.overview)
+                    } label: {
+                        let memberCount = store.run.a2aTeams.reduce(0) { $0 + $1.members.count }
+                        HStack(spacing: 8) {
+                            Image(systemName: "network").foregroundStyle(Theme.accent)
+                            Text("A2A Team · \(store.run.a2aTeams.count) team(s), \(memberCount) agent(s)")
+                            Spacer()
+                            Text("Overview").foregroundStyle(Theme.muted)
+                            Image(systemName: "chevron.right").font(.system(size: 10))
+                        }.font(.system(size: 12, weight: .medium)).padding(11).background(Theme.surface, in: RoundedRectangle(cornerRadius: 10))
+                    }.buttonStyle(.plain)
+                }
+                ForEach(store.run.a2uiSurfaces) { surface in
+                    A2UISurfaceCardView(
+                        surface: surface,
+                        onAction: { sid, name, compID, ctx, dm in
+                            store.sendA2UIAction(surfaceID: sid, name: name, sourceComponentID: compID, context: ctx, dataModel: dm)
+                        },
+                        onDismiss: { store.dismissA2UISurface(surface.surfaceID) }
+                    )
                 }
                 if let approval = store.run.approvals.first { ApprovalCard(approval: approval) }
                 if let question = store.run.questions.first { QuestionCard(request: question).id(question.id) }

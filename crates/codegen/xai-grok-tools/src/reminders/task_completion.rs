@@ -689,6 +689,8 @@ pub fn consumed_completion_ids(output: &ToolOutput) -> Vec<&str> {
         | ToolOutput::Browser(_)
         | ToolOutput::Computer(_)
         | ToolOutput::Phone(_)
+        | ToolOutput::A2aTeam(_)
+        | ToolOutput::RenderA2ui(_)
         | ToolOutput::Dynamic(_) => {}
     }
     ids

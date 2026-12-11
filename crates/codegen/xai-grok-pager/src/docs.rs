@@ -53,7 +53,7 @@ pub static USER_GUIDE: &[Doc] = &[
     guide!(
         "02-authentication.md",
         "Authentication",
-        "Browser login, API keys, OIDC, external auth providers"
+        "OpenAI Codex, OpenRouter, Claude API, DeepSeek, Meta Model API, and GLM Coding Plan"
     ),
     guide!(
         "03-keyboard-shortcuts.md",
@@ -178,6 +178,12 @@ pub static USER_GUIDE: &[Doc] = &[
     // Direct include_str! so gazelle can put this file in compile_data.
     // `guide!` hides the path inside concat!($file) and gazelle cannot see it.
     Doc {
+        filename: "27-agent-traces.md",
+        title: "Agent Trace Explorer",
+        description: "Inspect agent events, tools, usage, and context in the terminal or an offline HTML report",
+        content: include_str!("../docs/user-guide/27-agent-traces.md"),
+    },
+    Doc {
         filename: "27-grok-clone.md",
         title: "crok clone",
         description: "Depth-1 Grove clone, --full-history, and safe deepen/switch commands",
@@ -194,6 +200,12 @@ pub static USER_GUIDE: &[Doc] = &[
         title: "Phone Use",
         description: "Let Crok use your iPhone or Android phone, with any provider",
         content: include_str!("../docs/user-guide/29-phone-use.md"),
+    },
+    Doc {
+        filename: "30-remote-control.md",
+        title: "Remote Control",
+        description: "Follow and steer this computer's sessions from the Crok phone app or the web",
+        content: include_str!("../docs/user-guide/30-remote-control.md"),
     },
 ];
 
@@ -385,6 +397,33 @@ mod tests {
         assert!(
             docs_dir.join("notes.md").exists(),
             "User file should not be deleted"
+        );
+    }
+
+    #[test]
+    fn all_user_guide_markdown_files_are_embedded() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("docs")
+            .join("user-guide");
+        let registered: std::collections::HashSet<&str> =
+            USER_GUIDE.iter().map(|d| d.filename).collect();
+        let mut missing = Vec::new();
+        for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else {
+                continue;
+            };
+            if name == "README.md" || !name.ends_with(".md") {
+                continue;
+            }
+            if !registered.contains(name) {
+                missing.push(name.to_string());
+            }
+        }
+        missing.sort();
+        assert!(
+            missing.is_empty(),
+            "user-guide files on disk missing from USER_GUIDE in src/docs.rs: {missing:?}"
         );
     }
 }

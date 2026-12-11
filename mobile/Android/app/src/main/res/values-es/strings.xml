@@ -395,4 +395,32 @@
     <string name="media_download_failed">No se pudo descargar el archivo</string>
     <string name="media_count">%1$d de %2$d</string>
     <string name="media_close">Cerrar</string>
+
+    <!-- App updates (GitHub Releases) -->
+    <string name="profile_check_updates">Buscar actualizaciones</string>
+    <string name="update_title">Actualización de la app</string>
+    <string name="update_current_version">Crok %1$s</string>
+    <string name="update_checking">Buscando actualizaciones…</string>
+    <string name="update_status_up_to_date">Actualizada</string>
+    <string name="update_up_to_date">Crok %1$s es la versión más reciente.</string>
+    <string name="update_check_again">Buscar de nuevo</string>
+    <string name="update_available">Crok %1$s está disponible</string>
+    <string name="update_verify_note">Descarga el APK desde GitHub y verifica la firma de la versión antes de instalarlo.</string>
+    <string name="update_no_apk">Esta versión no incluye un APK para Android.</string>
+    <string name="update_release_notes">Notas de la versión</string>
+    <string name="update_download_and_install">Descargar e instalar</string>
+    <string name="update_open_github">Abrir en GitHub</string>
+    <string name="update_downloading">Descargando Crok %1$s…</string>
+    <string name="update_verifying">Verificando descarga…</string>
+    <string name="update_ready">Crok %1$s está listo para instalar</string>
+    <string name="update_ready_note">El APK superó la verificación de firma y SHA-256.</string>
+    <string name="update_permission_note">Permite que Crok instale apps en los ajustes de Android y vuelve aquí para terminar la instalación.</string>
+    <string name="update_allow_and_install">Permitir e instalar</string>
+    <string name="update_install">Instalar</string>
+    <string name="update_install_failed">No se pudo abrir el instalador de paquetes de Android.</string>
+    <string name="update_failed_title">La actualización no terminó</string>
+    <string name="update_error_network">No se puede conectar con GitHub. Revisa tu conexión e inténtalo de nuevo.</string>
+    <string name="update_error_no_release">Aún no se ha publicado ninguna versión en GitHub.</string>
+    <string name="update_error_verification">Falló la verificación de la firma o suma de comprobación, así que no se instaló nada.</string>
+    <string name="update_error_download">No se pudo descargar el APK de actualización.</string>
 </resources>

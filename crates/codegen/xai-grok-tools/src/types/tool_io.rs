@@ -98,6 +98,8 @@ pub enum ToolInput {
     Browser(crate::implementations::grok_build::browser_use::BrowserInput),
     Computer(crate::implementations::grok_build::computer_use::ComputerInput),
     Phone(crate::implementations::grok_build::phone_use::PhoneInput),
+    A2aTeam(crate::implementations::grok_build::a2a_team::A2aTeamInput),
+    RenderA2ui(crate::implementations::grok_build::render_a2ui::RenderA2uiInput),
     /// Dynamic input for runtime-registered tools (MCP, etc.)
     Dynamic(serde_json::Value),
 }

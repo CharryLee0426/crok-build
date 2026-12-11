@@ -40,6 +40,7 @@ pub enum EventKind {
     Tool,
     System,
     Error,
+    A2ui,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -254,6 +255,9 @@ pub enum CommandType {
     Config,
     /// Read the session's repository for a front end on another computer: `text` is the JSON request.
     Git,
+    /// A user interaction on an A2UI surface (`text` is the JSON action payload).
+    #[serde(rename = "a2ui_action")]
+    A2uiAction,
     /// A command type from a newer relay: left alone.
     #[serde(other)]
     Unknown,

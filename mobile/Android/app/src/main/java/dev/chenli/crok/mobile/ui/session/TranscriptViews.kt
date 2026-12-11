@@ -66,6 +66,8 @@ data class TranscriptActions(
     val onApplyConfig: (String, String) -> Unit = { _, _ -> },
     /** A prompt's image: the full-screen viewer on that one, with the prompt's other images beside it. */
     val onOpenImages: (ViewerRequest) -> Unit = {},
+    /** An A2UI surface action triggered by the user. */
+    val onA2uiAction: (dev.chenli.crok.mobile.logic.A2uiActionPayload) -> Unit = {},
 )
 
 /** What a bot card shows its choices from: the session's models and its computer. */
@@ -101,6 +103,7 @@ fun TranscriptRow(item: TranscriptItem, now: Long, actions: TranscriptActions, b
         is TranscriptItem.Thought -> ThoughtRow(item)
         is TranscriptItem.Tool -> ToolCard(item, actions)
         is TranscriptItem.Notice -> NoticeRow(item)
+        is TranscriptItem.A2ui -> A2uiSurfaceCard(item, actions.onA2uiAction)
     }
 }
 

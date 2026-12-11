@@ -917,8 +917,19 @@ impl AgentView {
                                     return InputOutcome::Action(Action::FetchSessionList);
                                 }
 
-                                let is_picker =
-                                    matches!(trimmed.as_str(), "model" | "m" | "theme" | "t");
+                                let is_picker = matches!(
+                                    trimmed.as_str(),
+                                    "model"
+                                        | "m"
+                                        | "theme"
+                                        | "t"
+                                        | "effort"
+                                        | "context-window"
+                                        | "browser-use"
+                                        | "computer-use"
+                                        | "phone-use"
+                                        | "remote"
+                                );
                                 if is_picker
                                     && let Some(command) =
                                         self.prompt.slash_controller.registry().get(&trimmed)
@@ -955,6 +966,19 @@ impl AgentView {
                                         });
                                         return InputOutcome::Changed;
                                     }
+                                }
+                                if text.ends_with(' ')
+                                    && self
+                                        .prompt
+                                        .slash_controller
+                                        .registry()
+                                        .get(&trimmed)
+                                        .is_some_and(|cmd| cmd.args_required())
+                                {
+                                    self.active_modal = None;
+                                    self.active_pane = crate::views::agent::ActivePane::Prompt;
+                                    self.prompt.set_text(&text);
+                                    return InputOutcome::Changed;
                                 }
                                 self.active_modal = None;
                                 InputOutcome::Action(Action::SendSlashCommandPreservingDraft(text))
@@ -3272,6 +3296,29 @@ mod command_palette_vim_input_tests {
         ));
         assert_eq!(agent.prompt.text(), "keep this draft");
         assert!(agent.active_modal.is_none());
+    }
+
+    #[test]
+    fn palette_prefills_required_arg_slash_command() {
+        let mut agent = make_agent();
+        agent.active_modal = Some(ActiveModal::CommandPalette {
+            entries: crate::views::modal::default_palette_entries(
+                agent.sharing_enabled,
+                &agent.prompt.slash_controller,
+            ),
+            state: {
+                let mut state = PickerState::input_active();
+                state.set_query("Ask Side Question");
+                state.selected = 1; // matching section header is row 0
+                state
+            },
+            window: crate::views::modal_window::ModalWindowState::new(),
+        });
+        let out = agent.handle_modal_key(&KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(matches!(out, InputOutcome::Changed));
+        assert!(agent.active_modal.is_none());
+        assert_eq!(agent.prompt.text(), "/btw ");
+        assert_eq!(agent.active_pane, crate::views::agent::ActivePane::Prompt);
     }
 
     /// Headline command-palette vim flow: a CI-runnable mirror of the ignored PTY scenario `vim_modal_command_palette.yaml`.

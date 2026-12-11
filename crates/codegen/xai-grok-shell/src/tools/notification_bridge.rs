@@ -815,6 +815,70 @@ async fn handle_notification(
                     ));
             }
         }
+        ToolNotification::A2uiSurfaceUpdated(a2ui) => {
+            tracing::info!(
+                surface_id = %a2ui.surface_id,
+                deleted = a2ui.deleted,
+                "A2UI surface updated"
+            );
+            let notification = crate::extensions::notification::SessionNotification {
+                session_id: config.session_id.clone(),
+                update: crate::extensions::notification::SessionUpdate::A2uiSurface {
+                    surface_id: a2ui.surface_id,
+                    catalog_id: a2ui.catalog_id,
+                    title: a2ui.title,
+                    messages: a2ui.messages,
+                    snapshot: a2ui.snapshot,
+                    deleted: a2ui.deleted,
+                },
+                meta: None,
+            };
+            let _ = config.persistence.tx.send(PersistenceMsg::Update(
+                crate::session::storage::SessionUpdate::Xai(Box::new(notification.clone())),
+            ));
+            if let Ok(params) = serde_json::to_value(&notification)
+                .and_then(|v| serde_json::value::to_raw_value(&v))
+            {
+                config
+                    .gateway
+                    .forward_fire_and_forget(acp::ExtNotification::new(
+                        "x.ai/session_notification",
+                        params.into(),
+                    ));
+            }
+        }
+        ToolNotification::A2aTeamUpdated(team) => {
+            tracing::info!(
+                team_id = %team.team_id,
+                name = %team.name,
+                disbanded = team.disbanded,
+                "A2A agent team updated"
+            );
+            let notification = crate::extensions::notification::SessionNotification {
+                session_id: config.session_id.clone(),
+                update: crate::extensions::notification::SessionUpdate::A2aTeamUpdated {
+                    team_id: team.team_id,
+                    name: team.name,
+                    goal: team.goal,
+                    snapshot: team.snapshot,
+                    disbanded: team.disbanded,
+                },
+                meta: None,
+            };
+            let _ = config.persistence.tx.send(PersistenceMsg::Update(
+                crate::session::storage::SessionUpdate::Xai(Box::new(notification.clone())),
+            ));
+            if let Ok(params) = serde_json::to_value(&notification)
+                .and_then(|v| serde_json::value::to_raw_value(&v))
+            {
+                config
+                    .gateway
+                    .forward_fire_and_forget(acp::ExtNotification::new(
+                        "x.ai/session_notification",
+                        params.into(),
+                    ));
+            }
+        }
     }
 }
 #[cfg(test)]

@@ -81,7 +81,8 @@ fn process_identity(command: Option<&Command>, is_interactive: bool) -> Option<P
             | Command::Worktree(_)
             | Command::DiskUsage(_)
             | Command::Logs(_)
-            | Command::Workspace(_),
+            | Command::Workspace(_)
+            | Command::A2a(_),
         ) => (Entrypoint::Cli, Interactivity::Unattended),
         None if is_interactive => return None,
         None => (Entrypoint::Headless, Interactivity::Unattended),
@@ -123,7 +124,8 @@ fn command_needs_pre_sandbox_policy_heal(command: Option<&Command>) -> bool {
             | Command::Completions { .. }
             | Command::DiskUsage(_)
             | Command::Logs(_)
-            | Command::Workspace(_),
+            | Command::Workspace(_)
+            | Command::A2a(_),
         ) => false,
     }
 }
@@ -2264,6 +2266,7 @@ async fn async_main(mut args: PagerArgs) -> Result<()> {
                         "currentVersion": env!("VERSION_WITH_COMMIT"),
                         "channel": xai_grok_update::channel_name().unwrap_or("unknown"),
                         "release": env!("CROK_RELEASE_VERSION"),
+                        "upstreamVersion": xai_grok_version::VERSION,
                         // The Agent Observability endpoint built in, or null (release/publish.sh checks it).
                         "agentObservability": xai_grok_agento11y::built_in_host(),
                         // The relay built in (prod or dev) and its sign-in file: release/publish.sh checks the
@@ -2562,6 +2565,63 @@ async fn async_main(mut args: PagerArgs) -> Result<()> {
             Command::Dashboard => {
                 args.command = Some(Command::Dashboard);
                 flag_dashboard_at_startup_if_requested(&mut args)?;
+            }
+            Command::A2a(a2a_args) => {
+                init_tracing_simple("cli");
+                let _otel_guard = xai_grok_telemetry::otel_layer::otel_guard();
+                match a2a_args.command {
+                    xai_grok_pager::app::cli::A2aCommand::Serve {
+                        bind,
+                        url,
+                        name,
+                        description,
+                        auth_token,
+                        cwd,
+                        model,
+                    } => {
+                        let cwd = match cwd {
+                            Some(p) => p,
+                            None => std::env::current_dir()?,
+                        };
+                        let handle = xai_grok_shell::agent::a2a_server::start_a2a_server(
+                            xai_grok_shell::agent::a2a_server::A2aServeOptions {
+                                bind_addr: bind,
+                                public_url: url,
+                                agent_name: name,
+                                agent_description: description,
+                                auth_token,
+                                cwd,
+                                model,
+                            },
+                        )
+                        .await
+                        .map_err(|e| anyhow::anyhow!("Failed to start A2A server: {e}"))?;
+                        println!(
+                            "Crok A2A v{} server listening on http://{}",
+                            xai_grok_a2a::A2A_PROTOCOL_VERSION,
+                            handle.local_addr
+                        );
+                        println!(
+                            "Agent Card: http://{}{}",
+                            handle.local_addr,
+                            xai_grok_a2a::a2a::WELL_KNOWN_AGENT_CARD_PATH
+                        );
+                        tokio::signal::ctrl_c().await?;
+                        drop(handle);
+                        return Ok(());
+                    }
+                    xai_grok_pager::app::cli::A2aCommand::Discover { url, auth_token } => {
+                        let client = xai_grok_a2a::A2aClient::with_default_config()
+                            .map_err(|e| anyhow::anyhow!("A2A client error: {e}"))?;
+                        let auth = auth_token.map(xai_grok_a2a::a2a::A2aAuth::bearer);
+                        let card = client
+                            .discover_agent_card(&url, auth.as_ref())
+                            .await
+                            .map_err(|e| anyhow::anyhow!("Discovery failed: {e}"))?;
+                        println!("{}", serde_json::to_string_pretty(&card)?);
+                        return Ok(());
+                    }
+                }
             }
         }
     }
@@ -3090,6 +3150,7 @@ mod tests {
             let output = String::from_utf8(output).unwrap();
             assert!(output.starts_with("crok "));
             assert!(output.contains(env!("VERSION_WITH_COMMIT")));
+            assert!(output.contains(env!("CROK_RELEASE_VERSION")));
             assert!(output.ends_with(expected_suffix), "{output:?}");
         }
     }

@@ -123,6 +123,8 @@ pub fn canonical_input(input: &ToolInput) -> Option<serde_json::Value> {
         | ToolInput::Browser(_)
         | ToolInput::Computer(_)
         | ToolInput::Phone(_)
+        | ToolInput::A2aTeam(_)
+        | ToolInput::RenderA2ui(_)
         | ToolInput::Dynamic(_) => return None,
     })
 }

@@ -1,0 +1,30 @@
+[package]
+license = "Apache-2.0"
+edition.workspace = true
+name = "xai-grok-a2a"
+version = "0.1.0"
+description = "Google A2A (Agent2Agent) protocol, A2A agent teams, and A2UI (Agent-to-User Interface) protocol support"
+
+[dependencies]
+async-stream = { workspace = true }
+async-trait = { workspace = true }
+axum = { workspace = true }
+chrono = { workspace = true }
+dashmap = { workspace = true }
+eventsource-stream = { workspace = true }
+futures = { workspace = true }
+futures-util = { workspace = true }
+indexmap = { workspace = true, features = ["serde"] }
+reqwest = { workspace = true, features = ["rustls-tls", "json", "stream"] }
+schemars = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["sync", "time", "net", "macros", "rt", "rt-multi-thread"] }
+tokio-stream = { workspace = true }
+tracing = { workspace = true }
+url = { workspace = true }
+uuid = { workspace = true, features = ["v4", "v7", "serde"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["full"] }

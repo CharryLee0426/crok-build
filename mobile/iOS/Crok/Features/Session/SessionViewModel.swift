@@ -551,6 +551,10 @@ final class SessionViewModel {
         rebuild()
     }
 
+    func sendA2uiAction(_ payload: A2UIActionPayload) {
+        engine.sendA2uiAction(payload, to: sessionDocId)
+    }
+
     /// Send is enabled: the field has text (a command, or a prompt), or photos and files are attached, and none of
     /// them is still uploading or failed.
     var canSendDraft: Bool {

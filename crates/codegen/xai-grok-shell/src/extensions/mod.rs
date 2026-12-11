@@ -1,3 +1,4 @@
+pub mod a2ui;
 pub mod agent_runtime;
 pub mod auth;
 pub(crate) mod auth_gate;

@@ -143,6 +143,8 @@ fn is_critical_notification(notification: &ToolNotification) -> bool {
             | ToolNotification::LspServerFailed(_)
             | ToolNotification::ScheduledTaskFired(_)
             | ToolNotification::ScheduledTaskRemoved(_)
+            | ToolNotification::A2uiSurfaceUpdated(_)
+            | ToolNotification::A2aTeamUpdated(_)
     )
 }
 

@@ -404,6 +404,28 @@ impl AgentRebuildSpec {
                         }),
                     );
                 resources.insert(rejection_sink(session_id_str.clone()));
+                if let Ok(cfg) = crate::config::load_agent_config_disk_only()
+                    && !cfg.a2a.agents.is_empty()
+                {
+                    let agents = cfg
+                        .a2a
+                        .agents
+                        .iter()
+                        .map(|a| xai_grok_a2a::team::ConfiguredA2aAgent {
+                            id: a.id.clone(),
+                            name: a.name.clone(),
+                            url: a.url.clone(),
+                            role: a.role.clone(),
+                            auth_token: a.resolve_auth_token(),
+                            headers: a.headers.clone(),
+                        })
+                        .collect();
+                    resources.insert(
+                        xai_grok_tools::implementations::grok_build::ConfiguredA2aAgentsResource(
+                            agents,
+                        ),
+                    );
+                }
                 if let Some(event_tx) = subagent_event_tx.clone() {
                     use xai_grok_tools::implementations::grok_build::task::backend::{
                         ChannelBackend, SubagentBackendResource,

@@ -5444,7 +5444,7 @@ fn session_info_fields(
     }
     push(
         tlm("Shell version"),
-        xai_grok_version::display_version(xai_grok_update::channel_label()),
+        xai_grok_version::display_crok_version(xai_grok_update::channel_label()),
         false,
     );
     push(tlm("Session ID"), info.session_id.to_string(), false);

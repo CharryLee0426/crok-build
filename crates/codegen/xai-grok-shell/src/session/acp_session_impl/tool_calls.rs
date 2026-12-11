@@ -2761,6 +2761,21 @@ impl SessionActor {
                 (computer.title(), acp::ToolKind::Other, vec![], vec![])
             }
             ToolInput::Phone(ref phone) => (phone.title(), acp::ToolKind::Other, vec![], vec![]),
+            ToolInput::A2aTeam(ref a2a) => (
+                format!("A2A Team ({:?})", a2a.action),
+                acp::ToolKind::Other,
+                vec![],
+                vec![],
+            ),
+            ToolInput::RenderA2ui(ref a2ui) => (
+                a2ui.title
+                    .as_deref()
+                    .map(|t| format!("Render UI: {t}"))
+                    .unwrap_or_else(|| "Render A2UI surface".to_string()),
+                acp::ToolKind::Other,
+                vec![],
+                vec![],
+            ),
             ToolInput::SearchTool(st) => (
                 format!("Search tools: \"{}\"", st.query),
                 acp::ToolKind::Other,

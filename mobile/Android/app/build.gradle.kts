@@ -46,7 +46,18 @@ fun relayUrlFor(defaultEnv: String): String {
     return url
 }
 
-fun quoted(value: String) = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+fun quoted(value: String) = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n") + "\""
+
+/**
+ * The public keys that sign `SHA256SUMS.txt` on GitHub Releases (`release/crok-release.pub`, shared with
+ * `crok upgrade` and Crok Desktop), read through the providers API for configuration-cache safety.
+ */
+val releasePublicKeys: String = run {
+    val regular = rootProject.layout.projectDirectory.file("../../release/crok-release.pub")
+    val text = providers.fileContents(regular).asText.orNull
+    require(!text.isNullOrBlank()) { "Missing release signing key at ${regular.asFile.path}" }
+    text.replace("\r\n", "\n").trim()
+}
 
 /**
  * The key release APKs are signed with: the keystore `CROK_ANDROID_KEYSTORE` names (PKCS12 or JKS), its password
@@ -71,6 +82,8 @@ android {
         versionCode = providers.gradleProperty("crokVersionCode").orNull?.toInt() ?: 1
         versionName = providers.gradleProperty("crokVersionName").orNull ?: "1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("String", "UPDATE_REPO_URL", quoted("https://github.com/CharryLee0426/crok-build"))
+        buildConfigField("String", "RELEASE_PUBLIC_KEY", quoted(releasePublicKeys))
     }
 
     signingConfigs {

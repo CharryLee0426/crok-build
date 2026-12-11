@@ -1263,6 +1263,30 @@ pub enum SessionUpdate {
     /// Token counts for a whole turn, summed across every model call.
     /// The streaming-json `usage` line prints them. They are not one response, so the Messages reducer must not copy them onto an assistant message.
     TurnUsage { usage: ResponseUsage },
+    /// Declarative Google A2UI v1.0 surface created, updated, or deleted by the agent (or an A2A teammate).
+    A2uiSurface {
+        surface_id: String,
+        catalog_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        /// Raw A2UI v1.0 wire envelope messages that produced this update.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        messages: Vec<serde_json::Value>,
+        /// Materialized `A2uiSurfaceSnapshot` JSON for immediate native rendering.
+        snapshot: serde_json::Value,
+        #[serde(default)]
+        deleted: bool,
+    },
+    /// Google A2A agent team topology or task status changed.
+    A2aTeamUpdated {
+        team_id: String,
+        name: String,
+        goal: String,
+        /// Materialized `TeamSnapshot` JSON.
+        snapshot: serde_json::Value,
+        #[serde(default)]
+        disbanded: bool,
+    },
     /// Catch-all for unrecognized session update types.
     /// Allows forward/backward compatibility when variants are added or removed.
     /// All fields from the unrecognized variant are discarded during deserialization.

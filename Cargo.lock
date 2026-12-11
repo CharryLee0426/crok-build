@@ -13778,6 +13778,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "xai-grok-a2a"
+version = "0.1.0"
+dependencies = [
+ "async-stream",
+ "async-trait",
+ "axum",
+ "chrono",
+ "dashmap",
+ "eventsource-stream",
+ "futures",
+ "futures-util",
+ "indexmap",
+ "reqwest 0.12.24",
+ "schemars 1.0.4",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+ "tokio",
+ "tokio-stream",
+ "tracing",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "xai-grok-active-sessions"
 version = "0.1.0"
 dependencies = [
@@ -14573,6 +14598,7 @@ dependencies = [
  "xai-acp-lib",
  "xai-crash-handler",
  "xai-dirs",
+ "xai-grok-a2a",
  "xai-grok-agento11y",
  "xai-grok-cloud-config",
  "xai-grok-config",
@@ -15014,6 +15040,7 @@ dependencies = [
  "xai-fast-worktree",
  "xai-file-utils",
  "xai-fsnotify",
+ "xai-grok-a2a",
  "xai-grok-agent",
  "xai-grok-announcements",
  "xai-grok-auth",
@@ -15335,6 +15362,7 @@ dependencies = [
  "xai-computer-hub-sdk",
  "xai-dirs",
  "xai-file-utils",
+ "xai-grok-a2a",
  "xai-grok-auth",
  "xai-grok-config",
  "xai-grok-env",

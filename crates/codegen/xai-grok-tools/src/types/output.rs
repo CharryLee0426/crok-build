@@ -600,6 +600,8 @@ pub enum ToolOutput {
     Browser(crate::implementations::grok_build::browser_use::BrowserOutput),
     Computer(crate::implementations::grok_build::computer_use::ComputerOutput),
     Phone(crate::implementations::grok_build::phone_use::PhoneOutput),
+    A2aTeam(crate::implementations::grok_build::a2a_team::A2aTeamOutput),
+    RenderA2ui(crate::implementations::grok_build::render_a2ui::RenderA2uiOutput),
     /// Dynamic output for runtime-registered tools (MCP, test tools, etc.)
     Dynamic(DynamicOutput),
     /// Generic text output for tools that produce simple formatted text
@@ -654,6 +656,8 @@ impl ToolOutput {
             ToolOutput::Browser(b) => b.0.is_error,
             ToolOutput::Computer(c) => c.0.is_error,
             ToolOutput::Phone(p) => p.0.is_error,
+            ToolOutput::A2aTeam(a) => !a.ok,
+            ToolOutput::RenderA2ui(r) => !r.ok,
             _ => false,
         }
     }
@@ -747,6 +751,12 @@ impl ToolOutput {
             ToolOutput::Browser(b) => b.0.text.clone(),
             ToolOutput::Computer(c) => c.0.text.clone(),
             ToolOutput::Phone(p) => p.0.text.clone(),
+            ToolOutput::A2aTeam(a) => {
+                serde_json::to_string_pretty(a).unwrap_or_else(|_| a.summary.clone())
+            }
+            ToolOutput::RenderA2ui(r) => {
+                serde_json::to_string_pretty(r).unwrap_or_else(|_| r.message.clone())
+            }
             ToolOutput::MCP(mcp_output) => match &mcp_output.output {
                 MCPOutputDetails::Error(error) => {
                     format!("Failed to call {}: {}", &mcp_output.tool_name, error)

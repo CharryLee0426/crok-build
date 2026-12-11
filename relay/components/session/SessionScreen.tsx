@@ -110,6 +110,7 @@ function LiveSession({ id }: { id: SessionId }) {
   const requestInfo = useMutation(api.commands.requestInfo);
   const answerRequest = useMutation(api.commands.answer);
   const setConfig = useMutation(api.commands.setConfig);
+  const sendA2uiAction = useMutation(api.commands.sendA2uiAction);
   const uploadUrl = useMutation(api.files.uploadUrl);
   const uploader = useMemo(() => relayUploader(() => uploadUrl({})), [uploadUrl]);
   // Pin and archive from the info panel move the row in the list at once, like the list's own menu.
@@ -411,6 +412,17 @@ function LiveSession({ id }: { id: SessionId }) {
             configFailed(kind, configErrorText(error));
           },
         );
+      },
+      sendA2uiAction: (action) => {
+        sendA2uiAction({
+          sessionDocId: id,
+          surfaceId: action.surfaceId,
+          name: action.name,
+          sourceComponentId: action.sourceComponentId,
+          contextJson: JSON.stringify(action.context ?? {}),
+          dataModelJson: action.dataModel !== undefined ? JSON.stringify(action.dataModel) : undefined,
+          clientId: newClientId(),
+        }).catch((error) => toast.show(errorText(error), "error"));
       },
     },
   };

@@ -124,6 +124,8 @@ export type SessionModel = {
     chooseInCard: (cardId: string, value: string) => void;
     /** The setup row and Session info: `commands:setConfig`. */
     setConfig: (kind: ConfigKind, value: string) => void;
+    /** User interaction triggered on an A2UI surface (`commands:sendA2uiAction`). */
+    sendA2uiAction?: (action: import("@/lib/a2ui").A2uiActionPayload) => void;
   };
 };
 
@@ -288,6 +290,7 @@ export function SessionView({
           loadMore={model.pagination.loadMore}
           onRetry={actions.retry}
           onDiscard={actions.discard}
+          onA2uiAction={actions.sendA2uiAction}
           now={model.now}
           computer={session.deviceName}
           history={

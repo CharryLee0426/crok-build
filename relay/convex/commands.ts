@@ -446,3 +446,64 @@ export const discard = mutation({
     return null;
   },
 });
+
+/**
+ * Sends a user action triggered on a rendered A2UI v1.0 surface (e.g. clicking a Button or submitting a form)
+ * back to the computer running the session so the agent can react and update the UI.
+ */
+export const sendA2uiAction = mutation({
+  args: {
+    sessionDocId: v.string(),
+    surfaceId: v.string(),
+    name: v.string(),
+    sourceComponentId: v.string(),
+    contextJson: v.optional(v.string()),
+    dataModelJson: v.optional(v.string()),
+    clientId: v.optional(v.string()),
+  },
+  handler: async (
+    ctx,
+    { sessionDocId, surfaceId, name, sourceComponentId, contextJson, dataModelJson, clientId },
+  ) => {
+    const viewer = await requireViewer(ctx);
+    if (clientId) {
+      const duplicate = await ctx.db
+        .query("commands")
+        .withIndex("by_client_id", (q) => q.eq("userId", viewer.user._id).eq("clientId", clientId))
+        .unique();
+      if (duplicate) return { commandId: duplicate._id };
+    }
+    const session = await requireSession(ctx, viewer, sessionDocId);
+    let context: Record<string, unknown> = {};
+    if (contextJson) {
+      try {
+        const parsed = JSON.parse(contextJson);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) context = parsed;
+      } catch {
+        // Keep empty context on malformed JSON
+      }
+    }
+    let dataModel: unknown = undefined;
+    if (dataModelJson) {
+      try {
+        dataModel = JSON.parse(dataModelJson);
+      } catch {
+        // Ignore malformed data model
+      }
+    }
+    const payload = JSON.stringify({
+      sessionId: session.sessionId,
+      surfaceId,
+      name,
+      sourceComponentId,
+      context,
+      dataModel,
+    });
+    if (payload.length > MAX_PROMPT) fail("INVALID", `A2UI action payload exceeds ${MAX_PROMPT} characters.`);
+    const commandId = await insertCommand(ctx, viewer, session, "a2ui_action", {
+      text: payload,
+      clientId,
+    });
+    return { commandId };
+  },
+});
