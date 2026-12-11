@@ -1213,6 +1213,11 @@ Final paragraph.
                 "snapshot": updated_snapshot,
                 "deleted": False,
             }
+            with self.state_lock:
+                self.history.setdefault(session_id, []).append({
+                    "method": "_x.ai/session/update",
+                    "params": {"params": {"sessionId": session_id, "update": a2ui_update}},
+                })
             self.emit({"method": "_x.ai/session_notification", "params": {"sessionId": session_id, "update": a2ui_update}})
             self.update(session_id, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"Confirmed `{action_name}` for {env}."}})
             self.result(request_id, {"ok": True, "surfaceId": surface_id, "action": action_name, "stopReason": "end_turn"})

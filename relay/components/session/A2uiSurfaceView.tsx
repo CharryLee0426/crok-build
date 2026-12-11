@@ -260,11 +260,11 @@ function A2uiNode({
     case "Text": {
       const text = resolveString(comp.text, dataModel, scope);
       const variant = typeof comp.variant === "string" ? comp.variant : "body";
-      if (variant === "h1") return <h1 className="text-xl font-semibold text-fg">{text}</h1>;
-      if (variant === "h2") return <h2 className="text-lg font-semibold text-fg">{text}</h2>;
-      if (variant === "h3") return <h3 className="text-base font-semibold text-fg">{text}</h3>;
-      if (variant === "h4" || variant === "h5") return <h4 className="text-sm font-semibold text-fg">{text}</h4>;
-      if (variant === "caption") return <p className="text-xs text-muted">{text}</p>;
+      if (variant === "h1") return <h1 className="text-xl font-semibold text-fg">{renderInlineMarkdown(text)}</h1>;
+      if (variant === "h2") return <h2 className="text-lg font-semibold text-fg">{renderInlineMarkdown(text)}</h2>;
+      if (variant === "h3") return <h3 className="text-base font-semibold text-fg">{renderInlineMarkdown(text)}</h3>;
+      if (variant === "h4" || variant === "h5") return <h4 className="text-sm font-semibold text-fg">{renderInlineMarkdown(text)}</h4>;
+      if (variant === "caption") return <p className="text-xs text-muted">{renderInlineMarkdown(text)}</p>;
       return <div className="md text-sm leading-relaxed text-fg">{renderMarkdown(text)}</div>;
     }
 
@@ -619,3 +619,30 @@ function iconGlyph(name: string): string {
   };
   return map[name.toLowerCase()] ?? "◆";
 }
+
+function renderInlineMarkdown(text: string): ReactNode {
+  if (!/[`*]/.test(text)) return text;
+  const parts: ReactNode[] = [];
+  const re = /(\*\*([^*]+)\*\*|`([^`]+)`|\*([^*]+)\*)/g;
+  let last = 0;
+  let idx = 0;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(text)) !== null) {
+    if (match.index > last) parts.push(text.slice(last, match.index));
+    if (match[2] !== undefined) {
+      parts.push(<strong key={idx++}>{match[2]}</strong>);
+    } else if (match[3] !== undefined) {
+      parts.push(
+        <code key={idx++} className="rounded bg-surface-2 px-1 py-0.5 font-mono text-[0.9em]">
+          {match[3]}
+        </code>,
+      );
+    } else if (match[4] !== undefined) {
+      parts.push(<em key={idx++}>{match[4]}</em>);
+    }
+    last = match.index + match[0].length;
+  }
+  if (last < text.length) parts.push(text.slice(last));
+  return parts.length > 0 ? parts : text;
+}
+
