@@ -1084,18 +1084,20 @@ private struct OverviewSubagentRowView: View {
         }
     }
 
+    private var statusSymbol: String {
+        switch effectiveStatus {
+        case "completed", "done": return "checkmark.circle.fill"
+        case "failed": return "xmark.circle.fill"
+        default: return "stop.circle.fill"
+        }
+    }
+
     @ViewBuilder
     private var statusIndicator: some View {
         if isRunning {
             ProgressView().controlSize(.mini).scaleEffect(0.68)
         } else {
-            let symbol: String
-            switch effectiveStatus {
-            case "completed", "done": symbol = "checkmark.circle.fill"
-            case "failed": symbol = "xmark.circle.fill"
-            default: symbol = "stop.circle.fill"
-            }
-            Image(systemName: symbol)
+            Image(systemName: statusSymbol)
                 .font(.system(size: 12))
                 .foregroundStyle(statusColor)
         }
