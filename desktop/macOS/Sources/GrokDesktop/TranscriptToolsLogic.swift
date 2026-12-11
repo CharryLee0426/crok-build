@@ -209,6 +209,11 @@ enum TranscriptMarkdownExport {
                 if !inTools { out += "## Tools\n\n"; inTools = true }
                 out += "- " + toolSummary(message.text) + "\n"
                 lastWasAgent = false
+            case .a2ui:
+                if inTools { out += "\n"; inTools = false }
+                let label = message.a2uiSurface?.title ?? message.text
+                out += "> [Interactive Card: \(label)]\n\n"
+                lastWasAgent = false
             case .thought, .system:
                 break
             }
@@ -274,6 +279,14 @@ struct TranscriptSearchDocument {
         case .assistant, .thought: return TranscriptSearchDocument(id: message.id, text: TranscriptPlainText.strip(message.text))
         case .tool: return TranscriptSearchDocument(id: message.id, text: [message.text, message.detail ?? ""].filter { !$0.isEmpty }.joined(separator: "\n"))
         case .user, .system: return TranscriptSearchDocument(id: message.id, text: message.text)
+        case .a2ui:
+            let title = message.a2uiSurface?.title ?? message.text
+            let dm = message.a2uiSurface?.dataModel ?? .object([:])
+            let labels = message.a2uiSurface?.components.compactMap { comp -> String? in
+                let t = A2UIPointer.resolveDynamic(comp.props["text"] ?? comp.props["label"], dataModel: dm).stringValue
+                return t.isEmpty ? nil : t
+            } ?? []
+            return TranscriptSearchDocument(id: message.id, text: ([title] + labels).filter { !$0.isEmpty }.joined(separator: "\n"))
         }
     }
 }
@@ -461,6 +474,8 @@ enum TranscriptTimelineLayout {
         case .tool:
             guard expanded else { return 44 }
             return 56 + min(CGFloat((message.detail ?? "").utf8.count) / 90 * 18, 260)
+        case .a2ui:
+            return message.a2uiSurface?.deleted == true ? 44 : 240
         }
     }
 }

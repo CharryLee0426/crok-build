@@ -12,7 +12,7 @@ use xai_grok_a2a::a2ui::{
 
 use crate::notification::types::{A2uiSurfaceUpdated, ToolNotification, ToolNotificationHandle};
 use crate::types::requirements::{Expr, ToolRequirement};
-use crate::types::resources::SharedResources;
+use crate::types::resources::{NotificationHandle, SharedResources};
 use crate::types::tool::{ToolKind, ToolNamespace};
 use crate::types::tool_metadata::{ToolMetadata, shared_resources};
 
@@ -22,10 +22,47 @@ pub const RENDER_A2UI_TOOL_NAME: &str = "render_a2ui";
 #[derive(Clone)]
 pub struct SharedA2uiRegistry(pub Arc<A2uiSurfaceRegistry>);
 
+/// Accept `messages` as a JSON array of objects, a single envelope object, or a JSON-encoded string.
+fn deserialize_a2ui_messages<'de, D>(deserializer: D) -> Result<Vec<Value>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = Value::deserialize(deserializer)?;
+    normalize_raw_messages(raw).map_err(serde::de::Error::custom)
+}
+
+fn normalize_raw_messages(raw: Value) -> Result<Vec<Value>, String> {
+    match raw {
+        Value::Array(items) => {
+            let mut out = Vec::with_capacity(items.len());
+            for item in items {
+                match item {
+                    Value::String(s) => {
+                        let parsed: Value = serde_json::from_str(&s)
+                            .map_err(|e| format!("invalid JSON string in messages: {e}"))?;
+                        out.extend(normalize_raw_messages(parsed)?);
+                    }
+                    other => out.push(other),
+                }
+            }
+            Ok(out)
+        }
+        Value::Object(_) => Ok(vec![raw]),
+        Value::String(s) => {
+            let parsed: Value = serde_json::from_str(&s)
+                .map_err(|e| format!("invalid JSON string in messages: {e}"))?;
+            normalize_raw_messages(parsed)
+        }
+        Value::Null => Ok(Vec::new()),
+        _ => Err("messages must be an array of A2UI envelope objects".to_string()),
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 pub struct RenderA2uiInput {
     /// One or more A2UI v1.0 JSON envelope messages (`createSurface`, `updateComponents`,
     /// `updateDataModel`, or `deleteSurface`).
+    #[serde(deserialize_with = "deserialize_a2ui_messages")]
     pub messages: Vec<Value>,
     /// Optional human-readable title shown in desktop/mobile/web headers and session previews.
     #[serde(default)]
@@ -40,6 +77,29 @@ pub struct RenderA2uiOutput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     pub message: String,
+    /// Materialized `A2uiSurfaceSnapshot` JSON objects carried in ACP `rawOutput` for direct client rendering.
+    /// Excluded from model prompt formatting to avoid token overhead.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub snapshots: Vec<Value>,
+}
+
+impl RenderA2uiOutput {
+    /// Concise model-facing JSON without echoing the full materialized snapshot payload back to the LLM.
+    pub fn to_prompt_json(&self) -> String {
+        let mut obj = serde_json::Map::new();
+        obj.insert("ok".to_string(), Value::Bool(self.ok));
+        if !self.surface_ids.is_empty() {
+            obj.insert(
+                "surface_ids".to_string(),
+                serde_json::to_value(&self.surface_ids).unwrap_or(Value::Null),
+            );
+        }
+        if let Some(ref err) = self.error {
+            obj.insert("error".to_string(), Value::String(err.clone()));
+        }
+        obj.insert("message".to_string(), Value::String(self.message.clone()));
+        serde_json::to_string_pretty(&Value::Object(obj)).unwrap_or_else(|_| self.message.clone())
+    }
 }
 
 impl xai_tool_runtime::ToolOutput for RenderA2uiOutput {}
@@ -53,6 +113,17 @@ pub async fn get_or_init_a2ui_registry(resources: &SharedResources) -> Arc<A2uiS
     let reg = Arc::new(A2uiSurfaceRegistry::new());
     guard.insert(SharedA2uiRegistry(Arc::clone(&reg)));
     reg
+}
+
+/// Resolve the session's [`ToolNotificationHandle`] from [`SharedResources`].
+/// Production sessions store the wrapper [`NotificationHandle`]; tests may insert either.
+pub(crate) fn extract_notification_handle(
+    guard: &crate::types::resources::Resources,
+) -> Option<ToolNotificationHandle> {
+    guard
+        .get::<NotificationHandle>()
+        .map(|h| h.0.clone())
+        .or_else(|| guard.get::<ToolNotificationHandle>().cloned())
 }
 
 /// Apply parsed A2UI messages to the registry and emit [`ToolNotification::A2uiSurfaceUpdated`]
@@ -152,6 +223,7 @@ impl xai_tool_runtime::Tool for RenderA2uiTool {
                 surface_ids: Vec::new(),
                 error: Some("EMPTY_MESSAGES: provide at least one A2UI envelope message".into()),
                 message: "No A2UI messages were provided.".into(),
+                snapshots: Vec::new(),
             });
         }
 
@@ -167,6 +239,7 @@ impl xai_tool_runtime::Tool for RenderA2uiTool {
                         message: format!(
                             "A2UI validation failed at messages[{idx}]: {err}. Fix the payload and retry."
                         ),
+                        snapshots: Vec::new(),
                     });
                 }
             }
@@ -176,13 +249,17 @@ impl xai_tool_runtime::Tool for RenderA2uiTool {
         let registry = get_or_init_a2ui_registry(&resources).await;
         let notif_handle = {
             let guard = resources.lock().await;
-            guard.get::<ToolNotificationHandle>().cloned()
+            extract_notification_handle(&guard)
         };
 
         match emit_a2ui_updates(&registry, notif_handle.as_ref(), &parsed, input.title) {
             Ok(snapshots) => {
                 let surface_ids: Vec<String> =
                     snapshots.iter().map(|s| s.surface_id.clone()).collect();
+                let snapshot_values: Vec<Value> = snapshots
+                    .iter()
+                    .filter_map(|s| serde_json::to_value(s).ok())
+                    .collect();
                 Ok(RenderA2uiOutput {
                     ok: true,
                     message: format!(
@@ -191,6 +268,7 @@ impl xai_tool_runtime::Tool for RenderA2uiTool {
                     ),
                     surface_ids,
                     error: None,
+                    snapshots: snapshot_values,
                 })
             }
             Err(err) => Ok(RenderA2uiOutput {
@@ -198,7 +276,137 @@ impl xai_tool_runtime::Tool for RenderA2uiTool {
                 surface_ids: Vec::new(),
                 error: Some(err.to_string()),
                 message: format!("A2UI validation error: {err}. Please correct and retry."),
+                snapshots: Vec::new(),
             }),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::resources::Resources;
+    use serde_json::json;
+    use xai_tool_runtime::Tool as _;
+
+    fn make_ctx_with_wrapped_notif() -> (
+        xai_tool_runtime::ToolCallContext,
+        tokio::sync::mpsc::UnboundedReceiver<ToolNotification>,
+    ) {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let handle = ToolNotificationHandle::new(tx);
+        let mut resources = Resources::new();
+        // Production sessions insert `NotificationHandle(handle)` (NOT bare `ToolNotificationHandle`).
+        resources.insert(NotificationHandle(handle));
+        let mut ctx = xai_tool_runtime::ToolCallContext::default();
+        ctx.extensions.insert(resources.into_shared());
+        (ctx, rx)
+    }
+
+    #[tokio::test]
+    async fn render_a2ui_delivers_notification_via_wrapped_notification_handle_and_excludes_snapshots_from_prompt()
+     {
+        let (ctx, mut rx) = make_ctx_with_wrapped_notif();
+        let input: RenderA2uiInput = serde_json::from_value(json!({
+            "title": "Deploy Release",
+            "messages": [{
+                "version": "1.0",
+                "createSurface": {
+                    "surfaceId": "deploy_card",
+                    "sendDataModel": true,
+                    "components": [
+                        { "id": "root", "component": "Column", "children": ["hdr", "btn"] },
+                        { "id": "hdr", "component": "Text", "text": { "@path": "/title" }, "variant": "h2" },
+                        { "id": "btn", "component": "Button", "label": "Ship", "variant": "primary", "action": { "event": { "name": "ship" } } }
+                    ],
+                    "dataModel": { "title": "v2.4.0" }
+                }
+            }]
+        }))
+        .expect("parse RenderA2uiInput");
+
+        let out = RenderA2uiTool
+            .run(ctx, input)
+            .await
+            .expect("render_a2ui run");
+        assert!(out.ok);
+        assert_eq!(out.surface_ids, vec!["deploy_card"]);
+        assert_eq!(out.snapshots.len(), 1);
+        assert_eq!(out.snapshots[0]["surfaceId"], json!("deploy_card"));
+        assert_eq!(out.snapshots[0]["title"], json!("Deploy Release"));
+
+        // Model-facing prompt JSON omits full `snapshots` to keep context compact.
+        let prompt_json: Value = serde_json::from_str(&out.to_prompt_json()).unwrap();
+        assert_eq!(prompt_json["ok"], json!(true));
+        assert!(prompt_json.get("snapshots").is_none());
+
+        // Production NotificationHandle wrapper must receive the A2uiSurfaceUpdated notification!
+        let notif = rx
+            .try_recv()
+            .expect("expected ToolNotification::A2uiSurfaceUpdated");
+        match notif {
+            ToolNotification::A2uiSurfaceUpdated(ev) => {
+                assert_eq!(ev.surface_id, "deploy_card");
+                assert_eq!(ev.title.as_deref(), Some("Deploy Release"));
+                assert!(!ev.deleted);
+                assert_eq!(ev.snapshot["dataModel"]["title"], json!("v2.4.0"));
+                assert_eq!(ev.messages.len(), 1);
+            }
+            other => panic!("unexpected notification: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn render_a2ui_input_accepts_single_object_and_json_encoded_strings() {
+        let single: RenderA2uiInput = serde_json::from_value(json!({
+            "messages": {
+                "version": "1.0",
+                "createSurface": { "surfaceId": "s1", "components": [{ "id": "root", "component": "Text", "text": "Hi" }] }
+            }
+        }))
+        .expect("single envelope object");
+        assert_eq!(single.messages.len(), 1);
+
+        let stringified_array: RenderA2uiInput = serde_json::from_value(json!({
+            "messages": r#"[{"version":"1.0","deleteSurface":{"surfaceId":"s1"}}]"#
+        }))
+        .expect("JSON-encoded string array");
+        assert_eq!(stringified_array.messages.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn render_a2ui_returns_validation_feedback_when_root_missing() {
+        let (ctx, mut rx) = make_ctx_with_wrapped_notif();
+        let input: RenderA2uiInput = serde_json::from_value(json!({
+            "messages": [{
+                "version": "1.0",
+                "createSurface": {
+                    "surfaceId": "bad_card",
+                    "components": [{ "id": "not_root", "component": "Text", "text": "Oops" }]
+                }
+            }]
+        }))
+        .unwrap();
+        let out = RenderA2uiTool.run(ctx, input).await.unwrap();
+        assert!(!out.ok);
+        assert!(out.snapshots.is_empty());
+        assert!(out.error.as_deref().unwrap_or("").contains("MISSING_ROOT"));
+        assert!(rx.try_recv().is_err(), "invalid surface must not notify");
+    }
+
+    #[test]
+    fn extract_notification_handle_supports_wrapped_and_bare_handles() {
+        let (tx1, _rx1) = tokio::sync::mpsc::unbounded_channel();
+        let mut r1 = Resources::new();
+        r1.insert(NotificationHandle(ToolNotificationHandle::new(tx1)));
+        assert!(extract_notification_handle(&r1).is_some());
+
+        let (tx2, _rx2) = tokio::sync::mpsc::unbounded_channel();
+        let mut r2 = Resources::new();
+        r2.insert(ToolNotificationHandle::new(tx2));
+        assert!(extract_notification_handle(&r2).is_some());
+
+        let r3 = Resources::new();
+        assert!(extract_notification_handle(&r3).is_none());
     }
 }

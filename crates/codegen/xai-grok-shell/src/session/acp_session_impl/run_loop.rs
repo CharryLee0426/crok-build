@@ -931,6 +931,19 @@ pub(super) async fn run_session(
                                 .map_err(|e| e.to_string());
                             let _ = respond_to.send(result);
                         }
+                        SessionCommand::SyncA2uiDataModel {
+                            surface_id,
+                            data_model,
+                            respond_to,
+                        } => {
+                            let toolset = session.agent.borrow().tool_bridge().toolset();
+                            let registry = xai_grok_tools::implementations::grok_build::render_a2ui::get_or_init_a2ui_registry(
+                                &toolset.resources,
+                            )
+                            .await;
+                            registry.sync_client_data_model(&surface_id, data_model);
+                            let _ = respond_to.send(());
+                        }
                         SessionCommand::ListTasks { respond_to } => {
                             let result = session.tool_bridge_handle().list_tasks().await;
                             let _ = respond_to.send(result);

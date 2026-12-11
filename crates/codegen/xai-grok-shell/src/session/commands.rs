@@ -746,6 +746,13 @@ pub enum SessionCommand {
         task_id: String,
         respond_to: oneshot::Sender<Result<bool, String>>,
     },
+    /// Synchronize a client's edited A2UI data model back into the session's shared surface registry
+    /// before delivering an `x.ai/a2ui/action` prompt turn.
+    SyncA2uiDataModel {
+        surface_id: String,
+        data_model: serde_json::Value,
+        respond_to: oneshot::Sender<()>,
+    },
     /// Routes through the ToolBridge's TerminalBackend.
     ListTasks {
         respond_to: oneshot::Sender<Option<Vec<xai_grok_tools::types::TaskSnapshot>>>,

@@ -911,6 +911,65 @@ Final paragraph.
             detail = "Offline fixture completed. No commands were executed and no files were changed."
             if interaction is not None:
                 detail += "\nClient reply: " + json.dumps(interaction, sort_keys=True)
+            if "fixture:a2ui" in prompt:
+                a2ui_snapshot = {
+                    "version": "1.0",
+                    "surfaceId": "fixture_deploy_card",
+                    "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+                    "sendDataModel": True,
+                    "root": "root",
+                    "title": "Deploy Release",
+                    "components": [
+                        {"id": "root", "component": "Column", "children": ["hdr", "env", "go"]},
+                        {"id": "hdr", "component": "Text", "text": "Select deployment target", "variant": "h2"},
+                        {
+                            "id": "env",
+                            "component": "ChoicePicker",
+                            "label": "Environment",
+                            "variant": "mutuallyExclusive",
+                            "options": [
+                                {"label": "Staging", "value": "staging"},
+                                {"label": "Production", "value": "prod"},
+                            ],
+                            "value": {"@path": "/env"},
+                        },
+                        {
+                            "id": "go",
+                            "component": "Button",
+                            "label": "Deploy",
+                            "variant": "primary",
+                            "action": {"event": {"name": "deploy", "context": {"env": {"@path": "/env"}}}},
+                        },
+                    ],
+                    "dataModel": {"env": "staging"},
+                    "deleted": False,
+                }
+                a2ui_update = {
+                    "sessionUpdate": "a2ui_surface",
+                    "surface_id": "fixture_deploy_card",
+                    "catalog_id": a2ui_snapshot["catalogId"],
+                    "title": "Deploy Release",
+                    "messages": [],
+                    "snapshot": a2ui_snapshot,
+                    "deleted": False,
+                }
+                self.update(session_id, {
+                    "sessionUpdate": "tool_call_update",
+                    "toolCallId": tool_id,
+                    "title": "Render UI · Deploy Release",
+                    "status": "completed",
+                    "content": [{"type": "content", "content": {"type": "text", "text": "Rendered A2UI surface(s): fixture_deploy_card."}}],
+                    "rawOutput": {"type": "RenderA2ui", "ok": True, "surface_ids": ["fixture_deploy_card"], "message": "Rendered.", "snapshots": [a2ui_snapshot]},
+                })
+                with self.state_lock:
+                    self.history.setdefault(session_id, []).append({
+                        "method": "_x.ai/session/update",
+                        "params": {"params": {"sessionId": session_id, "update": a2ui_update}},
+                    })
+                self.emit({"method": "_x.ai/session_notification", "params": {"sessionId": session_id, "update": a2ui_update}})
+                self.update(session_id, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Rendered interactive Deploy Release card."}})
+                finish("end_turn")
+                return
             self.update(session_id, {"sessionUpdate": "tool_call_update", "toolCallId": tool_id, "status": "completed", "content": [{"type": "content", "content": {"type": "text", "text": detail}}]})
             answer = "## Ready to build\n\nThis is an **offline test fixture**, connected over the same ACP transport as Crok Build.\n\n- Streamed conversation and tool activity\n- Project-scoped tasks and session history\n- Native approvals, model selection, and workspace changes\n\n```swift\nlet nextStep = \"Build something useful\"\n```\n\nThe installed app uses its bundled Crok runtime automatically."
             if attachments:
@@ -1121,6 +1180,42 @@ Final paragraph.
                 return
             question = params["question"].rsplit("New side question: ", 1)[-1]
             self.result(request_id, {"result": {"answer": "Offline fixture side answer to: " + question}})
+        elif method == "_x.ai/a2ui/action":
+            session_id = params.get("sessionId")
+            surface_id = params.get("surfaceId") or "fixture_deploy_card"
+            action_name = params.get("name") or "click"
+            data_model = params.get("dataModel") if isinstance(params.get("dataModel"), dict) else {}
+            if session_id not in self.sessions:
+                self.error(request_id, -32602, "Unknown fixture session.")
+                return
+            env = data_model.get("env") or params.get("context", {}).get("env") or "staging"
+            updated_snapshot = {
+                "version": "1.0",
+                "surfaceId": surface_id,
+                "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+                "sendDataModel": True,
+                "root": "root",
+                "title": "Deploy Release",
+                "components": [
+                    {"id": "root", "component": "Column", "children": ["hdr", "status"]},
+                    {"id": "hdr", "component": "Text", "text": "Deployment Submitted", "variant": "h2"},
+                    {"id": "status", "component": "Text", "text": f"Action `{action_name}` confirmed for **{env}**.", "variant": "body"},
+                ],
+                "dataModel": {**data_model, "env": env, "confirmed": True},
+                "deleted": False,
+            }
+            a2ui_update = {
+                "sessionUpdate": "a2ui_surface",
+                "surface_id": surface_id,
+                "catalog_id": updated_snapshot["catalogId"],
+                "title": "Deploy Release",
+                "messages": [],
+                "snapshot": updated_snapshot,
+                "deleted": False,
+            }
+            self.emit({"method": "_x.ai/session_notification", "params": {"sessionId": session_id, "update": a2ui_update}})
+            self.update(session_id, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"Confirmed `{action_name}` for {env}."}})
+            self.result(request_id, {"ok": True, "surfaceId": surface_id, "action": action_name, "stopReason": "end_turn"})
         elif method == "_x.ai/recap":
             session_id = params.get("sessionId")
             if session_id not in self.sessions:

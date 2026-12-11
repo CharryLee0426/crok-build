@@ -254,7 +254,7 @@ pub async fn get_or_init_team_manager(resources: &SharedResources) -> Arc<AgentT
     if let Some(existing) = guard.get::<SharedA2aTeamManager>() {
         return Arc::clone(&existing.0);
     }
-    let notif_handle = guard.get::<ToolNotificationHandle>().cloned();
+    let notif_handle = super::render_a2ui::extract_notification_handle(&guard);
     let local_runner: Option<Arc<dyn LocalAgentRunner>> = guard
         .get::<SharedLocalA2aRunner>()
         .map(|r| Arc::clone(&r.0))

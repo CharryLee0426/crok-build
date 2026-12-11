@@ -132,6 +132,7 @@ struct MessageView: View, Equatable {
             && a.id == b.id && a.kind == b.kind && a.status == b.status && a.toolID == b.toolID
             && same(a.text, b.text) && (a.detail == nil) == (b.detail == nil) && same(a.detail ?? "", b.detail ?? "")
             && a.attachments?.map(\.id) == b.attachments?.map(\.id) && a.remoteFrom == b.remoteFrom
+            && a.a2uiSurface == b.a2uiSurface
     }
 
     /// Streamed text only grows, so the length usually settles it without reading the text.
@@ -183,6 +184,15 @@ struct MessageView: View, Equatable {
             ToolCallView(message: message, expanded: isExpanded, onExpand: onExpand)
         case .system:
             HStack(alignment: .top, spacing: 9) { Image(systemName: "exclamationmark.circle"); Text(message.text).textSelection(.enabled) }.font(.system(size: 14)).foregroundStyle(Theme.muted).padding(13).background(Theme.sidebar).clipShape(RoundedRectangle(cornerRadius: 9))
+        case .a2ui:
+            if let surface = message.a2uiSurface {
+                A2UISurfaceCardView(
+                    surface: surface,
+                    scrollable: false,
+                    onAction: { _, _, _, _, _ in },
+                    onDismiss: nil
+                )
+            }
         }
     }
 }

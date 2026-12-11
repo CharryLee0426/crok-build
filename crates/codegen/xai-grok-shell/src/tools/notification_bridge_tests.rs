@@ -2129,3 +2129,273 @@ async fn request_background_tasks_snapshot_skipped_when_emit_local_disabled() {
         "skipped request must not leave pending stuck true"
     );
 }
+
+#[tokio::test]
+async fn a2ui_surface_updated_stamps_event_id_persists_and_forwards_gateway() {
+    let (config, mut gateway_rx, mut persistence_rx, _cmd_rx) = make_test_config_full();
+    let mut offsets = HashMap::new();
+    let snapshot = serde_json::json!({
+        "version": "1.0",
+        "surfaceId": "release_card",
+        "catalogId": xai_grok_a2a::A2UI_BASIC_CATALOG_ID,
+        "sendDataModel": true,
+        "root": "root",
+        "title": "Release Plan",
+        "components": [
+            { "id": "root", "component": "Text", "text": "Ready", "variant": "h2" }
+        ],
+        "dataModel": { "env": "staging" },
+        "deleted": false
+    });
+
+    handle_notification(
+        &config,
+        ToolNotification::A2uiSurfaceUpdated(
+            xai_grok_tools::notification::types::A2uiSurfaceUpdated {
+                surface_id: "release_card".into(),
+                catalog_id: xai_grok_a2a::A2UI_BASIC_CATALOG_ID.into(),
+                title: Some("Release Plan".into()),
+                messages: vec![serde_json::json!({
+                    "version": "1.0",
+                    "createSurface": { "surfaceId": "release_card" }
+                })],
+                snapshot: snapshot.clone(),
+                deleted: false,
+            },
+        ),
+        &mut offsets,
+    )
+    .await;
+
+    // 1. Persistence must receive SessionUpdate::Xai with a stamped eventId.
+    let persisted = match persistence_rx.try_recv().expect("persisted update") {
+        PersistenceMsg::Update(crate::session::storage::SessionUpdate::Xai(notif)) => notif,
+        other => panic!("expected persisted Xai A2uiSurface update, got {other:?}"),
+    };
+    let persisted_meta = persisted
+        .meta
+        .as_ref()
+        .expect("A2uiSurface notification must have meta stamped");
+    let event_id = persisted_meta
+        .get("eventId")
+        .and_then(serde_json::Value::as_str)
+        .expect("meta.eventId must be set");
+    assert!(!event_id.is_empty());
+
+    // 2. Gateway must receive `x.ai/session_notification` matching the persisted payload.
+    let gw_msg = gateway_rx.try_recv().expect("gateway ext notification");
+    match gw_msg {
+        xai_acp_lib::AcpClientMessage::ExtNotification(ext) => {
+            assert_eq!(ext.method.as_ref(), "x.ai/session_notification");
+            let wire: serde_json::Value =
+                serde_json::from_str(ext.params.get()).expect("valid JSON");
+            assert_eq!(wire["update"]["sessionUpdate"], "a2ui_surface");
+            assert_eq!(wire["update"]["surface_id"], "release_card");
+            assert_eq!(wire["update"]["snapshot"], snapshot);
+            assert_eq!(wire["_meta"]["eventId"], serde_json::json!(event_id));
+        }
+        other => panic!("expected ExtNotification on gateway, got {other:?}"),
+    }
+}
+
+/// Full zero-config backend E2E test:
+/// Default `grok-build-plan` agent (zero user config) -> permission check (`AccessKind::Read(None)`) ->
+/// `ToolBridge::call("render_a2ui")` -> `acp_tool_update(Completed + rawOutput.snapshots)` ->
+/// production `NotificationHandle` -> `NotificationBridge` -> gateway `x.ai/session_notification` ->
+/// JSONL persistence envelope (`_x.ai/session/update`) -> replay round-trip ->
+/// client `dataModel` sync (`sync_client_data_model`) -> follow-up `updateComponents` preserving
+/// both the original card title and client-edited form inputs.
+#[tokio::test]
+async fn e2e_zero_config_render_a2ui_pipeline_replay_and_action_sync() {
+    use xai_grok_agent::{AgentBuilder, AgentDefinition};
+    use xai_grok_tools::implementations::grok_build::render_a2ui::get_or_init_a2ui_registry;
+    use xai_grok_tools::notification::types::ToolNotificationHandle;
+    use xai_grok_workspace::permission::AccessKind;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let (tool_notif_tx, mut tool_notif_rx) = mpsc::unbounded_channel();
+    let backend: Arc<dyn xai_grok_tools::computer::types::TerminalBackend> =
+        Arc::new(xai_grok_tools::computer::local::LocalTerminalBackend::new());
+    let agent = AgentBuilder::new(
+        tmp.path().to_path_buf(),
+        backend,
+        ToolNotificationHandle::new(tool_notif_tx),
+    )
+    .from_definition(AgentDefinition::grok_build_plan())
+    .build()
+    .await
+    .expect("build default zero-config grok-build-plan agent");
+
+    // Step 1: Verify zero-config availability in default toolset & prompt.
+    assert!(agent.prompt_context().a2ui_enabled);
+    assert!(agent.system_prompt().contains("<interactive_ui>"));
+
+    let create_params = serde_json::json!({
+        "title": "Deploy Config",
+        "messages": [{
+            "version": "1.0",
+            "createSurface": {
+                "surfaceId": "deploy_e2e",
+                "sendDataModel": true,
+                "components": [
+                    { "id": "root", "component": "Column", "children": ["hdr", "env", "go"] },
+                    { "id": "hdr", "component": "Text", "text": "Deploy Release", "variant": "h2" },
+                    {
+                        "id": "env",
+                        "component": "ChoicePicker",
+                        "label": "Environment",
+                        "variant": "mutuallyExclusive",
+                        "options": [
+                            { "label": "Staging", "value": "staging" },
+                            { "label": "Production", "value": "prod" }
+                        ],
+                        "value": { "@path": "/env" }
+                    },
+                    {
+                        "id": "go",
+                        "component": "Button",
+                        "label": "Deploy",
+                        "variant": "primary",
+                        "action": { "event": { "name": "deploy", "context": { "env": { "@path": "/env" } } } }
+                    }
+                ],
+                "dataModel": { "env": "staging" }
+            }
+        }]
+    });
+
+    // Step 2: Verify parsed ToolInput requires zero permission approval (`AccessKind::Read(None)`).
+    let parsed_input = agent
+        .tool_bridge()
+        .try_parse("render_a2ui", create_params.clone())
+        .await
+        .expect("render_a2ui must parse in default agent");
+    assert!(
+        matches!(AccessKind::from(&parsed_input), AccessKind::Read(None)),
+        "render_a2ui must never prompt or block in default/auto/plan modes"
+    );
+
+    // Step 3: Execute `render_a2ui` through the real finalized ToolBridge.
+    let run_result = agent
+        .tool_bridge()
+        .call("render_a2ui", create_params, "call-e2e-1")
+        .await
+        .expect("render_a2ui execution must succeed");
+
+    // Model-facing prompt_text stays compact (excludes snapshots).
+    assert!(!run_result.prompt_text.contains("\"components\""));
+
+    // Step 4: Verify ACP ToolCallUpdate completes with rawOutput.snapshots.
+    let acp_update = crate::session::acp_conversion::acp_tool_update(
+        &run_result.output,
+        "call-e2e-1",
+        None,
+        None,
+    )
+    .expect("RenderA2ui must produce ACP ToolCallUpdate");
+    assert_eq!(
+        acp_update.fields.status,
+        Some(acp::ToolCallStatus::Completed)
+    );
+    let raw_out = acp_update
+        .fields
+        .raw_output
+        .expect("raw_output must include materialized snapshots");
+    assert_eq!(raw_out["snapshots"][0]["surfaceId"], "deploy_e2e");
+    assert_eq!(raw_out["snapshots"][0]["title"], "Deploy Config");
+
+    // Step 5: Verify ToolNotification::A2uiSurfaceUpdated arrived via production NotificationHandle
+    // and flows through NotificationBridge to gateway + persistence + JSONL replay!
+    let emitted = tool_notif_rx
+        .try_recv()
+        .expect("production NotificationHandle must emit A2uiSurfaceUpdated");
+    let (config, mut gateway_rx, mut persistence_rx, _cmd_rx) = make_test_config_full();
+    let mut offsets = HashMap::new();
+    handle_notification(&config, emitted, &mut offsets).await;
+
+    let gw_ext = gateway_rx.try_recv().expect("gateway notification");
+    let xai_acp_lib::AcpClientMessage::ExtNotification(ext) = gw_ext else {
+        panic!("expected ExtNotification");
+    };
+    assert_eq!(ext.method.as_ref(), "x.ai/session_notification");
+    let live_wire: serde_json::Value = serde_json::from_str(ext.params.get()).unwrap();
+    assert_eq!(live_wire["update"]["sessionUpdate"], "a2ui_surface");
+    assert_eq!(live_wire["update"]["snapshot"]["surfaceId"], "deploy_e2e");
+    assert_eq!(
+        live_wire["update"]["snapshot"]["dataModel"]["env"],
+        "staging"
+    );
+
+    let persisted_update = match persistence_rx.try_recv().expect("persisted update") {
+        PersistenceMsg::Update(u) => u,
+        other => panic!("expected PersistenceMsg::Update, got {other:?}"),
+    };
+    let envelope = crate::session::storage::SessionUpdateEnvelope::from_update(&persisted_update)
+        .expect("serialize to JSONL envelope");
+    assert_eq!(envelope.method, "_x.ai/session/update");
+    let jsonl_line = serde_json::to_string(&envelope).unwrap();
+    let replayed = crate::session::storage::SessionUpdateEnvelope::from_str(&jsonl_line)
+        .expect("replay parse");
+    match replayed {
+        crate::session::storage::SessionUpdate::Xai(notif) => match notif.update {
+            crate::extensions::notification::SessionUpdate::A2uiSurface {
+                surface_id,
+                title,
+                snapshot,
+                deleted,
+                ..
+            } => {
+                assert_eq!(surface_id, "deploy_e2e");
+                assert_eq!(title.as_deref(), Some("Deploy Config"));
+                assert!(!deleted);
+                assert_eq!(snapshot["dataModel"]["env"], "staging");
+            }
+            other => panic!("expected replayed A2uiSurface, got {other:?}"),
+        },
+        other => panic!("expected replayed Xai update, got {other:?}"),
+    }
+
+    // Step 6: Simulate user clicking "Production" and submitting `x.ai/a2ui/action` (syncing client dataModel),
+    // then agent updating card components without repeating title or dataModel.
+    let toolset = agent.tool_bridge().toolset();
+    let registry = get_or_init_a2ui_registry(&toolset.resources).await;
+    registry.sync_client_data_model("deploy_e2e", serde_json::json!({ "env": "prod" }));
+
+    let update_params = serde_json::json!({
+        "messages": [{
+            "version": "1.0",
+            "updateComponents": {
+                "surfaceId": "deploy_e2e",
+                "components": [
+                    { "id": "hdr", "component": "Text", "text": "Deployed to Production!", "variant": "h2" }
+                ]
+            }
+        }]
+    });
+    let update_res = agent
+        .tool_bridge()
+        .call("render_a2ui", update_params, "call-e2e-2")
+        .await
+        .expect("follow-up updateComponents must succeed");
+    let follow_up_upd = crate::session::acp_conversion::acp_tool_update(
+        &update_res.output,
+        "call-e2e-2",
+        None,
+        None,
+    )
+    .unwrap();
+    let follow_up_raw = follow_up_upd.fields.raw_output.unwrap();
+    assert_eq!(follow_up_raw["snapshots"][0]["title"], "Deploy Config");
+    assert_eq!(follow_up_raw["snapshots"][0]["dataModel"]["env"], "prod");
+
+    let emitted2 = tool_notif_rx
+        .try_recv()
+        .expect("follow-up A2uiSurfaceUpdated");
+    match emitted2 {
+        ToolNotification::A2uiSurfaceUpdated(ev) => {
+            assert_eq!(ev.title.as_deref(), Some("Deploy Config"));
+            assert_eq!(ev.snapshot["dataModel"]["env"], "prod");
+        }
+        other => panic!("expected A2uiSurfaceUpdated, got {other:?}"),
+    }
+}

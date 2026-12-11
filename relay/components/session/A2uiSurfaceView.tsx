@@ -49,7 +49,26 @@ export const A2uiSurfaceView = memo(function A2uiSurfaceView({ rawText, title, o
 
   const dispatchAction = useCallback(
     (sourceComponentId: string, actionDef: unknown, scope?: unknown) => {
-      if (!snapshot || !onAction) return;
+      if (!snapshot) return;
+      if (actionDef && typeof actionDef === "object") {
+        const obj = actionDef as Record<string, unknown>;
+        const fnObj = (obj.functionCall && typeof obj.functionCall === "object"
+          ? obj.functionCall
+          : typeof obj.call === "string" || typeof obj["@call"] === "string"
+            ? obj
+            : null) as Record<string, unknown> | null;
+        const callName = fnObj ? String(fnObj.call ?? fnObj["@call"] ?? "") : "";
+        if (callName === "openUrl") {
+          const args = (fnObj?.args && typeof fnObj.args === "object" ? fnObj.args : {}) as Record<string, unknown>;
+          const rawUrl = resolveString(args.url, dataModel, scope);
+          if (isSafeUrl(rawUrl) && typeof window !== "undefined") {
+            window.open(rawUrl, "_blank", "noopener,noreferrer");
+            setSubmitted("openUrl");
+          }
+          return;
+        }
+      }
+      if (!onAction) return;
       setShowValidation(true);
       // Validate all components with @checks before dispatching action.
       for (const comp of snapshot.components) {

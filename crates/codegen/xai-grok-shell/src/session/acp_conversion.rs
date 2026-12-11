@@ -662,6 +662,44 @@ pub(crate) fn acp_tool_update(
                     .raw_output(raw_output_json(output, rewriter)),
             ))
         }
+        ToolOutput::RenderA2ui(a2ui) => {
+            let status = if a2ui.ok {
+                acp::ToolCallStatus::Completed
+            } else {
+                acp::ToolCallStatus::Failed
+            };
+            let text = a2ui
+                .error
+                .as_ref()
+                .filter(|_| !a2ui.ok)
+                .cloned()
+                .unwrap_or_else(|| a2ui.message.clone());
+            Some(acp::ToolCallUpdate::new(
+                acp::ToolCallId::new(Arc::from(tool_call_id)),
+                acp::ToolCallUpdateFields::new()
+                    .status(Some(status))
+                    .content(Some(vec![acp::ToolCallContent::from(
+                        acp::ContentBlock::Text(acp::TextContent::new(text)),
+                    )]))
+                    .raw_output(raw_output_json(output, rewriter)),
+            ))
+        }
+        ToolOutput::A2aTeam(team) => {
+            let status = if team.ok {
+                acp::ToolCallStatus::Completed
+            } else {
+                acp::ToolCallStatus::Failed
+            };
+            Some(acp::ToolCallUpdate::new(
+                acp::ToolCallId::new(Arc::from(tool_call_id)),
+                acp::ToolCallUpdateFields::new()
+                    .status(Some(status))
+                    .content(Some(vec![acp::ToolCallContent::from(
+                        acp::ContentBlock::Text(acp::TextContent::new(team.summary.clone())),
+                    )]))
+                    .raw_output(raw_output_json(output, rewriter)),
+            ))
+        }
         ToolOutput::UpdateGoal(_)
         | ToolOutput::Workflow(_)
         | ToolOutput::Monitor(_)
@@ -1516,5 +1554,53 @@ mod tests {
                 other => panic!("expected Image block, got {other:?}"),
             }
         }
+    }
+
+    #[test]
+    fn test_acp_tool_update_render_a2ui_and_a2a_team() {
+        use xai_grok_tools::implementations::grok_build::a2a_team::A2aTeamOutput;
+        use xai_grok_tools::implementations::grok_build::render_a2ui::RenderA2uiOutput;
+
+        let ok_output = ToolOutput::RenderA2ui(RenderA2uiOutput {
+            ok: true,
+            surface_ids: vec!["deploy_card".into()],
+            error: None,
+            message: "Rendered A2UI surface(s): deploy_card.".into(),
+            snapshots: vec![serde_json::json!({
+                "version": "1.0",
+                "surfaceId": "deploy_card",
+                "root": "root",
+                "components": [{ "id": "root", "component": "Text", "text": "Hi" }],
+                "dataModel": {}
+            })],
+        });
+        let upd = acp_tool_update(&ok_output, "call-a2ui-1", None, None)
+            .expect("RenderA2ui must emit ToolCallUpdate");
+        assert_eq!(upd.fields.status, Some(acp::ToolCallStatus::Completed));
+        let raw = upd.fields.raw_output.expect("raw_output must be attached");
+        assert_eq!(raw["type"], serde_json::json!("RenderA2ui"));
+        assert_eq!(
+            raw["snapshots"][0]["surfaceId"],
+            serde_json::json!("deploy_card")
+        );
+
+        let err_output = ToolOutput::RenderA2ui(RenderA2uiOutput {
+            ok: false,
+            surface_ids: vec![],
+            error: Some("[MISSING_ROOT] missing root".into()),
+            message: "validation error".into(),
+            snapshots: vec![],
+        });
+        let err_upd = acp_tool_update(&err_output, "call-a2ui-2", None, None).unwrap();
+        assert_eq!(err_upd.fields.status, Some(acp::ToolCallStatus::Failed));
+
+        let team_output = ToolOutput::A2aTeam(A2aTeamOutput {
+            ok: true,
+            data: serde_json::json!({ "teamId": "team-1" }),
+            summary: "Team created".into(),
+        });
+        let team_upd = acp_tool_update(&team_output, "call-team-1", None, None)
+            .expect("A2aTeam must emit ToolCallUpdate");
+        assert_eq!(team_upd.fields.status, Some(acp::ToolCallStatus::Completed));
     }
 }

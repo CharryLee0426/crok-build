@@ -412,6 +412,8 @@ fn grok_build_plan_toolset() -> ToolServerConfig {
             (&use_tool::UseTool).into(),
             (&grok_build::UpdateGoalTool).into(),
             (&grok_build::WorkflowTool).into(),
+            (&grok_build::A2aTeamTool).into(),
+            (&grok_build::RenderA2uiTool).into(),
             // Plan mode tools
             (&grok_build::EnterPlanModeTool).into(),
             (&grok_build::ExitPlanModeTool).into(),
@@ -445,6 +447,8 @@ fn orchestrator_toolset() -> ToolServerConfig {
             (&grok_build::AskUserQuestionTool).into(),
             (&grok_build::UpdateGoalTool).into(),
             (&grok_build::WorkflowTool).into(),
+            (&grok_build::A2aTeamTool).into(),
+            (&grok_build::RenderA2uiTool).into(),
             // Scheduling and monitoring
             (&grok_build::SchedulerCreateTool).into(),
             (&grok_build::SchedulerDeleteTool).into(),
@@ -490,6 +494,8 @@ fn grok_build_plan_no_subagents_toolset() -> ToolServerConfig {
             (&use_tool::UseTool).into(),
             (&grok_build::UpdateGoalTool).into(),
             (&grok_build::WorkflowTool).into(),
+            (&grok_build::A2aTeamTool).into(),
+            (&grok_build::RenderA2uiTool).into(),
             // Plan mode tools
             (&grok_build::EnterPlanModeTool).into(),
             (&grok_build::ExitPlanModeTool).into(),
@@ -520,6 +526,8 @@ fn grok_build_ask_user_toolset() -> ToolServerConfig {
             (&use_tool::UseTool).into(),
             (&grok_build::UpdateGoalTool).into(),
             (&grok_build::WorkflowTool).into(),
+            (&grok_build::A2aTeamTool).into(),
+            (&grok_build::RenderA2uiTool).into(),
             (&grok_build::AskUserQuestionTool).into(),
         ],
         behavior_preset: None,
@@ -2666,6 +2674,31 @@ description: Test default tool config
                      (template: {tpl:?}, audience: {audience:?})"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn default_and_primary_toolsets_include_render_a2ui_zero_config() {
+        let render_id = format!(
+            "{}:{}",
+            xai_grok_tools::types::tool::ToolNamespace::GrokBuild,
+            grok_build::RENDER_A2UI_TOOL_NAME,
+        );
+        for (name, toolset) in [
+            ("grok-build-plan", grok_build_plan_toolset()),
+            (
+                "grok-build-plan-no-subagents",
+                grok_build_plan_no_subagents_toolset(),
+            ),
+            ("grok-build-ask-user", grok_build_ask_user_toolset()),
+            ("grok-build", default_grok_build_toolset()),
+            ("grok-build-concise", grok_build_concise_toolset()),
+            ("grok-build-orchestrator", orchestrator_toolset()),
+        ] {
+            assert!(
+                toolset.tools.iter().any(|tc| tc.id == render_id),
+                "toolset '{name}' must include {render_id} without user configuration"
+            );
         }
     }
 }

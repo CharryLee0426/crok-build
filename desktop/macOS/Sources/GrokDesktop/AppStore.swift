@@ -1019,6 +1019,17 @@ final class AppStore: ObservableObject {
         if importing.contains(id) { return }
         // The user message is optimistically inserted when sending.
         if kind == "user_message_chunk", !replaying.contains(id) { return }
+        enqueueTranscriptUpdate(update, id: id)
+    }
+
+    /// Routes a session update into either the replay buffer (`session/load`) or the coalesced live
+    /// transcript queue, ensuring live and replayed updates (including `a2ui_surface`) share one path.
+    func enqueueTranscriptUpdate(_ update: [String: Any], id: UUID) {
+        if replaying.contains(id) {
+            TranscriptReducer.apply(update, to: &importBuffers[id, default: []])
+            return
+        }
+        if importing.contains(id) { return }
         // Chunks can arrive hundreds of times a second. Applying each one would re-render every
         // view that observes the store, so apply them in batches, at most once per frame.
         pendingTranscript[id, default: []].append(update)
@@ -1029,6 +1040,17 @@ final class AppStore: ObservableObject {
                 self?.flushTranscript()
             }
         }
+    }
+
+    /// Removes a dismissed inline A2UI surface card from the conversation transcript and persists.
+    func removeA2UISurfaceFromTranscript(_ surfaceID: String, id: UUID) {
+        flushTranscript(id)
+        let key = "a2ui:\(surfaceID)"
+        guard let i = state.conversations.firstIndex(where: { $0.id == id }),
+              let first = state.conversations[i].messages.firstIndex(where: { $0.kind == .a2ui && $0.toolID == key }) else { return }
+        state.conversations[i].messages.removeAll { $0.kind == .a2ui && $0.toolID == key }
+        transcriptChanged(id, from: first)
+        save()
     }
 
     /// Applies buffered streaming updates for one conversation, or for all of them.

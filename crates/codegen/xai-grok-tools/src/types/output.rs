@@ -754,9 +754,7 @@ impl ToolOutput {
             ToolOutput::A2aTeam(a) => {
                 serde_json::to_string_pretty(a).unwrap_or_else(|_| a.summary.clone())
             }
-            ToolOutput::RenderA2ui(r) => {
-                serde_json::to_string_pretty(r).unwrap_or_else(|_| r.message.clone())
-            }
+            ToolOutput::RenderA2ui(r) => r.to_prompt_json(),
             ToolOutput::MCP(mcp_output) => match &mcp_output.output {
                 MCPOutputDetails::Error(error) => {
                     format!("Failed to call {}: {}", &mcp_output.tool_name, error)

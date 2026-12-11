@@ -40,7 +40,7 @@ extension Conversation {
 }
 
 struct Message: Identifiable, Codable, Sendable {
-    enum Kind: String, Codable, Sendable { case user, assistant, thought, tool, system }
+    enum Kind: String, Codable, Sendable { case user, assistant, thought, tool, system, a2ui }
     var id = UUID()
     var kind: Kind
     var text: String
@@ -59,6 +59,8 @@ struct Message: Identifiable, Codable, Sendable {
     /// The user's thumbs verdict on a reply: 1 up, -1 down, nil unrated. Clicking the selected
     /// thumb again clears it, which retracts the rating from the feedback evaluation.
     var rating: Int?
+    /// Materialized interactive A2UI surface rendered inline in the transcript.
+    var a2uiSurface: A2UISurfaceSnapshot?
 }
 
 extension Message {
@@ -344,7 +346,47 @@ enum TranscriptReducer {
                 && a.text.utf8.count == b.text.utf8.count && (a.detail?.utf8.count ?? -1) == (b.detail?.utf8.count ?? -1)
                 && a.attachments?.count == b.attachments?.count
                 && a.attachments?.map(\.blob) == b.attachments?.map(\.blob)
+                && a.a2uiSurface == b.a2uiSurface
         } && zip(lhs, rhs).allSatisfy { a, b in a.text == b.text && a.detail == b.detail }
+    }
+
+    private static func sameSurfacePayload(_ a: A2UISurfaceSnapshot, _ b: A2UISurfaceSnapshot) -> Bool {
+        a.surfaceID == b.surfaceID
+            && a.catalogID == b.catalogID
+            && a.sendDataModel == b.sendDataModel
+            && a.root == b.root
+            && a.title == b.title
+            && a.components == b.components
+            && a.dataModel == b.dataModel
+            && a.deleted == b.deleted
+    }
+
+    /// Insert or update an inline `.a2ui` card in the transcript keyed by `toolID = "a2ui:\(surfaceID)"`.
+    @discardableResult
+    static func upsertA2UISurface(_ surface: A2UISurfaceSnapshot, in messages: inout [Message], date: Date? = nil) -> Int {
+        let key = "a2ui:\(surface.surfaceID)"
+        if let index = messages.lastIndex(where: { $0.kind == .a2ui && $0.toolID == key }) {
+            var next = surface
+            if let existing = messages[index].a2uiSurface {
+                if sameSurfacePayload(existing, surface) {
+                    return index
+                }
+                next.revision = max(surface.revision, existing.revision + 1)
+            }
+            messages[index].text = next.title ?? next.surfaceID
+            messages[index].status = next.deleted ? "deleted" : "active"
+            messages[index].a2uiSurface = next
+            return index
+        }
+        messages.append(Message(
+            kind: .a2ui,
+            text: surface.title ?? surface.surfaceID,
+            toolID: key,
+            status: surface.deleted ? "deleted" : "active",
+            createdAt: date,
+            a2uiSurface: surface
+        ))
+        return messages.count - 1
     }
 
     static func text(from block: [String: Any]) -> String {
@@ -425,9 +467,28 @@ enum TranscriptReducer {
             }
             let content = text(from: block)
             guard !content.isEmpty else { return nil }
-            if messages.last?.kind == role { messages[messages.count - 1].text += content }
-            else { messages.append(Message(kind: role, text: content, createdAt: date)) }
-            return messages.count - 1
+            let targetIndex: Int
+            if messages.last?.kind == role {
+                messages[messages.count - 1].text += content
+                targetIndex = messages.count - 1
+            } else {
+                messages.append(Message(kind: role, text: content, createdAt: date))
+                targetIndex = messages.count - 1
+            }
+            var earliest = targetIndex
+            if role == .assistant, content.contains("```") {
+                let inlineSurfaces = A2UIMarkdownExtractor.extractSurfaces(from: messages[targetIndex].text)
+                for surface in inlineSurfaces {
+                    let key = "a2ui:\(surface.surfaceID)"
+                    if !messages.contains(where: { $0.kind == .a2ui && $0.toolID == key }) {
+                        earliest = min(earliest, upsertA2UISurface(surface, in: &messages, date: date))
+                    }
+                }
+            }
+            return earliest
+        case "a2ui_surface":
+            guard let surface = A2UISurfaceSnapshot(update: update) else { return nil }
+            return upsertA2UISurface(surface, in: &messages, date: date)
         case "tool_call", "tool_call_update":
             guard let id = update["toolCallId"] as? String else { return nil }
             let contents = update["content"] as? [[String: Any]] ?? []
@@ -445,6 +506,8 @@ enum TranscriptReducer {
             let searched = kind == "tool_call" ? messages.indices.suffix(Self.newCallLookback) : messages.indices.suffix(from: 0)
             let images = toolImages(contents, rawOutput: update["rawOutput"])
             let device = DeviceCall(rawInput: update["rawInput"])
+            let rawSurfaces = A2UISurfaceSnapshot.fromRawOutput(update["rawOutput"])
+            let toolIndex: Int
             if let index = searched.last(where: { messages[$0].toolID == id }) {
                 if let title = update["title"] as? String { messages[index].text = title }
                 if let device { messages[index].device = device }
@@ -455,11 +518,17 @@ enum TranscriptReducer {
                     || images.map(\.path) != messages[index].attachments?.map(\.path) {
                     messages[index].attachments = images
                 }
-                return index
+                toolIndex = index
+            } else {
+                messages.append(Message(kind: .tool, text: update["title"] as? String ?? "Tool call", toolID: id,
+                                        status: update["status"] as? String ?? "pending", detail: detail, createdAt: date, attachments: images, device: device))
+                toolIndex = messages.count - 1
             }
-            messages.append(Message(kind: .tool, text: update["title"] as? String ?? "Tool call", toolID: id,
-                                    status: update["status"] as? String ?? "pending", detail: detail, createdAt: date, attachments: images, device: device))
-            return messages.count - 1
+            var earliest = toolIndex
+            for surface in rawSurfaces {
+                earliest = min(earliest, upsertA2UISurface(surface, in: &messages, date: date))
+            }
+            return earliest
         default: return nil
         }
     }

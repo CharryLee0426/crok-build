@@ -47,15 +47,6 @@ struct ConversationView: View {
                         }.font(.system(size: 12, weight: .medium)).padding(11).background(Theme.surface, in: RoundedRectangle(cornerRadius: 10))
                     }.buttonStyle(.plain)
                 }
-                ForEach(store.run.a2uiSurfaces) { surface in
-                    A2UISurfaceCardView(
-                        surface: surface,
-                        onAction: { sid, name, compID, ctx, dm in
-                            store.sendA2UIAction(surfaceID: sid, name: name, sourceComponentID: compID, context: ctx, dataModel: dm)
-                        },
-                        onDismiss: { store.dismissA2UISurface(surface.surfaceID) }
-                    )
-                }
                 if let approval = store.run.approvals.first { ApprovalCard(approval: approval) }
                 if let question = store.run.questions.first { QuestionCard(request: question).id(question.id) }
                 if !store.run.plan.isEmpty {

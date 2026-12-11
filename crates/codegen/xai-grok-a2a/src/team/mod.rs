@@ -788,6 +788,8 @@ mod tests {
                 surface_id: "review_card".to_string(),
                 catalog_id: None,
                 send_data_model: Some(true),
+                root: None,
+                title: None,
                 components: vec![A2uiComponent {
                     id: "root".to_string(),
                     component: "Text".to_string(),

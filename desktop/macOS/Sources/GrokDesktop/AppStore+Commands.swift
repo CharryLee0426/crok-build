@@ -255,7 +255,7 @@ extension AppStore {
             }
             return true
         }
-        if method == "x.ai/session_notification", let nested = params["params"] as? [String: Any] {
+        if ["x.ai/session_notification", "x.ai/session/update"].contains(method), let nested = params["params"] as? [String: Any] {
             return receiveFeatureNotification(method, params: nested, id: id)
         }
         if let session = params["sessionId"] as? String, let expected = task(id)?.sessionID, session != expected { return true }
@@ -283,6 +283,7 @@ extension AppStore {
                     surfaces.append(surface)
                 }
                 runs[id, default: RunState()].a2uiSurfaces = surfaces
+                enqueueTranscriptUpdate(update, id: id)
             }
             return true
         case "a2a_team_updated":
@@ -310,6 +311,7 @@ extension AppStore {
     func dismissA2UISurface(_ surfaceID: String, conversationID: UUID? = nil) {
         guard let id = conversationID ?? state.selectedConversationID else { return }
         runs[id]?.a2uiSurfaces.removeAll { $0.surfaceID == surfaceID }
+        removeA2UISurfaceFromTranscript(surfaceID, id: id)
     }
 
     func sendA2UIAction(
@@ -317,24 +319,56 @@ extension AppStore {
         name: String,
         sourceComponentID: String,
         context: [String: Any],
-        dataModel: Any?
+        dataModel: Any?,
+        conversationID: UUID? = nil
     ) {
-        guard let id = state.selectedConversationID,
-              let session = task(id)?.sessionID,
-              let client = clients[id] else { return }
-        var params: [String: Any] = [
-            "sessionId": session,
-            "surfaceId": surfaceID,
-            "name": name,
-            "sourceComponentId": sourceComponentID,
-            "context": context,
-        ]
-        if let dataModel { params["dataModel"] = dataModel }
-        Task { [weak self] in
+        guard let id = conversationID ?? state.selectedConversationID,
+              let conversation = task(id),
+              let project = state.projects.first(where: { $0.id == conversation.projectID }) else { return }
+        if runs[id]?.isRunning == true {
+            banner = "Wait for the current turn to finish before triggering another card action."
+            return
+        }
+        banner = nil
+        let operationID = beginOperation(id, phase: "Connecting")
+        operations[id] = Task { [weak self] in
+            guard let self else { return }
+            defer { self.finishOperation(id, operationID: operationID) }
             do {
-                _ = try await client.request("_x.ai/a2ui/action", params: params, timeout: 120)
+                let client = try await self.connect(id: id, project: project, operationID: operationID)
+                try self.checkOperation(id, operationID: operationID)
+                guard let session = self.task(id)?.sessionID else {
+                    throw DesktopError.message("The harness did not return a session ID.")
+                }
+                self.runs[id]?.phase = "Working"
+                var params: [String: Any] = [
+                    "sessionId": session,
+                    "surfaceId": surfaceID,
+                    "name": name,
+                    "sourceComponentId": sourceComponentID,
+                    "context": context,
+                ]
+                if let dataModel { params["dataModel"] = dataModel }
+                let result = try await client.request("_x.ai/a2ui/action", params: params, timeout: nil)
+                try self.checkOperation(id, operationID: operationID)
+                self.flushTranscript(id)
+                let stopped = self.cancellationRequested.contains(id) || result["stopReason"] as? String == "cancelled"
+                self.runs[id]?.phase = stopped ? "Stopped" : "Ready"
+                self.runs[id]?.isRunning = false
+                if let i = self.state.conversations.firstIndex(where: { $0.id == id }) {
+                    self.state.conversations[i].updatedAt = Date()
+                }
+                if self.state.selectedConversationID != id { self.unreadConversationIDs.insert(id) }
+                self.save()
+                await self.refreshWorkspace()
             } catch {
-                self?.featureError = "A2UI action failed: \(error.localizedDescription)"
+                guard self.operationIDs[id] == operationID else { return }
+                let stopped = error is CancellationError || self.cancellationRequested.contains(id)
+                self.runs[id]?.phase = stopped ? "Stopped" : "Needs attention"
+                if !stopped {
+                    self.banner = "A2UI action failed: \(error.localizedDescription)"
+                    self.discardConnection(id)
+                }
             }
         }
     }

@@ -56,6 +56,10 @@ final class TranscriptListView: NSView {
     var copyReply: ((Message) -> Void)?
     /// Sets a reply's thumbs verdict: `1`, `-1`, or `nil` to take it back.
     var rateReply: ((Message, Int?) -> Void)?
+    /// Sends an A2UI surface action back to the harness.
+    var onA2UIAction: ((_ surfaceID: String, _ name: String, _ sourceComponentID: String, _ context: [String: Any], _ dataModel: Any?) -> Void)?
+    /// Dismisses an inline A2UI surface card from the transcript.
+    var onDismissA2UI: ((_ surfaceID: String) -> Void)?
     /// How much of the list's top is covered by something over it, below the window's title bar: the find bar.
     var coveredTop: CGFloat = 0
 
@@ -339,7 +343,7 @@ final class TranscriptListView: NSView {
         guard a.kind == b.kind, a.status == b.status, a.toolID == b.toolID, a.createdAt == b.createdAt,
               a.text.utf8.count == b.text.utf8.count, (a.detail?.utf8.count ?? -1) == (b.detail?.utf8.count ?? -1),
               (a.attachments?.count ?? -1) == (b.attachments?.count ?? -1), a.remoteFrom == b.remoteFrom,
-              a.rating == b.rating else { return false }
+              a.rating == b.rating, a.a2uiSurface == b.a2uiSurface else { return false }
         guard a.text == b.text, a.detail == b.detail else { return false }
         if let left = a.attachments, let right = b.attachments {
             for index in left.indices where left[index].id != right[index].id { return false }
@@ -814,6 +818,12 @@ struct TranscriptList: NSViewRepresentable {
         view.openImage = store.openImageAction
         view.copyReply = { [weak store] message in store?.copyReplyMarkdown(message) }
         view.rateReply = { [weak store] message, rating in store?.rateReply(message, rating: rating) }
+        view.onA2UIAction = { [weak store] sid, name, compID, ctx, dm in
+            store?.sendA2UIAction(surfaceID: sid, name: name, sourceComponentID: compID, context: ctx, dataModel: dm)
+        }
+        view.onDismissA2UI = { [weak store] sid in
+            store?.dismissA2UISurface(sid)
+        }
         view.coveredTop = coveredTop
         // What the store knows to be unchanged since the list last looked is not compared again.
         let shown = context.coordinator.shown

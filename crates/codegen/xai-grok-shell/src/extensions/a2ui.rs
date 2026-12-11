@@ -54,6 +54,13 @@ pub fn format_a2ui_action_prompt(req: &A2uiActionRequest) -> String {
 pub async fn handle_a2ui_action(agent: &MvpAgent, args: &acp::ExtRequest) -> ExtResult {
     let req: A2uiActionRequest = parse_params(args)?;
     let sid: acp::SessionId = req.session_id.clone().into();
+    if let Some(ref data_model) = req.data_model
+        && let Some(handle) = agent.get_session_handle(&sid)
+    {
+        handle
+            .sync_a2ui_data_model(req.surface_id.clone(), data_model.clone())
+            .await;
+    }
     let prompt_text = format_a2ui_action_prompt(&req);
     let prompt_req = acp::PromptRequest::new(sid, vec![acp::ContentBlock::from(prompt_text)]);
     let resp = agent.prompt(prompt_req).await?;
@@ -81,4 +88,39 @@ pub async fn handle_a2a_status(agent: &MvpAgent, _args: &acp::ExtRequest) -> Ext
             "role": a.role,
         })).collect::<Vec<_>>(),
     })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn action_request_deserializes_camel_case_and_formats_prompt() {
+        let raw = json!({
+            "sessionId": "sess-1",
+            "surfaceId": "deploy_card",
+            "name": "deploy",
+            "sourceComponentId": "go_btn",
+            "context": { "env": "prod" },
+            "dataModel": { "env": "prod", "confirm": true }
+        });
+        let req: A2uiActionRequest = serde_json::from_value(raw).expect("deserialize action");
+        assert_eq!(req.session_id, "sess-1");
+        assert_eq!(req.surface_id, "deploy_card");
+        assert_eq!(req.name, "deploy");
+        assert_eq!(req.source_component_id, "go_btn");
+        assert_eq!(req.context.get("env"), Some(&json!("prod")));
+        assert_eq!(
+            req.data_model.as_ref().and_then(|v| v.get("confirm")),
+            Some(&json!(true))
+        );
+
+        let prompt = format_a2ui_action_prompt(&req);
+        assert!(prompt.contains("[A2UI Action]"));
+        assert!(prompt.contains("`deploy`"));
+        assert!(prompt.contains("`deploy_card`"));
+        assert!(prompt.contains("`go_btn`"));
+        assert!(prompt.contains("\"dataModel\""));
+        assert!(prompt.contains("\"prod\""));
+    }
 }
