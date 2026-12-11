@@ -92,6 +92,11 @@ struct ComposerView: View {
         if remoteDefault { return L10n.t("effort_default", "Default") }
         return store.modelOption(id)?.name ?? (id.isEmpty ? L10n.t("choose_model", "Choose model") : id)
     }
+    private var selectedModelBrand: ModelProviderBrand? {
+        if remoteDefault { return nil }
+        let id = store.run.modelID
+        return ModelProviderBrand.detect(modelID: id, name: store.modelOption(id)?.name ?? "")
+    }
     private var selectedModelWindow: Int? { store.modelOption(store.run.modelID)?.contextWindow }
     private var filteredModels: [ModelOption] {
         store.run.models.filter { modelSearch.isEmpty || $0.name.localizedCaseInsensitiveContains(modelSearch) || $0.id.localizedCaseInsensitiveContains(modelSearch) }
@@ -299,7 +304,9 @@ struct ComposerView: View {
             showModels.toggle()
             if store.run.models.isEmpty { Task { await store.prepareSessionOptions() } }
         } label: {
-            ComposerControlLabel(title: selectedModelName, symbol: "cpu")
+            ComposerControlLabel(title: selectedModelName) {
+                ModelProviderIcon(brand: selectedModelBrand, size: 14)
+            }
         }.buttonStyle(ComposerControlStyle(filled: true)).disabled(optionsDisabled || store.project == nil || remoteNotStarted)
             .help(remoteNotStarted ? remoteModelsHelp : "Model: \(selectedModelName)").accessibilityLabel("Model: \(selectedModelName)")
             .popover(isPresented: $showModels, arrowEdge: .top) { modelPopover }
@@ -318,9 +325,11 @@ struct ComposerView: View {
             .popover(isPresented: $showCompactOptions, arrowEdge: .top) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(L10n.t("conversation_settings", "Conversation settings")).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.muted).padding(12)
-                    compactOptionRow(L10n.t("model", "Model"), value: selectedModelName, symbol: "cpu", panel: .models)
-                        .disabled(optionsDisabled || remoteNotStarted)
-                    compactOptionRow(L10n.t("thinking", "Thinking"), value: reasoningName, symbol: "brain", panel: .reasoning)
+                    compactOptionRow(L10n.t("model", "Model"), value: selectedModelName, panel: .models) {
+                        ModelProviderIcon(brand: selectedModelBrand, size: 15)
+                    }
+                    .disabled(optionsDisabled || remoteNotStarted)
+                    compactOptionRow(L10n.t("thinking", "Thinking"), value: reasoningName, panel: .reasoning)
                         .disabled(optionsDisabled || store.run.reasoningOptions.isEmpty)
                     Divider().padding(.vertical, 5)
                     ComposerPermissionMenu(current: features.permissionMode, autoAvailable: features.autoModeAvailable, showsHeader: true) { mode in
@@ -344,13 +353,29 @@ struct ComposerView: View {
             }
     }
 
-    private func compactOptionRow(_ title: String, value: String, symbol: String, panel: FeaturePanel) -> some View {
+    private func compactOptionRow<Leading: View>(_ title: String, value: String, panel: FeaturePanel, @ViewBuilder leading: () -> Leading) -> some View {
         Button {
             showCompactOptions = false
             DispatchQueue.main.async { store.featurePanel = panel }
         } label: {
             HStack(spacing: 11) {
-                Image(systemName: symbol).foregroundStyle(Theme.muted).frame(width: 19)
+                leading().frame(width: 19)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title).font(.system(size: 14, weight: .medium))
+                    Text(value).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").font(.system(size: 10)).foregroundStyle(Theme.muted)
+            }
+        }.buttonStyle(PopoverRowStyle())
+    }
+
+    private func compactOptionRow(_ title: String, value: String, panel: FeaturePanel) -> some View {
+        Button {
+            showCompactOptions = false
+            DispatchQueue.main.async { store.featurePanel = panel }
+        } label: {
+            HStack(spacing: 11) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title).font(.system(size: 14, weight: .medium))
                     Text(value).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1)
@@ -385,6 +410,8 @@ struct ComposerView: View {
                             showModels = false
                         } label: {
                             HStack(spacing: 12) {
+                                ModelProviderIcon(brand: ModelProviderBrand.detect(model), size: 16)
+                                    .frame(width: 20)
                                 VStack(alignment: .leading, spacing: 5) {
                                     Text(model.name).font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.ink)
                                     Text(model.id).font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.middle)
@@ -404,7 +431,7 @@ struct ComposerView: View {
 
     private var reasoningPicker: some View {
         Button { showReasoning.toggle() } label: {
-            ComposerControlLabel(title: reasoningName, symbol: "brain")
+            ComposerControlLabel(title: reasoningName)
         }.buttonStyle(ComposerControlStyle()).fixedSize(horizontal: true, vertical: false)
             .disabled(optionsDisabled || store.run.reasoningOptions.isEmpty)
             .help(remoteNotStarted ? remoteModelsHelp
