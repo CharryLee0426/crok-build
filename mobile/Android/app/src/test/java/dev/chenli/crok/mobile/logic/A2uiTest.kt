@@ -69,4 +69,55 @@ class A2uiTest {
         assertFalse(A2uiPointer.isSafeUrl("javascript:alert(1)"))
         assertFalse(A2uiPointer.isSafeUrl("data:text/html,<script>alert(1)</script>"))
     }
+
+    @Test
+    fun normalizesV08WrappedComponentsAndFunctions() {
+        val raw = """
+            {
+              "surfaceId": "v08-card",
+              "root": "main_col",
+              "title": "Release Status",
+              "components": [
+                {
+                  "id": "main_col",
+                  "component": { "Column": { "children": { "explicitList": ["hdr", "list"] } } }
+                },
+                {
+                  "id": "hdr",
+                  "component": { "Text": { "text": { "literalString": "v0.8 Ready" }, "usageHint": "h2" } }
+                },
+                {
+                  "id": "list",
+                  "component": { "List": { "children": { "template": { "componentId": "row", "dataBinding": "/items" } } } }
+                },
+                {
+                  "id": "bad",
+                  "component": "Surface"
+                }
+              ],
+              "dataModel": { "count": 25 }
+            }
+        """.trimIndent()
+        val snap = A2uiParser.parseSnapshot(raw)!!
+        assertEquals("main_col", snap.rootId)
+        assertEquals(3, snap.components.size)
+        assertFalse(snap.components.containsKey("bad"))
+        assertEquals("v0.8 Ready", A2uiPointer.resolveString(snap.components["hdr"]?.prop("text"), snap.dataModel))
+        assertEquals("h2", snap.components["hdr"]?.prop("variant")?.toString()?.trim('"'))
+        val tpl = snap.components["list"]?.prop("children") as? kotlinx.serialization.json.JsonObject
+        assertEquals("/items", tpl?.get("path")?.toString()?.trim('"'))
+
+        val equalExpr = buildJsonObject {
+            put("@call", JsonPrimitive("equal"))
+            put(
+                "args",
+                buildJsonObject {
+                    put("a", buildJsonObject { put("@path", JsonPrimitive("/count")) })
+                    put("b", JsonPrimitive(25))
+                },
+            )
+        }
+        assertTrue(A2uiPointer.resolveBool(equalExpr, snap.dataModel))
+    }
 }
+

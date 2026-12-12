@@ -465,4 +465,186 @@ final class A2UITests: XCTestCase {
         XCTAssertEqual(store.importBuffers[conv.id]?.first?.kind, .a2ui)
         XCTAssertEqual(store.importBuffers[conv.id]?.first?.a2uiSurface?.surfaceID, "replayed_card")
     }
+
+    // MARK: - Native macOS Desktop E2E Screenshots (`CROK_DESKTOP_SNAPSHOT_DIR`)
+
+    private func captureDesktopView<V: View>(
+        _ view: V,
+        size: CGSize,
+        appearance: NSAppearance.Name,
+        to url: URL
+    ) async throws {
+        let host = NSHostingView(rootView: view.background(Theme.canvas))
+        host.frame = CGRect(origin: .zero, size: size)
+        let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: appearance)
+        window.contentView = host
+        defer { window.contentView = nil }
+
+        host.layoutSubtreeIfNeeded()
+        if let warmup = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+            host.cacheDisplay(in: host.bounds, to: warmup)
+        }
+        try await Task.sleep(nanoseconds: 700_000_000)
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(nanoseconds: 250_000_000)
+        host.layoutSubtreeIfNeeded()
+
+        guard let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds) else {
+            throw XCTSkip("No bitmap representation available")
+        }
+        host.cacheDisplay(in: host.bounds, to: bitmap)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: url)
+    }
+
+    func testRenderA2UIDesktopE2ESnapshots() async throws {
+        guard let outputDir = ProcessInfo.processInfo.environment["CROK_DESKTOP_SNAPSHOT_DIR"], !outputDir.isEmpty else {
+            throw XCTSkip("Set CROK_DESKTOP_SNAPSHOT_DIR to capture macOS Desktop A2UI screenshots")
+        }
+        let fixtureURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/mock-grok.py")
+        guard FileManager.default.isExecutableFile(atPath: fixtureURL.path) else {
+            throw XCTSkip("Requires executable mock-grok.py fixture")
+        }
+
+        let outURL = URL(fileURLWithPath: outputDir, isDirectory: true)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("a2ui-snap-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let defaultsName = "GrokDesktopTests.A2UISnap.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: defaultsName)!
+        let store = AppStore(stateFile: directory.appendingPathComponent("state.json"), defaults: defaults, binaryPath: fixtureURL.path)
+        defer {
+            store.shutdown()
+            defaults.removePersistentDomain(forName: defaultsName)
+            try? FileManager.default.removeItem(at: directory)
+        }
+
+        let project = Project(path: directory.path)
+        store.state = DesktopState(projects: [project], conversations: [], selectedProjectID: project.id, selectedConversationID: nil)
+
+        // 1. Live mock-grok.py ACP zero-config turn -> inline A2UI card in real ConversationView!
+        store.send(displayText: "Show me an interactive deployment card to choose the release environment.", promptText: "fixture:a2ui")
+        try await eventually {
+            guard let messages = store.conversation?.messages else { return false }
+            return !store.run.isRunning && messages.contains { $0.kind == .a2ui && $0.a2uiSurface?.surfaceID == "fixture_deploy_card" }
+        }
+        let convID = try XCTUnwrap(store.state.selectedConversationID)
+        let size = CGSize(width: 960, height: 820)
+        try await captureDesktopView(
+            ConversationView().desktopEnvironment(store).frame(width: size.width, height: size.height),
+            size: size,
+            appearance: .darkAqua,
+            to: outURL.appendingPathComponent("desktop-a2ui-1-initial-dark.png")
+        )
+
+        // 2. Simulate reconnect + live _x.ai/a2ui/action round-trip updating card in place!
+        store.discardConnection(convID)
+        store.sendA2UIAction(
+            surfaceID: "fixture_deploy_card",
+            name: "deploy",
+            sourceComponentID: "go",
+            context: ["env": "prod"],
+            dataModel: ["env": "prod"],
+            conversationID: convID
+        )
+        try await eventually {
+            guard !store.run.isRunning,
+                  let card = store.conversation?.messages.first(where: { $0.kind == .a2ui && $0.toolID == "a2ui:fixture_deploy_card" })?.a2uiSurface else { return false }
+            return A2UIPointer.resolve(card.dataModel, pointer: "/confirmed") == .bool(true)
+        }
+        try await captureDesktopView(
+            ConversationView().desktopEnvironment(store).frame(width: size.width, height: size.height),
+            size: size,
+            appearance: .darkAqua,
+            to: outURL.appendingPathComponent("desktop-a2ui-2-action-updated-dark.png")
+        )
+
+        // 3. Rich v0.8/v0.9 + v1.0 multi-widget card + compact closed banner in Light & Dark modes!
+        let richEnvelopes: [[String: Any]] = [
+            [
+                "surfaceUpdate": [
+                    "surfaceId": "release_readiness_card",
+                    "components": [
+                        ["id": "root_col", "component": ["Column": ["children": ["explicitList": ["hero", "subtitle", "tabs_panel", "actions_row"]]]]],
+                        ["id": "hero", "component": ["Text": ["text": ["literalString": "Crok Desktop **v2.2.2** — Zero-Config A2UI"], "usageHint": "h2"]]],
+                        ["id": "subtitle", "component": ["Text": ["text": ["literalString": "Native SwiftUI card inline in macOS transcript (`v1.0` + `v0.8`/`v0.9`)."], "usageHint": "caption"]]],
+                        [
+                            "id": "tabs_panel",
+                            "component": "Tabs",
+                            "tabs": [
+                                ["title": "Rollout Settings", "child": "form_card"],
+                                ["title": "Verification Summary", "child": "summary_card"],
+                            ],
+                        ],
+                        ["id": "form_card", "component": "Card", "child": "form_col"],
+                        ["id": "form_col", "component": "Column", "children": ["channel_picker", "rollout_slider", "email_field", "notify_check"]],
+                        [
+                            "id": "channel_picker",
+                            "component": "ChoicePicker",
+                            "label": "Release Channel",
+                            "variant": "mutuallyExclusive",
+                            "options": [
+                                ["label": "Canary", "value": "canary"],
+                                ["label": "Staging", "value": "staging"],
+                                ["label": "Production", "value": "prod"],
+                            ],
+                            "value": ["@path": "/channel"],
+                        ],
+                        ["id": "rollout_slider", "component": "Slider", "label": "Traffic Percentage (%)", "min": 5, "max": 100, "step": 5, "value": ["@path": "/percent"]],
+                        ["id": "email_field", "component": "TextField", "label": "On-Call Approver Email", "placeholder": "oncall@x.ai", "value": ["@path": "/approver"]],
+                        ["id": "notify_check", "component": "CheckBox", "label": "Post release summary to #releases automatically", "value": ["@path": "/announce"]],
+                        ["id": "summary_card", "component": "Card", "child": "summary_text"],
+                        ["id": "summary_text", "component": "Text", "text": "All Rust, macOS, iOS, Android, and WebUI A2UI tests passed."],
+                        ["id": "actions_row", "component": "Row", "justify": "end", "children": ["docs_btn", "ship_btn"]],
+                        ["id": "docs_btn", "component": "Button", "label": "Open Changelog", "variant": "secondary", "action": ["functionCall": ["call": "openUrl", "args": ["url": "https://a2ui.org/specification/v1_0/"]]]],
+                        ["id": "ship_btn", "component": "Button", "label": "Approve & Ship", "variant": "primary", "action": ["event": ["name": "ship_release"]]],
+                    ],
+                ],
+            ],
+            [
+                "dataModelUpdate": [
+                    "surfaceId": "release_readiness_card",
+                    "path": "/",
+                    "contents": [
+                        ["key": "channel", "valueString": "prod"],
+                        ["key": "percent", "valueNumber": 25],
+                        ["key": "approver", "valueString": "oncall@x.ai"],
+                        ["key": "announce", "valueBoolean": true],
+                    ],
+                ],
+            ],
+            ["beginRendering": ["surfaceId": "release_readiness_card", "root": "root_col", "title": "Release Readiness & Rollout"]],
+        ]
+        let richSnap = try XCTUnwrap(A2UIMaterializer.materialize(richEnvelopes).first)
+        let closedSnap = A2UISurfaceSnapshot(surfaceID: "old_wizard", title: "Setup Wizard", deleted: true)
+        let richConv = Conversation(
+            projectID: project.id,
+            title: "Release Readiness",
+            sessionID: "sess-rich-snap",
+            messages: [
+                Message(kind: .user, text: "Build an interactive release readiness card with rollout controls."),
+                Message(kind: .a2ui, text: "Setup Wizard", toolID: "a2ui:old_wizard", status: "deleted", a2uiSurface: closedSnap),
+                Message(kind: .a2ui, text: "Release Readiness & Rollout", toolID: "a2ui:release_readiness_card", status: "active", a2uiSurface: richSnap),
+            ]
+        )
+        store.state.conversations.append(richConv)
+        store.state.selectedConversationID = richConv.id
+        let tallSize = CGSize(width: 960, height: 960)
+        try await captureDesktopView(
+            ConversationView().desktopEnvironment(store).frame(width: tallSize.width, height: tallSize.height),
+            size: tallSize,
+            appearance: .aqua,
+            to: outURL.appendingPathComponent("desktop-a2ui-3-rich-light.png")
+        )
+        try await captureDesktopView(
+            ConversationView().desktopEnvironment(store).frame(width: tallSize.width, height: tallSize.height),
+            size: tallSize,
+            appearance: .darkAqua,
+            to: outURL.appendingPathComponent("desktop-a2ui-4-rich-dark.png")
+        )
+    }
 }
+

@@ -1,0 +1,139 @@
+name: A2UI Cross-Platform E2E & Screenshots
+
+on:
+  push:
+    branches: [charlie/dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: a2ui-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  desktop-a2ui-e2e:
+    name: Desktop (macOS) A2UI E2E
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Select Xcode 26
+        run: .github/scripts/select-xcode.sh 26
+
+      - name: Run Crok Desktop A2UI unit, component, E2E & snapshot tests
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/desktop-a2ui"
+          CROK_DESKTOP_SNAPSHOT_DIR="$RUNNER_TEMP/desktop-a2ui" \
+            swift test --package-path desktop/macOS --filter A2UITests 2>&1 \
+            | tee "$RUNNER_TEMP/desktop-a2ui/desktop-a2ui-test.log"
+          ls -la "$RUNNER_TEMP/desktop-a2ui"
+
+      - name: Upload macOS Desktop A2UI screenshots & test log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-a2ui-screenshots
+          path: ${{ runner.temp }}/desktop-a2ui
+          if-no-files-found: warn
+
+  ios-a2ui-e2e:
+    name: iOS Simulator A2UI E2E
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Select Xcode 26
+        run: .github/scripts/select-xcode.sh
+
+      - name: Run Crok iOS A2UI unit & Simulator UI E2E tests
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/ios-a2ui"
+          SIM_UDID="$(python3 - <<'PY'
+          import json, subprocess
+          data = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"]))
+          candidates = []
+          for runtime, devs in sorted(data.get("devices", {}).items()):
+              if "iOS" not in runtime:
+                  continue
+              for d in devs:
+                  if d.get("isAvailable") and "iPhone" in d.get("name", ""):
+                      candidates.append((runtime, d["name"], d["udid"]))
+          if not candidates:
+              raise SystemExit("No available iPhone simulator found")
+          print(candidates[-1][2])
+          PY
+          )"
+          echo "Using iOS Simulator UDID: $SIM_UDID"
+          xcrun simctl boot "$SIM_UDID" || true
+          xcrun simctl bootstatus "$SIM_UDID" -b
+          TEST_RUNNER_CROK_SCREENSHOT_DIR="$RUNNER_TEMP/ios-a2ui" \
+            xcodebuild test \
+              -project mobile/iOS/Crok.xcodeproj \
+              -scheme Crok \
+              -configuration Debug \
+              -destination "platform=iOS Simulator,id=$SIM_UDID" \
+              -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+              -onlyUsePackageVersionsFromResolvedFile \
+              ARCHS=arm64 \
+              ONLY_ACTIVE_ARCH=YES \
+              -only-testing:CrokTests/A2UITests \
+              -only-testing:CrokUITests/A2UIUITests \
+              CODE_SIGNING_ALLOWED=NO 2>&1 \
+              | tee "$RUNNER_TEMP/ios-a2ui/ios-a2ui-test.log"
+          ls -la "$RUNNER_TEMP/ios-a2ui"
+
+      - name: Upload iOS Simulator A2UI screenshots & test log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-a2ui-screenshots
+          path: ${{ runner.temp }}/ios-a2ui
+          if-no-files-found: warn
+
+  android-a2ui-e2e:
+    name: Android Compose A2UI E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: mobile/Android
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
+
+      - name: Run Crok Android A2UI unit tests & Roborazzi Compose E2E screenshots
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/android-a2ui"
+          ./gradlew :app:testDebugUnitTest --tests '*A2uiTest*' 2>&1 \
+            | tee "$RUNNER_TEMP/android-a2ui/android-a2ui-unit.log"
+          ./gradlew :app:recordRoborazziDebug --tests '*A2uiScreenshotTest*' 2>&1 \
+            | tee "$RUNNER_TEMP/android-a2ui/android-a2ui-e2e.log"
+          cp app/build/outputs/roborazzi/android-a2ui-*.png "$RUNNER_TEMP/android-a2ui/" || true
+          ls -la "$RUNNER_TEMP/android-a2ui"
+
+      - name: Upload Android Compose A2UI screenshots & test logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-a2ui-screenshots
+          path: ${{ runner.temp }}/android-a2ui
+          if-no-files-found: warn
