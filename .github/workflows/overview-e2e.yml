@@ -83,3 +83,20 @@ jobs:
         if: failure()
         run: |
           grep -E "error: |failed \(|Test Case .* failed" "$RUNNER_TEMP/desktop-suite.log" | head -200 || true
+
+  # Temporary: the same tests on the commit before the Overview card, to tell its failures from older ones.
+  baseline:
+    name: Baseline before the Overview card
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 208dbae2af5b90423722692545c2bb006f198fa6
+          persist-credentials: false
+
+      - name: Select Xcode 26
+        run: .github/scripts/select-xcode.sh 26
+
+      - name: Run GlassBackdropTests and ImageViewingTests
+        run: swift test --package-path desktop/macOS --filter 'GlassBackdropTests|ImageViewingTests'

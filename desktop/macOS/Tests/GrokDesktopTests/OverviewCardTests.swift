@@ -330,7 +330,8 @@ final class OverviewCardTests: XCTestCase {
         // The card read the task's cost on its own when it appeared.
         try await eventually(window) { store.features.overview.cost(for: task.id) != nil }
         let screen = try await eventuallyRead(window) { $0.contains("$0.42") }
-        for text in ["Overview", "charlie/dev", "Session cost", "Estimated", "$0.4213", "Review", "+15", "Pull Requests", "#38",
+        // The caption's small monospaced `$0.4213` is the one figure recognition misreads (as `$8.4213`).
+        for text in ["Overview", "charlie/dev", "Session cost", "Estimated", ".4213", "Review", "+15", "Pull Requests", "#38",
                      "Float the overview card", "Current", "Subagents", "Inspect the fixtures", "Running", "Audit the tests", "Completed"] {
             XCTAssertTrue(screen.contains(text), "the card lacks \(text); it reads:\n\(screen.text)")
         }
@@ -396,10 +397,14 @@ final class OverviewCardTests: XCTestCase {
 
     func testTheCardStaysAwayWithoutAProjectOrInMinimalMode() async throws {
         let store = makeStore()
+        // A new store adopts the Git repository it runs in as its project; this one has none.
+        store.state = DesktopState()
+        XCTAssertNil(store.project)
         let window = render(OverviewCardHost(availableHeight: 800).desktopEnvironment(store), size: CGSize(width: 420, height: 800))
         defer { close(window) }
         try await settle(window)
-        XCTAssertTrue(try ScreenText(window).lines.isEmpty, "no project, no card")
+        let blank = try ScreenText(window)
+        XCTAssertTrue(blank.lines.isEmpty, "no project, no card; the window reads:\n\(blank.text)")
 
         openTask(in: store)
         let empty = try await eventuallyRead(window) { $0.contains("Session cost") }
@@ -457,6 +462,7 @@ final class OverviewCardTests: XCTestCase {
 
         // 1. A turn spawns a subagent and keeps working: the card lists it as running, beside the
         //    transcript rather than over it.
+        try await readyToSend(window, store)
         store.send(displayText: "fixture:subagents fixture:wait")
         try await eventually(window, timeout: 15) { store.run.isRunning && store.run.subagents.contains { $0.status == "running" } }
         let id = try XCTUnwrap(store.state.selectedConversationID)
@@ -481,12 +487,14 @@ final class OverviewCardTests: XCTestCase {
         XCTAssertNil(overview.cost(for: id))
 
         // 3. A billed turn: the card reads the session's cost from the harness as the turn ends.
+        try await readyToSend(window, store)
         store.send(displayText: "fixture:subagents fixture:cost")
         try await eventually(window, timeout: 15) { overview.cost(for: id)?.ticks == 123_400_000 }
         try await eventuallyRead(window, in: band) { $0.contains("$0.01") && $0.contains("67% cached") }
         XCTAssertEqual(overview.cost(for: id)?.precise, "$0.0123")
 
         // 4. The next turn adds to the session's total.
+        try await readyToSend(window, store)
         store.send(displayText: "Once more, fixture:cost")
         try await eventually(window, timeout: 15) { overview.cost(for: id)?.ticks == 246_800_000 }
         let billed = try await eventuallyRead(window, in: band) { $0.contains("$0.02") }
@@ -544,6 +552,12 @@ final class OverviewCardTests: XCTestCase {
             try await Task.sleep(nanoseconds: 50_000_000)
             window.contentView?.layoutSubtreeIfNeeded()
         }
+    }
+
+    /// Waits until a prompt would be taken: the store drops one sent while the task's options are
+    /// still being prepared, as the composer's send button is disabled then.
+    private func readyToSend(_ window: NSWindow, _ store: AppStore, file: StaticString = #filePath, line: UInt = #line) async throws {
+        try await eventually(window, timeout: 20, file: file, line: line) { !store.run.isConfiguring && !store.run.isRunning }
     }
 
     /// Waits for `condition`, letting the window update meanwhile; false if it never held.
