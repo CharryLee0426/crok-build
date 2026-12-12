@@ -493,6 +493,27 @@ struct OverviewCardHost: View {
     /// The band of the conversation the open card takes, its margins included: the transcript's
     /// column keeps out of it where there is room (`TranscriptMetrics.column`).
     static var reservedWidth: CGFloat { OverviewCard.width + edgeInset * 2 }
+    /// The find bar runs along the top of the conversation; the card waits below it.
+    static let findBarClearance: CGFloat = 52
+
+    /// How far below the conversation's top the card starts.
+    static func top(findBarPresented: Bool) -> CGFloat { edgeInset + (findBarPresented ? findBarClearance : 0) }
+
+    /// What the card covers of the transcript beneath it, so its rows keep clear: the open card's
+    /// band down the right side, or, folded, a strip along the top where the rows rest when scrolled
+    /// to the beginning. `findBar` is the find bar's height while it shows; it covers the top too.
+    static func transcriptCover(mode: OverviewCardMode, findBar: CGFloat?) -> (top: CGFloat, trailing: CGFloat) {
+        let findCover = findBar ?? 0
+        switch mode {
+        case .expanded:
+            return (findCover, reservedWidth)
+        case .collapsed:
+            let clear = top(findBarPresented: findBar != nil) + OverviewSummaryPill.height + 8
+            return (max(findCover, clear - TranscriptMetrics.topPadding), 0)
+        case .hidden:
+            return (findCover, 0)
+        }
+    }
 
     /// How the card shows: as chosen, but hidden while there is no project or the window is in minimal mode.
     static func mode(for store: AppStore) -> OverviewCardMode {
@@ -506,8 +527,7 @@ struct OverviewCardHost: View {
         let visible = mode.isVisible
         let id = store.state.selectedConversationID
         let content = OverviewCardContent(store: store, sessions: sessions, meters: meters, overview: overview)
-        // The find bar runs along the top of the conversation; the card waits below it.
-        let top = Self.edgeInset + (tools.findPresented ? 52 : 0)
+        let top = Self.top(findBarPresented: tools.findPresented)
         ZStack(alignment: .topTrailing) {
             switch mode {
             case .expanded:
@@ -963,6 +983,8 @@ struct OverviewSummaryPill: View, Equatable {
     /// Not observed: the pill only tells the store what was chosen.
     let store: AppStore
 
+    static let height: CGFloat = 30
+
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.items == rhs.items }
 
     var body: some View {
@@ -987,7 +1009,7 @@ struct OverviewSummaryPill: View, Equatable {
                     .foregroundStyle(Theme.muted.opacity(0.75))
             }
             .padding(.horizontal, 12)
-            .frame(height: 30)
+            .frame(height: Self.height)
             .fixedSize()
             .glassSurface(in: Capsule(), interactive: true)
             .contentShape(Capsule())

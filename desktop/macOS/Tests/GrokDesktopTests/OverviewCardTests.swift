@@ -318,6 +318,27 @@ final class OverviewCardTests: XCTestCase {
         XCTAssertEqual(narrow.width, TranscriptMetrics.column(in: 760).width)
     }
 
+    func testTheTranscriptKeepsClearOfTheCardInEachMode() {
+        func cover(_ mode: OverviewCardMode, findBar: CGFloat? = nil) -> [CGFloat] {
+            let cover = OverviewCardHost.transcriptCover(mode: mode, findBar: findBar)
+            return [cover.top, cover.trailing]
+        }
+        XCTAssertEqual(cover(.hidden), [0, 0])
+        XCTAssertEqual(cover(.hidden, findBar: 62), [62, 0], "the find bar covers the top as before")
+        XCTAssertEqual(cover(.expanded), [0, OverviewCardHost.reservedWidth], "open, the card takes the right side")
+        XCTAssertEqual(cover(.expanded, findBar: 62), [62, OverviewCardHost.reservedWidth])
+
+        // Folded, the first rows rest 8 pt below the summary rather than under it.
+        let folded = cover(.collapsed)
+        XCTAssertEqual(folded[0] + TranscriptMetrics.topPadding, OverviewCardHost.edgeInset + OverviewSummaryPill.height + 8)
+        XCTAssertEqual(folded[1], 0, "folded, the transcript has its whole width")
+        // Below the find bar, the summary moves down with it.
+        let searching = cover(.collapsed, findBar: 62)
+        XCTAssertGreaterThanOrEqual(searching[0], 62)
+        XCTAssertEqual(searching[0] + TranscriptMetrics.topPadding,
+                       OverviewCardHost.top(findBarPresented: true) + OverviewSummaryPill.height + 8)
+    }
+
     // MARK: - Component: the card in a window
 
     func testTheCardShowsTheCostReviewPullRequestsAndSubagents() async throws {
@@ -509,10 +530,12 @@ final class OverviewCardTests: XCTestCase {
         overview.collapseCard()
         XCTAssertEqual(content().summary(pullRequests: []).first, OverviewSummaryItem.cost("$0.02"))
         let top = CGRect(x: band.minX, y: 0, width: band.width, height: OverviewCardHost.edgeInset + 36)
-        try await eventuallyRead(window, in: top) { $0.contains("$0.02") && !$0.contains("Session cost") }
+        // The transcript, scrolled to its end, runs under the summary here; recognition may run the
+        // two together and lose the `$`, so the figure is matched by its digits.
+        try await eventuallyRead(window, in: top) { $0.contains("0.02") && !$0.contains("Session cost") }
         try writeSnapshot(window, named: "e2e-summary")
         overview.hideCard()
-        try await eventuallyRead(window, in: top) { !$0.contains("$0.02") }
+        try await eventuallyRead(window, in: top) { !$0.contains("0.02") }
         overview.toggleCard()
         try await eventuallyRead(window, in: band) { $0.contains("Session cost") && $0.contains("$0.02") }
 
