@@ -64,7 +64,8 @@ struct TranscriptView: View {
             // glass over them; the list keeps its rows clear of both when it rests at its top.
             TranscriptList(store: store, tools: tools, follow: follow, display: display,
                            revision: store.transcriptRevision(of: id), count: conversation?.messages.count ?? 0,
-                           scrollRequest: tools.scrollRequest, coveredTop: tools.findPresented ? findBarHeight : 0)
+                           scrollRequest: tools.scrollRequest, coveredTop: tools.findPresented ? findBarHeight : 0,
+                           coveredTrailing: OverviewCardHost.mode(for: store) == .expanded ? OverviewCardHost.reservedWidth : 0)
                 .ignoresSafeArea(.container, edges: .top)
             if tools.findPresented {
                 TranscriptFindBar().onGeometryChange(for: CGFloat.self) { $0.size.height } action: { findBarHeight = $0 }

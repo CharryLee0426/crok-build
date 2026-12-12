@@ -132,7 +132,8 @@ only while it is visible.
    panel open or not. It shows what the session has cost so far (from the
    harness's own ledger; click it for Session usage), the changes to **Review**
    (which opens Changes), the branch's pull requests, and the task's subagents,
-   running ones first. Its chevron folds it into a one-line summary (cost,
+   running ones first. The conversation moves left to make room for it when the
+   window is wide enough. Its chevron folds it into a one-line summary (cost,
    changes, pull request, subagents); click the summary to open it again. Hide
    or show it with the toolbar's Overview button or **⌥⌘O**; the choice is kept
    between launches.

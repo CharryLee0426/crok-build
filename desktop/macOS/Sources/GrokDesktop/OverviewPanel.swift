@@ -490,9 +490,16 @@ struct OverviewCardHost: View {
     static let composerRoom: CGFloat = 170
     static let minimumHeight: CGFloat = 160
     static let edgeInset: CGFloat = 12
+    /// The band of the conversation the open card takes, its margins included: the transcript's
+    /// column keeps out of it where there is room (`TranscriptMetrics.column`).
+    static var reservedWidth: CGFloat { OverviewCard.width + edgeInset * 2 }
 
-    /// Hidden as well while there is no project or the window is in minimal mode.
-    var mode: OverviewCardMode { store.project != nil && !store.minimalMode ? store.overviewCard : .hidden }
+    /// How the card shows: as chosen, but hidden while there is no project or the window is in minimal mode.
+    static func mode(for store: AppStore) -> OverviewCardMode {
+        store.project != nil && !store.minimalMode ? store.overviewCard : .hidden
+    }
+
+    var mode: OverviewCardMode { Self.mode(for: store) }
 
     var body: some View {
         let mode = self.mode

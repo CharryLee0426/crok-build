@@ -4,18 +4,24 @@ import XCTest
 @MainActor
 final class OverviewPanelTests: XCTestCase {
     private var directory: URL!
+    private var defaultsName: String!
+    /// Its own, so a side panel tab another test left in the standard defaults does not open here.
+    private var defaults: UserDefaults!
 
     override func setUpWithError() throws {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent("grok-overview-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defaultsName = "GrokDesktopTests.OverviewPanel.\(UUID().uuidString)"
+        defaults = UserDefaults(suiteName: defaultsName)
     }
 
     override func tearDownWithError() throws {
+        if let defaultsName { defaults?.removePersistentDomain(forName: defaultsName) }
         if let directory { try? FileManager.default.removeItem(at: directory) }
     }
 
     private func makeStore() -> (AppStore, Project) {
-        let store = AppStore(stateFile: directory.appendingPathComponent("state-\(UUID().uuidString).json"), binaryPath: "/usr/bin/false")
+        let store = AppStore(stateFile: directory.appendingPathComponent("state-\(UUID().uuidString).json"), defaults: defaults, binaryPath: "/usr/bin/false")
         let project = Project(path: directory.path)
         store.state = DesktopState(projects: [project], selectedProjectID: project.id)
         return (store, project)

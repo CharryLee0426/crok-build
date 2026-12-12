@@ -40,7 +40,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/overview"
           CROK_DESKTOP_SNAPSHOT_DIR="$RUNNER_TEMP/overview" \
             swift test --package-path desktop/macOS --skip-build \
-              --filter 'OverviewCardTests|OverviewPanelTests|SidePanelAndAttachmentTests|SidePanelSnapshotTests|L10nTests|HangRecorderTests' 2>&1 \
+              --filter 'OverviewCardTests|OverviewPanelTests|SidePanelAndAttachmentTests|SidePanelSnapshotTests|L10nTests|HangRecorderTests|TranscriptListTests|TranscriptLayoutTests|GlassBackdropTests' 2>&1 \
             | tee "$RUNNER_TEMP/overview/overview-test.log"
 
       - name: Print the screenshots

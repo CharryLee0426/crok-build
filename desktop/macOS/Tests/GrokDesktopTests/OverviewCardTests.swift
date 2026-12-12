@@ -1,4 +1,5 @@
 import AppKit
+import Vision
 import SwiftUI
 import XCTest
 @testable import GrokDesktop
@@ -7,7 +8,8 @@ import XCTest
 /// changes to review, the branch's pull requests, and the task's subagents.
 ///
 /// - Unit tests cover the cost ledger, the card's content and folded summary, and its saved mode.
-/// - Component tests render the card in a window and read it the way VoiceOver does.
+/// - Component tests render the card in a window, read it back with Vision's text recognition (as a
+///   person reads the screen), and click it with the mouse.
 /// - End-to-end tests drive a task through `mock-grok.py`'s ACP harness and watch the card follow it.
 ///
 /// Set `CROK_DESKTOP_SNAPSHOT_DIR` to also write screenshots of what the component and end-to-end tests see.
@@ -283,34 +285,65 @@ final class OverviewCardTests: XCTestCase {
         XCTAssertNil(overview.cost(for: fresh.id))
     }
 
+
+    // MARK: - Unit: the transcript beside the card
+
+    func testTheTranscriptMakesRoomForTheOpenCard() {
+        let reserved = OverviewCardHost.reservedWidth
+        XCTAssertEqual(reserved, OverviewCard.width + 2 * OverviewCardHost.edgeInset)
+
+        let alone = TranscriptMetrics.column(in: 1_100)
+        XCTAssertEqual(alone.x, 150)
+        XCTAssertEqual(alone.width, 800)
+
+        // Wide enough: the column moves left, as wide as ever, to end where the card's band begins.
+        let wide = TranscriptMetrics.column(in: 1_400, coveredTrailing: reserved)
+        XCTAssertEqual(wide.width, 800)
+        XCTAssertEqual(wide.x + wide.width, 1_400 - reserved)
+
+        // Wider still: in the middle, it already clears the card.
+        let wider = TranscriptMetrics.column(in: 1_800, coveredTrailing: reserved)
+        XCTAssertEqual(wider.x, 500)
+        XCTAssertEqual(wider.width, 800)
+
+        // A laptop's window: the column narrows beside the card.
+        let laptop = TranscriptMetrics.column(in: 900, coveredTrailing: reserved)
+        XCTAssertEqual(laptop.x, TranscriptMetrics.horizontalPadding)
+        XCTAssertEqual(laptop.x + laptop.width, 900 - reserved)
+        XCTAssertGreaterThanOrEqual(laptop.width, TranscriptMetrics.minimumBesideWidth)
+
+        // Too narrow for a readable column beside it: the column stays, and the card lies over it.
+        let narrow = TranscriptMetrics.column(in: 760, coveredTrailing: reserved)
+        XCTAssertEqual(narrow.x, TranscriptMetrics.column(in: 760).x)
+        XCTAssertEqual(narrow.width, TranscriptMetrics.column(in: 760).width)
+    }
+
     // MARK: - Component: the card in a window
 
     func testTheCardShowsTheCostReviewPullRequestsAndSubagents() async throws {
         let store = makeStore()
         let task = busyTask(in: store)
-        let window = render(OverviewCardHost(availableHeight: 1_000).desktopEnvironment(store), size: CGSize(width: 420, height: 1_000))
+        let size = CGSize(width: 420, height: 1_000)
+        let window = render(OverviewCardHost(availableHeight: size.height).desktopEnvironment(store), size: size)
         defer { close(window) }
 
         // The card read the task's cost on its own when it appeared.
         try await eventually(window) { store.features.overview.cost(for: task.id) != nil }
-        try await eventually(window) { AccessibilitySnapshot(window).contains("$0.42") }
-        let tree = AccessibilitySnapshot(window)
-        XCTAssertTrue(tree.identifiers.isSuperset(of: ["overview-card", "overview-cost", "overview-review", "overview-pull-requests", "overview-subagents"]),
-                      "found \(tree.identifiers.sorted())")
-        XCTAssertFalse(tree.identifiers.contains("overview-summary"))
-        for text in ["Overview", "charlie/dev", "Session cost", "Estimated", "Review", "+15", "−2", "Pull Requests", "#38",
-                     "Float the overview card", "Subagents", "Inspect the fixtures", "Audit the tests"] {
-            XCTAssertTrue(tree.contains(text), "the card lacks \(text)")
+        let screen = try await eventuallyRead(window) { $0.contains("$0.42") }
+        for text in ["Overview", "charlie/dev", "Session cost", "Estimated", "$0.4213", "Review", "+15", "Pull Requests", "#38",
+                     "Float the overview card", "Current", "Subagents", "Inspect the fixtures", "Running", "Audit the tests", "Completed"] {
+            XCTAssertTrue(screen.contains(text), "the card lacks \(text); it reads:\n\(screen.text)")
         }
         for removed in ["Files", "Terminal", "Side chat", "Browser", "Plugins"] {
-            XCTAssertFalse(tree.labels.contains(removed), "the card no longer links to \(removed)")
+            XCTAssertFalse(screen.contains(removed), "the card no longer links to \(removed)")
         }
-        // Running subagents are listed before finished ones.
-        let inspect = try XCTUnwrap(tree.texts.firstIndex { $0.contains("Inspect the fixtures") })
-        let audit = try XCTUnwrap(tree.texts.firstIndex { $0.contains("Audit the tests") })
-        XCTAssertLessThan(inspect, audit)
-
-        // The card keeps to the corner: as wide as designed, and below the toolbar's edge.
+        // Top to bottom: the cost, the review, the pull requests, then the subagents, running ones first.
+        let order = ["Session cost", "Review", "Pull Requests", "Subagents", "Inspect the fixtures", "Audit the tests"]
+            .compactMap { screen.line(containing: $0)?.frame.minY }
+        XCTAssertEqual(order.count, 6)
+        XCTAssertEqual(order, order.sorted(), "the sections are out of order")
+        // In the corner, and no wider than the card.
+        XCTAssertTrue(screen.lines.allSatisfy { $0.frame.minX >= size.width - OverviewCardHost.reservedWidth }, "the card strays from its corner")
         let card = NSHostingView(rootView: OverviewCard(content: OverviewCardContent(store: store, sessions: store.features.sessions,
                                                                                      meters: store.features.tokens, overview: store.features.overview),
                                                         store: store, maxHeight: 600).desktopEnvironment(store))
@@ -318,52 +351,47 @@ final class OverviewCardTests: XCTestCase {
         try writeSnapshot(window, named: "card-dark")
     }
 
-    func testTheCardFoldsHidesAndOpensFromItsHeader() async throws {
+    func testTheCardFoldsHidesAndOpensWithTheMouse() async throws {
         let store = makeStore()
         let task = busyTask(in: store)
         let overview = store.features.overview
         overview.noteCost(SessionCost(ticks: 4_213_000_000, modelCalls: 12), conversationID: task.id)
-        let window = render(OverviewCardHost(availableHeight: 900).desktopEnvironment(store), size: CGSize(width: 420, height: 900))
+        let size = CGSize(width: 420, height: 900)
+        let window = render(OverviewCardHost(availableHeight: size.height).desktopEnvironment(store), size: size)
         defer { close(window) }
-        try await eventually(window) { AccessibilitySnapshot(window).identifiers.contains("overview-card") }
+        try await eventuallyRead(window) { $0.contains("Session cost") }
 
-        // The header's chevron folds the card, as a person would press it.
-        let collapse = try XCTUnwrap(AccessibilitySnapshot(window).element(labeled: "Collapse overview"))
-        XCTAssertTrue(collapse.press(), "the collapse button takes a press")
-        try await eventually(window) { store.overviewCard == .collapsed }
-        try await eventually(window) {
-            let tree = AccessibilitySnapshot(window)
-            return tree.identifiers.contains("overview-summary") && !tree.identifiers.contains("overview-card")
-        }
-        let pill = try XCTUnwrap(AccessibilitySnapshot(window).element("overview-summary"))
-        XCTAssertEqual(pill.label, "Overview summary")
-        XCTAssertEqual(pill.value, "$0.42, +15 −2, #38, Subagents: 1 running of 2")
+        // The header's buttons, from the right: hide, fold, refresh (window coordinates, from the bottom).
+        let header = size.height - (OverviewCardHost.edgeInset + OverviewCard.headerHeight / 2)
+        let hide = CGPoint(x: size.width - OverviewCardHost.edgeInset - 7 - 11, y: header)
+        let fold = CGPoint(x: hide.x - 22 - 6, y: header)
+
+        // The chevron folds the card into a line under the toolbar: the cost first, then the rest.
+        try await click(window, at: fold) { store.overviewCard == .collapsed }
+        let folded = try await eventuallyRead(window) { !$0.contains("Session cost") && $0.contains("$0.42") }
+        XCTAssertTrue(folded.contains("+15"))
+        XCTAssertTrue(folded.contains("#38"))
+        XCTAssertTrue(folded.lines.allSatisfy { $0.frame.maxY <= OverviewCardHost.edgeInset + 34 }, "folded, it takes one line")
+        let summary = folded.lines.sorted { $0.frame.minX < $1.frame.minX }.map(\.text).joined(separator: " ")
+        let costAt = try XCTUnwrap(summary.range(of: "$0.42")), prAt = try XCTUnwrap(summary.range(of: "#38"))
+        XCTAssertLessThan(costAt.lowerBound, prAt.lowerBound, "the cost leads the summary: \(summary)")
+        let cost = try XCTUnwrap(folded.line(containing: "$0.42"))
         try writeSnapshot(window, named: "summary-dark")
 
-        // Folded, it takes a line under the toolbar rather than the card's corner.
-        let folded = NSHostingView(rootView: OverviewSummaryPill(items: [.cost("$0.42"), .pullRequest(number: 38, state: .open)], store: store)
-            .desktopEnvironment(store))
-        XCTAssertLessThan(folded.fittingSize.width, OverviewCard.width)
-        XCTAssertLessThanOrEqual(folded.fittingSize.height, 34)
-
-        // A press on the summary opens the card again.
-        XCTAssertTrue(pill.press())
-        try await eventually(window) { store.overviewCard == .expanded }
-        try await eventually(window) { AccessibilitySnapshot(window).identifiers.contains("overview-card") }
-
-        // Its close button hides it; ⌥⌘O's toggle brings it back.
-        let hide = try XCTUnwrap(AccessibilitySnapshot(window).element(labeled: "Hide overview · ⌥⌘O"))
-        XCTAssertTrue(hide.press())
-        try await eventually(window) {
-            let tree = AccessibilitySnapshot(window)
-            return store.overviewCard == .hidden && !tree.identifiers.contains("overview-card") && !tree.identifiers.contains("overview-summary")
-        }
-        overview.toggleCard()
-        try await eventually(window) { AccessibilitySnapshot(window).identifiers.contains("overview-card") }
+        // A click on the summary opens the card again.
+        try await click(window, at: cost.point) { store.overviewCard == .expanded }
+        let reopened = try await eventuallyRead(window) { $0.contains("Session cost") }
 
         // The cost opens Session usage.
-        XCTAssertTrue(try XCTUnwrap(AccessibilitySnapshot(window).element("overview-cost")).press())
-        try await eventually(window) { store.sheet == .usage(.usage) }
+        let costSection = try XCTUnwrap(reopened.line(containing: "Session cost"))
+        try await click(window, at: costSection.point) { store.sheet == .usage(.usage) }
+
+        // The close button hides the card; ⌥⌘O's toggle brings it back.
+        try await click(window, at: hide) { store.overviewCard == .hidden }
+        try await eventuallyRead(window) { $0.lines.isEmpty }
+        overview.toggleCard()
+        try await eventuallyRead(window) { $0.contains("Session cost") }
+        XCTAssertEqual(defaults.string(forKey: OverviewCardMode.defaultsKey), "expanded")
     }
 
     func testTheCardStaysAwayWithoutAProjectOrInMinimalMode() async throws {
@@ -371,20 +399,19 @@ final class OverviewCardTests: XCTestCase {
         let window = render(OverviewCardHost(availableHeight: 800).desktopEnvironment(store), size: CGSize(width: 420, height: 800))
         defer { close(window) }
         try await settle(window)
-        XCTAssertFalse(AccessibilitySnapshot(window).identifiers.contains("overview-card"), "no project, no card")
+        XCTAssertTrue(try ScreenText(window).lines.isEmpty, "no project, no card")
 
         openTask(in: store)
-        try await eventually(window) { AccessibilitySnapshot(window).identifiers.contains("overview-card") }
-        let tree = AccessibilitySnapshot(window)
-        XCTAssertTrue(tree.contains("No usage recorded yet."))
-        XCTAssertTrue(tree.contains("No changes"))
-        XCTAssertTrue(tree.contains("No subagents in this task yet."))
+        let empty = try await eventuallyRead(window) { $0.contains("Session cost") }
+        XCTAssertTrue(empty.contains("No usage recorded yet"))
+        XCTAssertTrue(empty.contains("No changes"))
+        XCTAssertTrue(empty.contains("No subagents in this task yet"))
 
         store.minimalMode = true
-        try await eventually(window) { !AccessibilitySnapshot(window).identifiers.contains("overview-card") }
+        try await eventuallyRead(window) { $0.lines.isEmpty }
         XCTAssertEqual(store.overviewCard, .expanded, "minimal mode hides the card without forgetting it")
         store.minimalMode = false
-        try await eventually(window) { AccessibilitySnapshot(window).identifiers.contains("overview-card") }
+        try await eventuallyRead(window) { $0.contains("Session cost") }
     }
 
     func testTheCardSpeaksTheInterfaceLanguage() async throws {
@@ -392,12 +419,14 @@ final class OverviewCardTests: XCTestCase {
         let store = makeStore()
         let task = busyTask(in: store)
         store.features.overview.noteCost(SessionCost(ticks: 4_213_000_000), conversationID: task.id)
-        let window = render(OverviewCardHost(availableHeight: 1_000).desktopEnvironment(store), size: CGSize(width: 420, height: 1_000))
+        let size = CGSize(width: 420, height: 1_000)
+        let window = render(OverviewCardHost(availableHeight: size.height).desktopEnvironment(store), size: size)
         defer { close(window) }
-        try await eventually(window) { AccessibilitySnapshot(window).contains("会话花费") }
-        let tree = AccessibilitySnapshot(window)
-        XCTAssertTrue(tree.contains("概览"))
-        XCTAssertTrue(tree.contains("$0.42"))
+        let screen = try await eventuallyRead(window, languages: ["zh-Hans", "en-US"]) { $0.contains("会话花费") }
+        for text in ["概览", "$0.42", "审查", "拉取请求", "子代理"] {
+            XCTAssertTrue(screen.contains(text), "the card lacks \(text); it reads:\n\(screen.text)")
+        }
+        XCTAssertFalse(screen.contains("Session cost"))
         try writeSnapshot(window, named: "card-zh")
     }
 
@@ -419,58 +448,65 @@ final class OverviewCardTests: XCTestCase {
         XCTAssertEqual(store.workspace.changes.count, 1)
 
         let size = CGSize(width: 1_100, height: 860)
-        let window = render(ConversationColumn(availableHeight: size.height).desktopEnvironment(store).frame(width: size.width, height: size.height), size: size)
+        let window = render(ConversationColumn(availableHeight: size.height).desktopEnvironment(store), size: size)
         defer { close(window) }
-        try await eventually(window) { AccessibilitySnapshot(window).identifiers.contains("overview-card") }
-        XCTAssertTrue(AccessibilitySnapshot(window).contains("Start a task to track its cost."))
+        // The card's band: the conversation's top-right corner, above the composer.
+        let band = CGRect(x: size.width - OverviewCardHost.reservedWidth, y: 0,
+                          width: OverviewCardHost.reservedWidth, height: size.height - OverviewCardHost.composerRoom)
+        try await eventuallyRead(window, in: band) { $0.contains("Start a task to track its cost") }
 
-        // 1. A turn spawns a subagent and keeps working: the card lists it as running.
+        // 1. A turn spawns a subagent and keeps working: the card lists it as running, beside the
+        //    transcript rather than over it.
         store.send(displayText: "fixture:subagents fixture:wait")
         try await eventually(window, timeout: 15) { store.run.isRunning && store.run.subagents.contains { $0.status == "running" } }
         let id = try XCTUnwrap(store.state.selectedConversationID)
-        try await eventually(window) { AccessibilitySnapshot(window).contains("Inspect offline fixtures") }
+        let running = try await eventuallyRead(window, in: band) { $0.contains("Inspect offline fixtures") }
+        XCTAssertTrue(running.contains("Running"))
+        try await eventually(window) { self.transcriptClearsTheCard(window, store: store) == true }
         try writeSnapshot(window, named: "e2e-running")
 
-        // Folded meanwhile, the summary counts it.
+        // Folded meanwhile, the summary counts it, and the transcript has its whole width again.
         let overview = store.features.overview
+        let content = { OverviewCardContent(store: store, sessions: store.features.sessions, meters: store.features.tokens, overview: overview) }
         overview.collapseCard()
-        try await eventually(window) { AccessibilitySnapshot(window).element("overview-summary")?.value.contains("Subagents: 1 running of 1") == true }
+        try await eventually(window) { self.transcriptClearsTheCard(window, store: store) == false }
+        XCTAssertEqual(content().summary(pullRequests: overview.prSnapshot?.pullRequests ?? []),
+                       [.changes(additions: 3, deletions: 0), .subagents(running: 1, total: 1)])
         overview.expandCard()
 
         // 2. Stop: the subagent ends with the turn, and nothing was billed.
         store.cancel()
         try await eventually(window, timeout: 15) { !store.run.isRunning && store.run.subagents.first?.status == "cancelled" }
-        try await eventually(window) { AccessibilitySnapshot(window).contains("No usage recorded yet.") }
+        try await eventuallyRead(window, in: band) { $0.contains("No usage recorded yet") }
         XCTAssertNil(overview.cost(for: id))
 
         // 3. A billed turn: the card reads the session's cost from the harness as the turn ends.
         store.send(displayText: "fixture:subagents fixture:cost")
         try await eventually(window, timeout: 15) { overview.cost(for: id)?.ticks == 123_400_000 }
-        try await eventually(window) { AccessibilitySnapshot(window).element("overview-cost")?.label.contains("$0.01") == true }
+        try await eventuallyRead(window, in: band) { $0.contains("$0.01") && $0.contains("67% cached") }
         XCTAssertEqual(overview.cost(for: id)?.precise, "$0.0123")
-        try await eventually(window) { AccessibilitySnapshot(window).contains("67% cached") }
 
         // 4. The next turn adds to the session's total.
         store.send(displayText: "Once more, fixture:cost")
         try await eventually(window, timeout: 15) { overview.cost(for: id)?.ticks == 246_800_000 }
-        try await eventually(window) { AccessibilitySnapshot(window).element("overview-cost")?.label.contains("$0.02") == true }
-        let content = OverviewCardContent(store: store, sessions: store.features.sessions, meters: store.features.tokens, overview: overview)
-        XCTAssertTrue(content.isLive)
-        XCTAssertEqual(content.changedFiles, 1)
-        XCTAssertEqual(content.subagents.map(\.status), ["completed"])
+        let billed = try await eventuallyRead(window, in: band) { $0.contains("$0.02") }
+        XCTAssertTrue(billed.contains("Completed"))
+        XCTAssertTrue(billed.contains("+3"))
+        XCTAssertTrue(content().isLive)
+        XCTAssertEqual(content().changedFiles, 1)
+        XCTAssertEqual(content().subagents.map(\.status), ["completed"])
         try writeSnapshot(window, named: "e2e-billed")
 
         // 5. Folded, the cost leads the summary; hidden, the card is gone; the toggle brings it back.
         overview.collapseCard()
-        try await eventually(window) { AccessibilitySnapshot(window).element("overview-summary")?.value.hasPrefix("$0.02, +3 −0") == true }
+        XCTAssertEqual(content().summary(pullRequests: []).first, OverviewSummaryItem.cost("$0.02"))
+        let top = CGRect(x: band.minX, y: 0, width: band.width, height: OverviewCardHost.edgeInset + 36)
+        try await eventuallyRead(window, in: top) { $0.contains("$0.02") && !$0.contains("Session cost") }
         try writeSnapshot(window, named: "e2e-summary")
         overview.hideCard()
-        try await eventually(window) {
-            let tree = AccessibilitySnapshot(window)
-            return !tree.identifiers.contains("overview-card") && !tree.identifiers.contains("overview-summary")
-        }
+        try await eventuallyRead(window, in: top) { !$0.contains("$0.02") }
         overview.toggleCard()
-        try await eventually(window) { AccessibilitySnapshot(window).identifiers.contains("overview-card") }
+        try await eventuallyRead(window, in: band) { $0.contains("Session cost") && $0.contains("$0.02") }
 
         // 6. Review opens the side panel's Changes; the card stays over the conversation.
         overview.openReview()
@@ -486,15 +522,18 @@ final class OverviewCardTests: XCTestCase {
     private func render<V: View>(_ view: V, size: CGSize, appearance: NSAppearance.Name = .darkAqua) -> NSWindow {
         let host = NSHostingView(rootView: view.frame(width: size.width, height: size.height, alignment: .topTrailing).background(Theme.canvas))
         host.frame = CGRect(origin: .zero, size: size)
-        let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        let window = TestWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: appearance)
         window.contentView = host
+        window.orderFrontRegardless()
+        window.makeKey()
         host.layoutSubtreeIfNeeded()
         return window
     }
 
     private func close(_ window: NSWindow) {
+        window.orderOut(nil)
         window.contentView = nil
         window.close()
     }
@@ -507,14 +546,76 @@ final class OverviewCardTests: XCTestCase {
         }
     }
 
-    private func eventually(_ window: NSWindow, timeout: TimeInterval = 8, file: StaticString = #filePath, line: UInt = #line,
-                            _ condition: () -> Bool) async throws {
+    /// Waits for `condition`, letting the window update meanwhile; false if it never held.
+    private func wait(_ window: NSWindow, timeout: TimeInterval, _ condition: () -> Bool) async throws -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while !condition() && Date() < deadline {
             try await Task.sleep(nanoseconds: 50_000_000)
             window.contentView?.layoutSubtreeIfNeeded()
         }
-        XCTAssertTrue(condition(), "Condition was not reached before timeout", file: file, line: line)
+        return condition()
+    }
+
+    private func eventually(_ window: NSWindow, timeout: TimeInterval = 8, file: StaticString = #filePath, line: UInt = #line,
+                            _ condition: () -> Bool) async throws {
+        let reached = try await wait(window, timeout: timeout, condition)
+        XCTAssertTrue(reached, "Condition was not reached before timeout", file: file, line: line)
+    }
+
+    /// Reads the window (or a part of it, in points from its top-left corner) until it shows what
+    /// `condition` looks for.
+    @discardableResult
+    private func eventuallyRead(_ window: NSWindow, in region: CGRect? = nil, languages: [String] = ["en-US"], timeout: TimeInterval = 10,
+                                file: StaticString = #filePath, line: UInt = #line,
+                                _ condition: (ScreenText) -> Bool) async throws -> ScreenText {
+        let deadline = Date().addingTimeInterval(timeout)
+        var screen = try ScreenText(window, region: region, languages: languages)
+        while !condition(screen) && Date() < deadline {
+            try await Task.sleep(nanoseconds: 200_000_000)
+            window.contentView?.layoutSubtreeIfNeeded()
+            screen = try ScreenText(window, region: region, languages: languages)
+        }
+        XCTAssertTrue(condition(screen), "The window never showed what was expected. It reads:\n\(screen.text)", file: file, line: line)
+        return screen
+    }
+
+    /// Clicks at a point in window coordinates, as the mouse would, and waits for `done`.
+    private func click(_ window: NSWindow, at point: CGPoint, file: StaticString = #filePath, line: UInt = #line,
+                       until done: () -> Bool) async throws {
+        guard let content = window.contentView else { return XCTFail("The window has no content", file: file, line: line) }
+        func event(_ type: NSEvent.EventType) -> NSEvent? {
+            NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                               windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                               pressure: type == .leftMouseDown ? 1 : 0)
+        }
+        // Through the window, as AppKit delivers a click…
+        if let down = event(.leftMouseDown) { window.sendEvent(down) }
+        try await Task.sleep(nanoseconds: 30_000_000)
+        if let up = event(.leftMouseUp) { window.sendEvent(up) }
+        if try await wait(window, timeout: 2, done) { return }
+        // …or straight to the view under the pointer, should the window keep a click for itself.
+        let target = content.hitTest(content.superview?.convert(point, from: nil) ?? point) ?? content
+        if let down = event(.leftMouseDown) { target.mouseDown(with: down) }
+        try await Task.sleep(nanoseconds: 30_000_000)
+        if let up = event(.leftMouseUp) { target.mouseUp(with: up) }
+        try await eventually(window, file: file, line: line, done)
+    }
+
+    /// Whether the newest prompt's row in the transcript ends left of the open card's band; nil while
+    /// it is not laid out.
+    private func transcriptClearsTheCard(_ window: NSWindow, store: AppStore) -> Bool? {
+        guard let content = window.contentView, let list = Self.transcriptList(in: content),
+              let prompt = store.conversation?.messages.last(where: { $0.kind == .user }),
+              let row = list.rowView(for: prompt.id), let document = row.superview else { return nil }
+        return row.frame.maxX <= document.bounds.width - OverviewCardHost.reservedWidth + 0.5
+    }
+
+    private static func transcriptList(in view: NSView) -> TranscriptListView? {
+        if let list = view as? TranscriptListView { return list }
+        for subview in view.subviews {
+            if let found = transcriptList(in: subview) { return found }
+        }
+        return nil
     }
 
     /// With `CROK_DESKTOP_SNAPSHOT_DIR` set, writes what the window shows as `overview-<name>.png`.
@@ -549,74 +650,69 @@ final class OverviewCardTests: XCTestCase {
     }
 }
 
-// MARK: - Reading a window as VoiceOver does
+/// A borderless window that can take the keyboard, so a test can click in it as in the app's own.
+private final class TestWindow: NSWindow {
+    override var canBecomeKey: Bool { true }
+}
 
-/// Every accessibility element in a window, breadth first: what VoiceOver would find and read.
-/// SwiftUI's elements are private classes, so their getters are called by selector.
+// MARK: - Reading a window
+
+/// The words a window shows, read back from a picture of it with Vision's text recognition, as a
+/// person reads the screen. Frames are in points from the window's top-left corner.
 @MainActor
-struct AccessibilitySnapshot {
-    struct Element {
-        let object: NSObject
-        let label: String
-        let value: String
-        let title: String
-        let identifier: String
+struct ScreenText {
+    struct Line {
+        let text: String
+        let frame: CGRect
+        /// The middle of the line in window coordinates, where a click on it lands.
+        let point: CGPoint
+    }
 
-        /// Presses the element as VoiceOver would; false when it is not something to press.
-        @discardableResult
-        func press() -> Bool {
-            let selector = NSSelectorFromString("accessibilityPerformPress")
-            guard object.responds(to: selector) else { return false }
-            _ = object.perform(selector)
-            return true
+    let lines: [Line]
+
+    /// Reads the window, or the part of it in `region`, drawn at twice its size for small type.
+    init(_ window: NSWindow, region: CGRect? = nil, languages: [String] = ["en-US"]) throws {
+        let view = try XCTUnwrap(window.contentView)
+        view.layoutSubtreeIfNeeded()
+        let bounds = view.bounds
+        let scale: CGFloat = 2
+        let rep = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(bounds.width * scale), pixelsHigh: Int(bounds.height * scale),
+                                                 bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                                 colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        rep.size = bounds.size
+        view.cacheDisplay(in: bounds, to: rep)
+        var image = try XCTUnwrap(rep.cgImage)
+        let area = (region ?? bounds).intersection(bounds)
+        if region != nil {
+            image = try XCTUnwrap(image.cropping(to: CGRect(x: area.minX * scale, y: area.minY * scale,
+                                                            width: area.width * scale, height: area.height * scale)))
+        }
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        request.recognitionLanguages = languages
+        try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
+        let height = bounds.height
+        lines = (request.results ?? []).compactMap { observation in
+            guard let text = observation.topCandidates(1).first?.string else { return nil }
+            // Vision's box is a fraction of the picture, from its bottom-left corner.
+            let box = observation.boundingBox
+            let frame = CGRect(x: area.minX + box.minX * area.width, y: area.minY + (1 - box.maxY) * area.height,
+                               width: box.width * area.width, height: box.height * area.height)
+            return Line(text: text, frame: frame, point: CGPoint(x: frame.midX, y: height - frame.midY))
         }
     }
 
-    let elements: [Element]
+    var text: String { lines.map(\.text).joined(separator: "\n") }
 
-    init(_ window: NSWindow, limit: Int = 8_000) {
-        self.init(root: window.contentView ?? NSView(), limit: limit)
+    /// Whether a line shows `phrase`, spaces aside: recognition does not always keep them.
+    func contains(_ phrase: String) -> Bool { line(containing: phrase) != nil }
+
+    /// The top-most line that shows `phrase`.
+    func line(containing phrase: String) -> Line? {
+        let wanted = Self.squeezed(phrase)
+        return lines.filter { Self.squeezed($0.text).contains(wanted) }.min { $0.frame.minY < $1.frame.minY }
     }
 
-    init(root: NSObject, limit: Int = 8_000) {
-        var found: [Element] = []
-        var queue: [NSObject] = [root]
-        var seen: Set<ObjectIdentifier> = []
-        var index = 0
-        while index < queue.count, found.count < limit {
-            let object = queue[index]
-            index += 1
-            guard seen.insert(ObjectIdentifier(object)).inserted else { continue }
-            found.append(Element(object: object,
-                                 label: Self.text(object, "accessibilityLabel"),
-                                 value: Self.text(object, "accessibilityValue"),
-                                 title: Self.text(object, "accessibilityTitle"),
-                                 identifier: Self.text(object, "accessibilityIdentifier")))
-            if let children = Self.call(object, "accessibilityChildren") as? [Any] {
-                queue.append(contentsOf: children.compactMap { $0 as? NSObject })
-            }
-        }
-        elements = found
-    }
-
-    var identifiers: Set<String> { Set(elements.map(\.identifier).filter { !$0.isEmpty }) }
-    var labels: [String] { elements.map(\.label).filter { !$0.isEmpty } }
-    var texts: [String] { elements.flatMap { [$0.label, $0.value, $0.title] }.filter { !$0.isEmpty } }
-
-    func contains(_ text: String) -> Bool { texts.contains { $0.contains(text) } }
-    func element(_ identifier: String) -> Element? { elements.first { $0.identifier == identifier } }
-    func element(labeled label: String) -> Element? { elements.first { $0.label == label } }
-
-    private static func call(_ object: NSObject, _ name: String) -> Any? {
-        let selector = NSSelectorFromString(name)
-        guard object.responds(to: selector) else { return nil }
-        return object.perform(selector)?.takeUnretainedValue()
-    }
-
-    private static func text(_ object: NSObject, _ name: String) -> String {
-        guard let value = call(object, name) else { return "" }
-        if let text = value as? String { return text }
-        if let text = value as? NSAttributedString { return text.string }
-        return ""
-    }
+    private static func squeezed(_ text: String) -> String { text.filter { !$0.isWhitespace } }
 }
