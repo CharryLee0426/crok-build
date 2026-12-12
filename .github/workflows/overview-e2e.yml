@@ -81,4 +81,5 @@ jobs:
 
       - name: List the failures
         if: failure()
-        run: grep -E "error: |failed \(|Test Case .* failed" "$RUNNER_TEMP/desktop-suite.log" | head -200 || true
+        run: |
+          grep -E "error: |failed \(|Test Case .* failed" "$RUNNER_TEMP/desktop-suite.log" | head -200 || true
