@@ -1,15 +1,15 @@
 import AppKit
 import SwiftUI
 
-/// The tabs of the side panel beside the conversation.
+/// The tabs of the side panel beside the conversation. The task's overview is not one of them: it floats
+/// over the conversation's top-right corner (`OverviewCardHost`), so it shows with the panel closed.
 enum SidePanelTab: String, CaseIterable, Identifiable {
-    case overview, files, sideChat, terminal, browser
+    case files, sideChat, terminal, browser
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .overview: return L10n.t("overview", "Overview")
         case .files: return L10n.t("files", "Files")
         case .sideChat: return L10n.t("side_chat", "Side chat")
         case .terminal: return L10n.t("terminal", "Terminal")
@@ -19,7 +19,6 @@ enum SidePanelTab: String, CaseIterable, Identifiable {
 
     var symbol: String {
         switch self {
-        case .overview: return "square.grid.2x2"
         case .files: return "folder"
         case .sideChat: return "bubble.left.and.text.bubble.right"
         case .terminal: return "terminal"
@@ -28,7 +27,7 @@ enum SidePanelTab: String, CaseIterable, Identifiable {
     }
 }
 
-/// The panel on the right of the window: workspace overview, files, side chats, a terminal, and a browser.
+/// The panel on the right of the window: files, side chats, a terminal, and a browser.
 /// Drag its leading edge to resize it; double-click the edge to restore the default width.
 struct SidePanelView: View {
     @ObservedObject private var language = L10n.state
@@ -68,14 +67,12 @@ struct SidePanelView: View {
         let binding = layout == .preview ? $previewWidth : layout == .browser ? $browserWidth : $width
         let defaultWidth = layout == .preview ? Self.defaultPreviewWidth : layout == .browser ? Self.defaultBrowserWidth : Self.defaultWidth
         let panelWidth = min(max(binding.wrappedValue, Self.minimumWidth), maximum)
-        let activeSubagents = store.run.subagents.filter { OverviewPanelModel.isRunningStatus($0.status) }.count
         VStack(spacing: 0) {
             // Equatable: the store publishes every streamed chunk, and none of them changes the tab bar.
-            SidePanelTabBar(selection: store.sidePanelTab, density: .fitting(barWidth: panelWidth), store: store, activeSubagentCount: activeSubagents).equatable()
+            SidePanelTabBar(selection: store.sidePanelTab, density: .fitting(barWidth: panelWidth), store: store).equatable()
             Divider().overlay(Theme.line.opacity(0.4))
             Group {
                 switch store.sidePanelTab {
-                case .overview: OverviewPanelView()
                 case .files: FilesPanelView()
                 case .sideChat:
                     let task = store.state.selectedConversationID.flatMap(store.task)
@@ -154,10 +151,9 @@ struct SidePanelTabBar: View, Equatable {
     let density: SidePanelTabDensity
     /// Not observed: the bar only tells the store what was chosen.
     let store: AppStore
-    var activeSubagentCount = 0
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.selection == rhs.selection && lhs.density == rhs.density && lhs.activeSubagentCount == rhs.activeSubagentCount
+        lhs.selection == rhs.selection && lhs.density == rhs.density
     }
 
     var body: some View {
@@ -168,7 +164,6 @@ struct SidePanelTabBar: View, Equatable {
                         tab: tab,
                         isSelected: selection == tab,
                         showsTitle: density != .icons || selection == tab,
-                        showsActivityDot: tab == .overview && activeSubagentCount > 0 && selection != .overview,
                         density: density
                     ) {
                         store.sidePanelTab = tab
@@ -189,7 +184,6 @@ private struct SidePanelTabButton: View {
     let tab: SidePanelTab
     let isSelected: Bool
     var showsTitle = true
-    var showsActivityDot = false
     var density = SidePanelTabDensity.regular
     let action: () -> Void
     @State private var hovered = false
@@ -204,13 +198,6 @@ private struct SidePanelTabButton: View {
             .padding(.horizontal, density.tabPadding).frame(height: 28)
             .background(!isSelected && hovered ? Theme.hover.opacity(0.5) : .clear, in: Capsule())
             .modifier(SelectedTabGlass(isSelected: isSelected))
-            .overlay(alignment: .topTrailing) {
-                if showsActivityDot {
-                    Circle().fill(Theme.accent).frame(width: 6, height: 6)
-                        .offset(x: -3, y: 4)
-                        .accessibilityHidden(true)
-                }
-            }
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)

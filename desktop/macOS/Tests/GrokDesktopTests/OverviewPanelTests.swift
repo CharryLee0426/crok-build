@@ -144,10 +144,11 @@ final class OverviewPanelTests: XCTestCase {
         XCTAssertEqual(OverviewPanelModel.orderedSubagents(agents).map(\.id), ["run-1", "init-1", "done-1", "fail-1"])
     }
 
-    func testOverviewActionsOpenExpectedTabsAndPanels() {
+    func testOverviewActionsOpenReviewUsageAndTheComposer() {
         let (store, _) = makeStore()
         defer { store.shutdown() }
-        XCTAssertEqual(store.sidePanelTab, .overview)
+        XCTAssertEqual(store.sidePanelTab, .files, "the side panel no longer has an Overview tab")
+        XCTAssertFalse(store.showInspector)
 
         let overview = store.features.overview
         overview.openReview()
@@ -155,18 +156,9 @@ final class OverviewPanelTests: XCTestCase {
         XCTAssertEqual(store.sidePanelTab, .files)
         XCTAssertEqual(store.features.files.scope, .changes)
 
-        overview.openFiles()
-        XCTAssertEqual(store.sidePanelTab, .files)
-        XCTAssertEqual(store.features.files.scope, .all)
-
-        overview.openSideChat()
-        XCTAssertEqual(store.sidePanelTab, .sideChat)
-
-        overview.openBrowser()
-        XCTAssertEqual(store.sidePanelTab, .browser)
-
-        overview.openPlugins()
-        XCTAssertEqual(store.featurePanel, .plugins)
+        overview.openUsage()
+        XCTAssertEqual(store.sheet, .usage(.usage))
+        XCTAssertEqual(store.features.account.usageTab, .usage)
 
         let pr = PullRequestInfo(
             number: 38,

@@ -22,7 +22,7 @@ enum PullRequestReviewState: String, Equatable, Sendable {
     case approved, changesRequested, reviewRequired, none
 }
 
-/// Summary of a GitHub pull request shown in the side panel's Overview tab.
+/// Summary of a GitHub pull request shown on the Overview card.
 struct PullRequestInfo: Identifiable, Equatable, Sendable {
     var id: Int { number }
     let number: Int

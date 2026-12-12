@@ -11,6 +11,8 @@ CROK_FIXTURE_LOAD_DELAY (seconds) slows session/load, as a large real session is
 CROK_FIXTURE_HISTORY names a JSON file of {sessionId: [session updates]} to replay (an
 entry with `params` is a recorded record, sent with its own method and metadata).
 `fixture:wait` waits for Stop and `fixture:error` returns a protocol error.
+`fixture:cost` bills the turn as one model response (`response_completed` with the session's totals),
+and `_x.ai/session/usage` then answers with the session's tokens and cost, as the harness's ledger does.
 `fixture:long[:N[:M]]` streams one long agentic turn for performance tests: N rounds
 (default 3000) as fast as the client reads, then M rounds at a model's streaming pace (see
 `stream_long_task`); `fixture:mixed[:N[:M]]` is the same with rows of a real task's varied heights
@@ -105,6 +107,8 @@ class MockHarness:
         self.subagents = {}
         self.replayed_turns = {}
         self.replayed_usage = {}
+        # `fixture:cost`: what each session has been billed, in `_x.ai/session/usage`'s shape.
+        self.billed = {}
         # Another computer's choices, for `relay:` sessions: its own models, apart from this Mac's.
         self.relay_model_id = "other-claude"
         self.relay_reasoning_id = "medium"
@@ -432,6 +436,37 @@ Final paragraph.
         if seconds and call["output_tokens"]:
             update["tokens_per_sec"] = round(call["output_tokens"] / seconds, 1)
         self.emit({"method": "_x.ai/session/update", "params": {"sessionId": session_id, "update": update}})
+
+    # One `fixture:cost` turn: $0.01234 (10^10 ticks to the dollar) for 1,200 prompt tokens, 800 of them cached.
+    TURN_BILL = {"inputTokens": 1_200, "cachedReadTokens": 800, "outputTokens": 300, "reasoningTokens": 20,
+                 "modelCalls": 1, "apiDurationMs": 1_500, "costUsdTicks": 123_400_000}
+
+    def bill_turn(self, session_id):
+        """`fixture:cost`: counts the turn as one model response, reported as the harness reports it."""
+        with self.state_lock:
+            usage = self.billed.setdefault(session_id, dict.fromkeys(self.TURN_BILL, 0))
+            for key, value in self.TURN_BILL.items():
+                usage[key] += value
+            usage = dict(usage)
+        call = {"input_tokens": self.TURN_BILL["inputTokens"] - self.TURN_BILL["cachedReadTokens"],
+                "output_tokens": self.TURN_BILL["outputTokens"],
+                "cache_read_input_tokens": self.TURN_BILL["cachedReadTokens"], "cache_creation_input_tokens": 0}
+        totals = {"input_tokens": usage["inputTokens"] - usage["cachedReadTokens"], "output_tokens": usage["outputTokens"],
+                  "cache_read_input_tokens": usage["cachedReadTokens"], "cache_creation_input_tokens": 0}
+        self.emit({"method": "_x.ai/session/update", "params": {"sessionId": session_id, "update": {
+            "sessionUpdate": "response_completed", "stop_reason": "end_turn", "usage": call, "session_usage": totals,
+            "tokens_per_sec": 200.0}}})
+
+    def session_usage(self, request_id, params):
+        """`_x.ai/session/usage` for a session of this computer: its totals since it began."""
+        session_id = params.get("sessionId", "")
+        with self.state_lock:
+            usage = dict(self.billed.get(session_id, {}))
+        if usage:
+            usage["totalTokens"] = usage["inputTokens"] + usage["outputTokens"]
+        else:
+            usage = {"inputTokens": 0, "outputTokens": 0, "totalTokens": 0, "modelCalls": 0}
+        self.result(request_id, {"usage": usage})
 
     def replay_session(self, session_id, stop, turn=None):
         """`fixture:replay`: plays a recorded session back as one turn. CROK_FIXTURE_REPLAY names
@@ -985,6 +1020,8 @@ Final paragraph.
                 {"content": "Summarize the result", "priority": "medium", "status": "completed"},
             ]})
             self.finish_fixture_subagent(session_id)
+            if "fixture:cost" in prompt:
+                self.bill_turn(session_id)
             finish("end_turn")
             if "fixture:remote" in prompt:
                 threading.Thread(target=self.remote_turn, args=(session_id, "fixture:remote-wait" in prompt), daemon=True).start()
@@ -1077,6 +1114,8 @@ Final paragraph.
             self.relay_info(request_id, params)
         elif method == "_x.ai/session/usage" and str(params.get("sessionId", "")).startswith("relay:"):
             self.relay_usage(request_id, params)
+        elif method == "_x.ai/session/usage":
+            self.session_usage(request_id, params)
         elif method == "_x.ai/models/list":
             self.result(request_id, {"result": self.models()})
         elif method == "_x.ai/commands/list":

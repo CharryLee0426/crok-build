@@ -1,0 +1,84 @@
+# Crok Desktop's floating Overview card: its unit, component and end-to-end tests (the last drive a
+# task through Tests/Fixtures/mock-grok.py's ACP harness), with screenshots of what they render, and
+# the whole desktop suite beside them so a change to the card cannot break another view unseen.
+name: Desktop Overview E2E & Screenshots
+
+on:
+  push:
+    branches: [charlie/dev]
+    paths:
+      - desktop/macOS/**
+      - .github/workflows/overview-e2e.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: overview-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  overview:
+    name: Overview card (unit, component, E2E)
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Select Xcode 26
+        run: .github/scripts/select-xcode.sh 26
+
+      - name: Build Crok Desktop and its tests
+        run: swift build --package-path desktop/macOS --build-tests
+
+      - name: Run the Overview card's tests and the views around it
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/overview"
+          CROK_DESKTOP_SNAPSHOT_DIR="$RUNNER_TEMP/overview" \
+            swift test --package-path desktop/macOS --skip-build \
+              --filter 'OverviewCardTests|OverviewPanelTests|SidePanelAndAttachmentTests|SidePanelSnapshotTests|L10nTests|HangRecorderTests' 2>&1 \
+            | tee "$RUNNER_TEMP/overview/overview-test.log"
+
+      - name: Print the screenshots
+        if: always()
+        # Each PNG as base64 between markers, so the screenshots can be read from the job log too.
+        run: |
+          shopt -s nullglob
+          for file in "$RUNNER_TEMP"/overview/*.png; do
+            echo "PNG-BEGIN $(basename "$file")"
+            base64 -b 76 -i "$file"
+            echo "PNG-END"
+          done
+
+      - name: Upload screenshots & test log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-overview-screenshots
+          path: ${{ runner.temp }}/overview
+          if-no-files-found: warn
+
+  suite:
+    name: Desktop test suite
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Select Xcode 26
+        run: .github/scripts/select-xcode.sh 26
+
+      - name: Run every Crok Desktop test
+        run: |
+          set -o pipefail
+          swift test --package-path desktop/macOS 2>&1 | tee "$RUNNER_TEMP/desktop-suite.log"
+
+      - name: List the failures
+        if: failure()
+        run: grep -E "error: |failed \(|Test Case .* failed" "$RUNNER_TEMP/desktop-suite.log" | head -200 || true

@@ -22,7 +22,7 @@ struct ConversationView: View {
                 if let goal = store.run.goal { goalStatus(goal) }
                 if !store.run.subagents.isEmpty {
                     Button {
-                        if store.project != nil { store.showSidePanel(.overview) } else { store.featurePanel = .agents }
+                        if store.project != nil { store.features.overview.showCard() } else { store.featurePanel = .agents }
                     } label: {
                         HStack(spacing: 8) {
                             Image(systemName: "person.2")
@@ -35,7 +35,7 @@ struct ConversationView: View {
                 }
                 if !store.run.a2aTeams.isEmpty {
                     Button {
-                        store.showSidePanel(.overview)
+                        store.features.overview.showCard()
                     } label: {
                         let memberCount = store.run.a2aTeams.reduce(0) { $0 + $1.members.count }
                         HStack(spacing: 8) {

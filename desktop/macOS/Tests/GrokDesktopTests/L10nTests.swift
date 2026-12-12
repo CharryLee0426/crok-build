@@ -185,7 +185,9 @@ final class L10nTests: XCTestCase {
         XCTAssertEqual(AppLanguage.auto.menuTitle, L10n.t("language_system", "System"))
         XCTAssertEqual(AppLanguage.zhHans.menuTitle, "简体中文", "a language is named in that language")
         // The side panel
-        XCTAssertEqual(SidePanelTab.allCases.map(\.title), [L10n.t("overview", "Overview"), L10n.t("files", "Files"), L10n.t("side_chat", "Side chat"), L10n.t("terminal", "Terminal"), L10n.t("browser", "Browser")])
+        XCTAssertEqual(SidePanelTab.allCases.map(\.title), [L10n.t("files", "Files"), L10n.t("side_chat", "Side chat"), L10n.t("terminal", "Terminal"), L10n.t("browser", "Browser")])
+        XCTAssertEqual(L10n.t("overview", "Overview"), "概览", "the floating card is named in Chinese")
+        XCTAssertEqual(L10n.t("overview_session_cost", "Session cost"), "会话花费")
         XCTAssertFalse(SidePanelTab.allCases.map(\.title).contains { $0.allSatisfy(\.isASCII) }, "every tab is named in Chinese")
         XCTAssertNotEqual(L10n.t("files_all", "All files"), "All files")
         XCTAssertNotEqual(L10n.t("files_filter", "Filter files"), "Filter files")

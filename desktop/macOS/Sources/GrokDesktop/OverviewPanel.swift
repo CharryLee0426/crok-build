@@ -1,8 +1,210 @@
 import AppKit
 import SwiftUI
 
-/// State and actions for the side panel's Overview tab: workspace shortcuts, GitHub pull requests,
-/// and live subagent activity for the selected task.
+// MARK: - Card mode
+
+/// How the Overview card over the conversation's top-right corner shows: open, folded into a one-line
+/// summary, or hidden. The toolbar's Overview button and ⌥⌘O hide and show it; its header folds it.
+enum OverviewCardMode: String, CaseIterable, Sendable {
+    case expanded, collapsed, hidden
+
+    /// Where the choice is kept between launches.
+    static let defaultsKey = "overviewCard"
+
+    var isVisible: Bool { self != .hidden }
+}
+
+// MARK: - Session cost
+
+/// What a task's session has cost so far, from the harness's own ledger: `_x.ai/session/usage` while
+/// the session is open, or the session's `usage.json` on disk. Both name the fields alike
+/// (`costUsdTicks`, 10^10 ticks to the US dollar). An absent cost is unknown, never free.
+struct SessionCost: Equatable, Sendable {
+    static let ticksPerDollar = 10_000_000_000.0
+
+    /// Nil when the harness reported no cost, or left it out because the bill is partial.
+    var ticks: Int64?
+    var modelCalls: UInt64 = 0
+    /// Some of it was worked out from the models' standard API prices, the provider having reported none.
+    var isEstimated = false
+    /// Some calls reported no cost, so the total counts less than was spent.
+    var isPartial = false
+    /// The harness says the bill itself may under-count (subagents still open, a drain that timed out).
+    var isIncomplete = false
+
+    init(ticks: Int64?, modelCalls: UInt64 = 0, isEstimated: Bool = false, isPartial: Bool = false, isIncomplete: Bool = false) {
+        self.ticks = ticks.map { max(0, $0) }
+        self.modelCalls = modelCalls
+        self.isEstimated = isEstimated
+        self.isPartial = isPartial
+        self.isIncomplete = isIncomplete
+    }
+
+    /// The `usage` of `_x.ai/session/usage`, or the `session` of a `usage.json`. Nil before the
+    /// session's first model call, when there is nothing to show.
+    init?(usage: [String: Any]) {
+        let ticks = AccountJSON.int(usage["costUsdTicks"])
+        let calls = AccountJSON.uint(usage["modelCalls"])
+        guard ticks != nil || calls > 0 else { return nil }
+        self.init(ticks: ticks, modelCalls: calls,
+                  isEstimated: usage["costIsEstimated"] as? Bool ?? false,
+                  isPartial: usage["costIsPartial"] as? Bool ?? false,
+                  isIncomplete: usage["usageIsIncomplete"] as? Bool ?? false)
+    }
+
+    /// A session's `usage.json`, which the harness rewrites as each turn ends.
+    init?(usageFile data: Data) {
+        guard let file = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let session = file["session"] as? [String: Any] else { return nil }
+        self.init(usage: session)
+    }
+
+    /// Reads a session's `usage.json`; nil when the harness has not written one.
+    static func record(cwd: String, sessionID: String, home: URL = GrokPaths.home) -> SessionCost? {
+        guard let directory = GrokPaths.sessionDirectory(cwd: cwd, sessionID: sessionID, home: home),
+              let data = try? Data(contentsOf: directory.appendingPathComponent("usage.json")) else { return nil }
+        return SessionCost(usageFile: data)
+    }
+
+    var dollars: Double? { ticks.map { Double($0) / Self.ticksPerDollar } }
+
+    /// The figure may be lower than what was really spent.
+    var mayUndercount: Bool { isPartial || isIncomplete }
+
+    /// What the card shows: `$1.23`, `<$0.01`, or `—` when no cost was reported.
+    var headline: String { dollars.map(Self.compact) ?? "—" }
+
+    /// To four decimal places, as Session usage prints it.
+    var precise: String? { dollars.map { String(format: "$%.4f", $0) } }
+
+    /// Cents up to $10,000, whole dollars past it, with thousands grouped: `$1,234.50`, `$12,346`.
+    static func compact(_ dollars: Double) -> String {
+        guard dollars.isFinite, dollars > 0 else { return "$0.00" }
+        if dollars < 0.01 { return "<$0.01" }
+        if dollars < 1_000 { return String(format: "$%.2f", dollars) }
+        if dollars < 10_000 {
+            let cents = UInt64((dollars * 100).rounded())
+            return "$" + UsageFormatting.groupThousands(cents / 100) + String(format: ".%02d", Int(cents % 100))
+        }
+        return "$" + UsageFormatting.groupThousands(UInt64(dollars.rounded()))
+    }
+
+    /// This report laid over the last one. The open session leaves out the cost of a partial bill
+    /// that `usage.json` still records, so a known figure stays, marked as possibly under-counting.
+    func merged(over previous: SessionCost?) -> SessionCost {
+        guard ticks == nil, let previous, let known = previous.ticks else { return self }
+        var merged = self
+        merged.ticks = known
+        merged.isPartial = true
+        merged.isEstimated = isEstimated || previous.isEstimated
+        merged.modelCalls = max(modelCalls, previous.modelCalls)
+        return merged
+    }
+}
+
+// MARK: - Card content
+
+/// What the Overview card shows, read from the store at each render. The store publishes every
+/// streamed chunk; the card draws again only when one of these changes.
+struct OverviewCardContent: Equatable {
+    var hasProject = false
+    var hasRepository = false
+    var branch = ""
+    var changedFiles = 0
+    var additions = 0
+    var deletions = 0
+    var conversationID: UUID?
+    /// The task's harness is connected, so its subagents can be inspected, stopped, and messaged.
+    var isLive = false
+    var cost: SessionCost?
+    var tokens: TokenCounts?
+    /// Running ones first (`OverviewPanelModel.orderedSubagents`).
+    var subagents: [SubagentState] = []
+    var teams: [A2ATeamState] = []
+    var backgroundWork = 0
+    var stoppingSubagents: Set<String> = []
+
+    var runningSubagents: Int { subagents.filter { OverviewPanelModel.isRunningStatus($0.status) }.count }
+
+    /// The folded card's summary: the cost first, then what changed, the branch's pull request (or
+    /// how many are open), and the subagents. A part with nothing to say is left out.
+    func summary(pullRequests: [PullRequestInfo]) -> [OverviewSummaryItem] {
+        var items: [OverviewSummaryItem] = []
+        if let cost, cost.ticks != nil { items.append(.cost(cost.headline)) }
+        if changedFiles > 0 { items.append(.changes(additions: additions, deletions: deletions)) }
+        if let current = pullRequests.first(where: \.isCurrentBranch) {
+            items.append(.pullRequest(number: current.number, state: current.state))
+        } else if !pullRequests.isEmpty {
+            items.append(.pullRequests(pullRequests.count))
+        }
+        if !subagents.isEmpty { items.append(.subagents(running: runningSubagents, total: subagents.count)) }
+        return items
+    }
+}
+
+extension OverviewCardContent {
+    @MainActor
+    init(store: AppStore, sessions: SessionFeatureModel, meters: TokenMeterModel, overview: OverviewPanelModel) {
+        hasProject = store.project != nil
+        hasRepository = store.workspace.hasRepository
+        branch = store.workspace.branch
+        let changes = store.workspace.changes
+        changedFiles = changes.count
+        additions = changes.reduce(0) { $0 + $1.additions }
+        deletions = changes.reduce(0) { $0 + $1.deletions }
+        let id = store.state.selectedConversationID
+        conversationID = id
+        isLive = id.map { store.clients[$0] != nil && store.loaded.contains($0) } ?? false
+        cost = overview.cost(for: id)
+        tokens = id.flatMap { meters.meters[$0]?.totals }
+        subagents = OverviewPanelModel.orderedSubagents(store.run.subagents)
+        teams = store.run.a2aTeams
+        if isLive {
+            let board = sessions.board(for: id)
+            backgroundWork = board.workflows.count + board.background.count + board.scheduled.count
+        }
+        stoppingSubagents = sessions.stoppingSubagents
+    }
+}
+
+/// One part of the folded card's summary.
+enum OverviewSummaryItem: Equatable, Identifiable {
+    case cost(String)
+    case changes(additions: Int, deletions: Int)
+    /// The current branch's pull request.
+    case pullRequest(number: Int, state: PullRequestState)
+    /// How many pull requests are open, when none is the current branch's.
+    case pullRequests(Int)
+    case subagents(running: Int, total: Int)
+
+    var id: String {
+        switch self {
+        case .cost: return "cost"
+        case .changes: return "changes"
+        case .pullRequest, .pullRequests: return "pull-requests"
+        case .subagents: return "subagents"
+        }
+    }
+
+    /// What VoiceOver reads for this part of the folded card.
+    var spoken: String {
+        switch self {
+        case .cost(let text): return text
+        case let .changes(additions, deletions): return "+\(additions) −\(deletions)"
+        case let .pullRequest(number, _): return "#\(number)"
+        case .pullRequests(let count):
+            return L10n.t("overview_summary_pull_requests", "Pull requests: {count}", ["count": String(count)])
+        case let .subagents(running, total):
+            return L10n.t("overview_summary_subagents", "Subagents: {running} running of {total}",
+                          ["running": String(running), "total": String(total)])
+        }
+    }
+}
+
+// MARK: - Model
+
+/// State and actions for the Overview card over the conversation: the task's cost, its changes for
+/// review, GitHub pull requests, and live subagent activity.
 @MainActor
 final class OverviewPanelModel: ObservableObject {
     weak var store: AppStore?
@@ -12,6 +214,13 @@ final class OverviewPanelModel: ObservableObject {
     @Published private(set) var inspectingSubagentIDs: Set<String> = []
     @Published private(set) var sendingMessageID: String?
     @Published var subagentNotice: String?
+    /// Each task's session cost, as last read.
+    @Published private(set) var costs: [UUID: SessionCost] = [:]
+
+    /// Where a task's own record is: the session's `usage.json`. Tests point it elsewhere.
+    var costRecord: (_ cwd: String, _ sessionID: String) -> SessionCost? = { cwd, sessionID in
+        SessionCost.record(cwd: cwd, sessionID: sessionID)
+    }
 
     private let service: PullRequestService
     private var prTask: Task<Void, Never>?
@@ -23,6 +232,59 @@ final class OverviewPanelModel: ObservableObject {
     init(store: AppStore, service: PullRequestService = PullRequestService()) {
         self.store = store
         self.service = service
+    }
+
+    // MARK: Card
+
+    /// Hides a card that shows, folded or not, and opens a hidden one: the toolbar button and ⌥⌘O.
+    func toggleCard() {
+        guard let store else { return }
+        setCard(store.overviewCard.isVisible ? .hidden : .expanded)
+    }
+
+    func expandCard() { setCard(.expanded) }
+    func collapseCard() { setCard(.collapsed) }
+    func hideCard() { setCard(.hidden) }
+
+    /// Opens the card from elsewhere, such as the conversation's subagent summary. Minimal mode,
+    /// which hides it, ends.
+    func showCard() {
+        guard let store else { return }
+        if store.minimalMode { store.minimalMode = false }
+        setCard(.expanded)
+    }
+
+    private func setCard(_ mode: OverviewCardMode) {
+        guard let store, store.overviewCard != mode else { return }
+        store.overviewCard = mode
+    }
+
+    // MARK: Session cost
+
+    func cost(for id: UUID?) -> SessionCost? { id.flatMap { costs[$0] } }
+
+    /// Reads a task's cost: at once from its session's `usage.json`, then from the open session,
+    /// which has also counted the turn in progress. It never starts a session.
+    func refreshCost(conversationID id: UUID?) async {
+        guard let store, let id, let task = store.task(id), let session = task.sessionID else { return }
+        // Another computer keeps its session's `usage.json`; nothing here can read it.
+        if task.remote == nil, let project = store.projectRecord(task.projectID), let recorded = costRecord(project.path, session) {
+            noteCost(recorded, conversationID: id)
+        }
+        guard let client = store.clients[id], store.loaded.contains(id) else { return }
+        do {
+            let result = try ExtensionResponse.unwrap(try await client.request("_x.ai/session/usage", params: ["sessionId": session], timeout: 15))
+            guard let usage = result["usage"] as? [String: Any], let cost = SessionCost(usage: usage) else { return }
+            noteCost(cost, conversationID: id)
+        } catch {
+            // The last figure stays; the next response reads it again.
+        }
+    }
+
+    /// Keeps a report of a task's cost, over the one before it (see `SessionCost.merged(over:)`).
+    func noteCost(_ cost: SessionCost, conversationID id: UUID) {
+        let merged = cost.merged(over: costs[id])
+        if costs[id] != merged { costs[id] = merged }
     }
 
     // MARK: Pull requests
@@ -74,6 +336,7 @@ final class OverviewPanelModel: ObservableObject {
         Task { [weak self] in
             await self?.store?.refreshWorkspace()
             await self?.refreshSubagents()
+            await self?.refreshCost(conversationID: self?.store?.state.selectedConversationID)
         }
     }
 
@@ -162,28 +425,20 @@ final class OverviewPanelModel: ObservableObject {
 
     // MARK: Navigation & PR actions
 
+    /// The side panel's Changes, where the task's edits are reviewed.
     func openReview() {
         guard let store else { return }
         store.features.files.scope = .changes
         store.showSidePanel(.files)
     }
 
-    func openFiles() {
+    /// Session usage (`/usage`): the tokens and cost the card sums up, in full.
+    func openUsage() {
         guard let store else { return }
-        store.features.files.scope = .all
-        store.showSidePanel(.files)
+        store.features.account.usageTab = .usage
+        store.sheet = .usage(.usage)
     }
 
-    func openTerminal() { store?.openTerminal() }
-
-    func openSideChat() {
-        guard let store else { return }
-        store.showSidePanel(.sideChat)
-        store.features.sideChat.requestFocus()
-    }
-
-    func openBrowser() { store?.openBrowser() }
-    func openPlugins() { store?.featurePanel = .plugins }
     func openGitGraph() { store?.features.gitGraph.open() }
 
     func openPullRequest(_ pr: PullRequestInfo) {
@@ -215,187 +470,260 @@ final class OverviewPanelModel: ObservableObject {
     }
 }
 
-// MARK: - Overview panel view
+// MARK: - Host
 
-/// The Overview tab in the right side panel: workspace shortcuts, GitHub pull requests,
-/// and live subagent activity, styled in compact translucent cards.
-struct OverviewPanelView: View {
-    @ObservedObject private var language = L10n.state
+/// Floats over the conversation's top-right corner, as `AppStore.overviewCard` says: the Overview
+/// card, its folded summary, or nothing. Like Codex's and Claude Code's task header, it is there with
+/// the side panel closed, and sits beside the panel rather than in it. It shows for a project,
+/// outside minimal mode.
+struct OverviewCardHost: View {
     @EnvironmentObject var store: AppStore
     @EnvironmentObject var overview: OverviewPanelModel
-    @EnvironmentObject var sideChat: SideChatModel
-    @EnvironmentObject var browser: BrowserModel
     @EnvironmentObject var sessions: SessionFeatureModel
+    @EnvironmentObject var meters: TokenMeterModel
+    @EnvironmentObject var tools: TranscriptToolsModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// How tall the conversation beside it is.
+    var availableHeight: CGFloat
+
+    /// Below the bottom of the card, the composer keeps this much of the conversation clear.
+    static let composerRoom: CGFloat = 170
+    static let minimumHeight: CGFloat = 160
+    static let edgeInset: CGFloat = 12
+
+    /// Hidden as well while there is no project or the window is in minimal mode.
+    var mode: OverviewCardMode { store.project != nil && !store.minimalMode ? store.overviewCard : .hidden }
+
+    var body: some View {
+        let mode = self.mode
+        let visible = mode.isVisible
+        let id = store.state.selectedConversationID
+        let content = OverviewCardContent(store: store, sessions: sessions, meters: meters, overview: overview)
+        // The find bar runs along the top of the conversation; the card waits below it.
+        let top = Self.edgeInset + (tools.findPresented ? 52 : 0)
+        ZStack(alignment: .topTrailing) {
+            switch mode {
+            case .expanded:
+                OverviewCard(content: content, store: store, maxHeight: max(Self.minimumHeight, availableHeight - top - Self.composerRoom))
+                    .equatable()
+                    .transition(.scale(scale: 0.94, anchor: .topTrailing).combined(with: .opacity))
+            case .collapsed:
+                OverviewSummaryPill(items: content.summary(pullRequests: overview.prSnapshot?.pullRequests ?? []), store: store)
+                    .equatable()
+                    .transition(.scale(scale: 0.94, anchor: .topTrailing).combined(with: .opacity))
+            case .hidden:
+                EmptyView()
+            }
+        }
+        .padding(.top, top).padding(.trailing, Self.edgeInset)
+        .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.86), value: mode)
+        .task(id: "\(visible)|\(store.project?.path ?? "")|\(store.workspace.branch)") {
+            if visible { overview.loadPullRequests() }
+        }
+        .task(id: "\(visible)|\(id?.uuidString ?? "")") {
+            if visible { await overview.refreshSubagents() }
+        }
+        // Again after each model response (the session's totals move) and when a turn ends.
+        .task(id: CostRefresh(visible: visible, conversationID: id, totals: content.tokens, running: store.run.isRunning)) {
+            if visible { await overview.refreshCost(conversationID: id) }
+        }
+    }
+
+    private struct CostRefresh: Equatable {
+        var visible: Bool
+        var conversationID: UUID?
+        var totals: TokenCounts?
+        var running: Bool
+    }
+}
+
+// MARK: - Card
+
+/// The open Overview card: the session's cost, the changes to review, the branch's pull requests,
+/// and the task's subagents, on glass over the conversation.
+struct OverviewCard: View, Equatable {
+    @ObservedObject private var language = L10n.state
+    @EnvironmentObject var overview: OverviewPanelModel
+    let content: OverviewCardContent
+    /// Not observed: the card only tells the store what was chosen.
+    let store: AppStore
+    /// The most the card may take; past it, its sections scroll.
+    let maxHeight: CGFloat
     @State private var expandedPRs: Set<Int> = []
     @State private var expandedSubagents: Set<String> = []
+    @State private var sectionsHeight: CGFloat = 0
 
-    private var changesCount: Int { store.workspace.changes.count }
-    private var totalAdditions: Int { store.workspace.changes.reduce(0) { $0 + $1.additions } }
-    private var totalDeletions: Int { store.workspace.changes.reduce(0) { $0 + $1.deletions } }
-    private var sideChatCount: Int {
-        guard let id = store.state.selectedConversationID else { return 0 }
-        return sideChat.thread(id).filter { $0.role == .question }.count
-    }
-    private var openBrowserTabs: Int { browser.pages.filter { $0.url != nil }.count }
-    private var subagents: [SubagentState] { OverviewPanelModel.orderedSubagents(store.run.subagents) }
-    private var runningSubagentCount: Int { subagents.filter { OverviewPanelModel.isRunningStatus($0.status) }.count }
-    private var backgroundWorkCount: Int {
-        let id = store.state.selectedConversationID
-        let isLive = id.map { store.clients[$0] != nil && store.loaded.contains($0) } ?? false
-        guard isLive else { return 0 }
-        let board = sessions.board(for: id)
-        return board.workflows.count + board.background.count + board.scheduled.count
+    static let width: CGFloat = 320
+    static let headerHeight: CGFloat = 40
+    static let cornerRadius: CGFloat = 14
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.content == rhs.content && lhs.maxHeight == rhs.maxHeight
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                overviewCard
-                pullRequestsCard
-                if !store.run.a2aTeams.isEmpty {
-                    a2aTeamsCard
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            Divider().overlay(Theme.line.opacity(0.3))
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    costSection
+                    reviewSection
+                    pullRequestsSection
+                    if !content.teams.isEmpty { teamsSection }
+                    subagentsSection
                 }
-                subagentsCard
+                .padding(8)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { sectionsHeight = $0 }
             }
-            .padding(12)
+            .scrollBounceBehavior(.basedOnSize)
+            // As tall as the sections, up to what the conversation leaves; then they scroll.
+            .frame(height: max(1, min(sectionsHeight, maxHeight - Self.headerHeight)))
         }
-        .task(id: "\(store.project?.path ?? "")|\(store.workspace.branch)") {
-            overview.loadPullRequests()
-        }
-        .task(id: store.state.selectedConversationID) {
-            await overview.refreshSubagents()
-        }
+        .frame(width: Self.width)
+        .clipShape(RoundedRectangle(cornerRadius: Self.cornerRadius))
+        .glassSurface(cornerRadius: Self.cornerRadius)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(L10n.t("overview", "Overview"))
+        .accessibilityIdentifier("overview-card")
     }
 
-    // MARK: - Overview card
+    // MARK: Header
 
-    private var overviewCard: some View {
-        OverviewSectionCard {
-            HStack(spacing: 6) {
-                Text(L10n.t("overview", "Overview"))
-                    .font(.system(size: 12, weight: .semibold))
+    private var header: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "square.grid.2x2")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Theme.muted)
+                .accessibilityHidden(true)
+            Text(L10n.t("overview", "Overview"))
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(Theme.ink)
+                .fixedSize()
+            if content.hasRepository, !content.branch.isEmpty {
+                Button { overview.openGitGraph() } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.triangle.branch").font(.system(size: 9.5, weight: .medium))
+                        Text(content.branch).font(.system(size: 11, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                    }
                     .foregroundStyle(Theme.muted)
-                Spacer(minLength: 4)
-                if store.workspace.hasRepository, !store.workspace.branch.isEmpty {
-                    Button { overview.openGitGraph() } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "arrow.triangle.branch").font(.system(size: 10, weight: .medium))
-                            Text(store.workspace.branch).font(.system(size: 11, weight: .medium)).lineLimit(1).truncationMode(.middle)
-                        }
-                        .foregroundStyle(Theme.muted)
-                        .padding(.horizontal, 7).padding(.vertical, 3)
-                        .background(Theme.hover.opacity(0.6), in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .help(L10n.t("overview_open_git_graph", "Open Git Graph"))
+                    .padding(.horizontal, 7).padding(.vertical, 3)
+                    .background(Theme.hover.opacity(0.6), in: Capsule())
                 }
-                IconButton(icon: "arrow.clockwise", help: L10n.t("overview_refresh", "Refresh overview"), size: 22) {
-                    overview.refreshAll()
-                }
+                .buttonStyle(.plain)
+                .help(L10n.t("overview_open_git_graph", "Open Git Graph"))
             }
-            .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 6)
+            Spacer(minLength: 4)
+            IconButton(icon: "arrow.clockwise", help: L10n.t("overview_refresh", "Refresh overview"), size: 22) {
+                overview.refreshAll()
+            }
+            IconButton(icon: "chevron.up", help: L10n.t("overview_collapse", "Collapse overview"), size: 22) {
+                overview.collapseCard()
+            }
+            IconButton(icon: "xmark", help: L10n.t("overview_hide", "Hide overview · ⌥⌘O"), size: 22) {
+                overview.hideCard()
+            }
+        }
+        .padding(.leading, 12).padding(.trailing, 7)
+        .frame(height: Self.headerHeight)
+    }
 
-            VStack(spacing: 1) {
-                OverviewNavigationRow(
-                    symbol: "doc.text.magnifyingglass",
-                    title: L10n.t("overview_review", "Review"),
-                    disabled: store.project == nil,
-                    action: overview.openReview
-                ) {
-                    if changesCount > 0 {
-                        HStack(spacing: 5) {
-                            if totalAdditions > 0 {
-                                Text("+\(totalAdditions)").foregroundStyle(Theme.green)
+    // MARK: Session cost
+
+    private var costCaption: String {
+        guard content.conversationID != nil else { return L10n.t("overview_cost_no_task", "Start a task to track its cost.") }
+        guard let cost = content.cost else { return L10n.t("overview_cost_no_usage", "No usage recorded yet.") }
+        guard cost.ticks != nil else { return L10n.t("overview_cost_unreported", "The provider reports no cost.") }
+        guard let tokens = content.tokens, tokens.promptTokens > 0 || tokens.output > 0 else { return cost.precise ?? "" }
+        var caption = L10n.t("overview_cost_tokens", "↑ {input} · ↓ {output}", [
+            "input": UsageFormatting.tokensBig(UInt64(max(0, tokens.promptTokens))),
+            "output": UsageFormatting.tokensBig(UInt64(max(0, tokens.output))),
+        ])
+        if let rate = tokens.cacheHitRate, rate > 0 {
+            caption += " · " + L10n.t("overview_cost_cached", "{percent}% cached", ["percent": String(Int((rate * 100).rounded()))])
+        }
+        return caption
+    }
+
+    private var costSection: some View {
+        let cost = content.cost
+        return OverviewSectionCard {
+            Button(action: overview.openUsage) {
+                HStack(alignment: .center, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(L10n.t("overview_session_cost", "Session cost"))
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Theme.muted)
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text(cost?.headline ?? "—")
+                                .font(.system(size: 22, weight: .semibold, design: .rounded).monospacedDigit())
+                                .foregroundStyle(Theme.ink)
+                                .accessibilityIdentifier("overview-cost-value")
+                            if cost?.isEstimated == true {
+                                OverviewBadge(text: L10n.t("overview_cost_estimated", "Estimated"))
                             }
-                            if totalDeletions > 0 {
-                                Text("−\(totalDeletions)").foregroundStyle(Theme.red)
+                            if cost?.mayUndercount == true {
+                                OverviewBadge(text: L10n.t("overview_cost_partial", "Partial"), tint: .orange)
                             }
-                            OverviewCountPill(count: changesCount)
                         }
-                        .font(.system(size: 11, design: .monospaced))
-                    }
-                }
-
-                OverviewNavigationRow(
-                    symbol: "folder",
-                    title: L10n.t("files", "Files"),
-                    disabled: store.project == nil,
-                    action: overview.openFiles
-                ) { EmptyView() }
-
-                OverviewNavigationRow(
-                    symbol: "terminal",
-                    title: L10n.t("terminal", "Terminal"),
-                    disabled: store.project == nil,
-                    action: overview.openTerminal
-                ) { EmptyView() }
-
-                OverviewNavigationRow(
-                    symbol: "bubble.left.and.text.bubble.right",
-                    title: L10n.t("side_chat", "Side chat"),
-                    action: overview.openSideChat
-                ) {
-                    if sideChatCount > 0 { OverviewCountPill(count: sideChatCount) }
-                }
-
-                OverviewNavigationRow(
-                    symbol: "globe",
-                    title: L10n.t("browser", "Browser"),
-                    action: overview.openBrowser
-                ) {
-                    if openBrowserTabs > 0 { OverviewCountPill(count: openBrowserTabs) }
-                }
-
-                OverviewNavigationRow(
-                    symbol: "puzzlepiece.extension",
-                    title: L10n.t("overview_plugins", "Plugins"),
-                    showsChevron: true,
-                    action: overview.openPlugins
-                ) { EmptyView() }
-
-                if !store.run.plan.isEmpty {
-                    let completed = store.run.plan.filter { $0.status == "completed" }.count
-                    OverviewNavigationRow(
-                        symbol: "list.bullet.clipboard",
-                        title: L10n.t("overview_plan", "Plan"),
-                        showsChevron: true,
-                        action: { store.featurePanel = .plan }
-                    ) {
-                        Text("\(completed)/\(store.run.plan.count)")
+                        Text(costCaption)
                             .font(.system(size: 11, design: .monospaced))
                             .foregroundStyle(Theme.muted)
+                            .lineLimit(1)
                     }
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(Theme.muted.opacity(0.75))
+                        .accessibilityHidden(true)
                 }
-
-                if let goal = store.run.goal, goal.status != "cleared" {
-                    OverviewNavigationRow(
-                        symbol: "scope",
-                        title: L10n.t("overview_goal", "Goal"),
-                        showsChevron: true,
-                        action: { store.featurePanel = .goals }
-                    ) {
-                        Text(goal.status.replacingOccurrences(of: "_", with: " ").capitalized)
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(goal.isActive ? Theme.accent : Theme.muted)
-                    }
-                }
+                .padding(.horizontal, 12).padding(.vertical, 10)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 6).padding(.bottom, 6)
+            .buttonStyle(.plain)
+            .help([cost?.precise, L10n.t("overview_cost_open_usage", "Show session usage")].compactMap { $0 }.joined(separator: " · "))
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("overview-cost")
         }
     }
 
-    // MARK: - Pull Requests card
+    // MARK: Review
 
-    private var pullRequestsCard: some View {
+    private var reviewSection: some View {
+        OverviewSectionCard {
+            OverviewNavigationRow(
+                symbol: "doc.text.magnifyingglass",
+                title: L10n.t("overview_review", "Review"),
+                showsChevron: true,
+                disabled: !content.hasProject,
+                action: overview.openReview
+            ) {
+                if content.changedFiles > 0 {
+                    HStack(spacing: 5) {
+                        if content.additions > 0 { Text("+\(content.additions)").foregroundStyle(Theme.green) }
+                        if content.deletions > 0 { Text("−\(content.deletions)").foregroundStyle(Theme.red) }
+                        OverviewCountPill(count: content.changedFiles)
+                    }
+                    .font(.system(size: 11, design: .monospaced))
+                } else {
+                    Text(L10n.t("overview_review_clean", "No changes"))
+                        .font(.system(size: 11))
+                        .foregroundStyle(Theme.muted)
+                }
+            }
+            .padding(4)
+            .accessibilityIdentifier("overview-review")
+        }
+    }
+
+    // MARK: Pull requests
+
+    private var pullRequestsSection: some View {
         let prs = overview.prSnapshot?.pullRequests ?? []
         return OverviewSectionCard {
             HStack(spacing: 6) {
-                Text(L10n.t("overview_pull_requests", "Pull Requests"))
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Theme.muted)
-                if !prs.isEmpty {
-                    OverviewCountPill(count: prs.count)
-                }
+                OverviewSectionTitle(text: L10n.t("overview_pull_requests", "Pull Requests"))
+                if !prs.isEmpty { OverviewCountPill(count: prs.count) }
                 Spacer(minLength: 4)
                 if overview.prSnapshot?.repository != nil {
                     IconButton(icon: "arrow.up.forward", help: L10n.t("overview_open_on_github", "Open on GitHub"), size: 22) {
@@ -404,23 +732,23 @@ struct OverviewPanelView: View {
                 }
                 if overview.loadingPRs {
                     ProgressView().controlSize(.mini).frame(width: 22, height: 22)
-                } else if store.project != nil {
+                } else if content.hasProject {
                     IconButton(icon: "arrow.clockwise", help: L10n.t("overview_refresh_prs", "Refresh pull requests"), size: 22) {
                         overview.loadPullRequests(force: true)
                     }
                 }
             }
-            .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 6)
+            .padding(.leading, 12).padding(.trailing, 6).padding(.top, 8).padding(.bottom, 4)
 
-            if store.project == nil {
-                overviewEmptyCaption(L10n.t("overview_pr_no_project", "Open a project to see pull requests."))
+            if !content.hasProject {
+                OverviewCaption(text: L10n.t("overview_pr_no_project", "Open a project to see pull requests."))
             } else if overview.loadingPRs && overview.prSnapshot == nil {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.mini)
                     Text(L10n.t("overview_pr_loading", "Checking pull requests…"))
                         .font(.system(size: 12)).foregroundStyle(Theme.muted)
                 }
-                .padding(.horizontal, 12).padding(.vertical, 10)
+                .padding(.horizontal, 12).padding(.top, 2).padding(.bottom, 10)
             } else if !prs.isEmpty {
                 VStack(spacing: 2) {
                     ForEach(prs) { pr in
@@ -439,7 +767,7 @@ struct OverviewPanelView: View {
                         )
                     }
                 }
-                .padding(.horizontal, 6).padding(.bottom, 6)
+                .padding(.horizontal, 4).padding(.bottom, 4)
             } else if let note = overview.prSnapshot?.note {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(note.message)
@@ -452,30 +780,29 @@ struct OverviewPanelView: View {
                         .buttonStyle(OverviewActionButtonStyle())
                     }
                 }
-                .padding(.horizontal, 12).padding(.top, 2).padding(.bottom, 12)
+                .padding(.horizontal, 12).padding(.top, 2).padding(.bottom, 10)
             } else if overview.prSnapshot?.repository == nil {
-                overviewEmptyCaption(L10n.t("overview_pr_no_remote", "No GitHub remote detected."))
+                OverviewCaption(text: L10n.t("overview_pr_no_remote", "No GitHub remote detected."))
             } else {
-                overviewEmptyCaption(L10n.t("overview_pr_empty", "No open pull requests."))
+                OverviewCaption(text: L10n.t("overview_pr_empty", "No open pull requests."))
             }
         }
+        .accessibilityIdentifier("overview-pull-requests")
     }
 
-    // MARK: - A2A Agent Teams card
+    // MARK: A2A agent teams
 
-    private var a2aTeamsCard: some View {
+    private var teamsSection: some View {
         OverviewSectionCard {
             HStack(spacing: 6) {
-                Text("A2A Agent Team")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Theme.muted)
-                OverviewCountPill(count: store.run.a2aTeams.count, accented: true, spinning: false)
+                OverviewSectionTitle(text: "A2A Agent Team")
+                OverviewCountPill(count: content.teams.count, accented: true)
                 Spacer(minLength: 4)
             }
-            .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 6)
+            .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 4)
 
-            VStack(alignment: .leading, spacing: 10) {
-                ForEach(store.run.a2aTeams) { team in
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(content.teams) { team in
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(spacing: 6) {
                             Image(systemName: "network").font(.system(size: 11)).foregroundStyle(Theme.accent)
@@ -508,26 +835,26 @@ struct OverviewPanelView: View {
                     .background(Theme.hover.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
                 }
             }
-            .padding(.horizontal, 12).padding(.bottom, 12)
+            .padding(.horizontal, 8).padding(.bottom, 8)
         }
     }
 
-    // MARK: - Subagents card
+    // MARK: Subagents
 
-    private var subagentsCard: some View {
-        let conversationID = store.state.selectedConversationID
+    private var subagentsSection: some View {
+        let subagents = content.subagents
+        let running = content.runningSubagents
+        let canInteract = content.isLive && content.conversationID != nil
         return OverviewSectionCard {
             HStack(spacing: 6) {
-                Text(L10n.t("overview_subagents", "Subagents"))
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Theme.muted)
+                OverviewSectionTitle(text: L10n.t("overview_subagents", "Subagents"))
                 if !subagents.isEmpty {
-                    OverviewCountPill(count: subagents.count, accented: runningSubagentCount > 0, spinning: runningSubagentCount > 0)
+                    OverviewCountPill(count: subagents.count, accented: running > 0, spinning: running > 0)
                 }
                 Spacer(minLength: 4)
                 if overview.refreshingSubagents {
                     ProgressView().controlSize(.mini).frame(width: 22, height: 22)
-                } else if overview.isLiveConversation {
+                } else if content.isLive {
                     IconButton(icon: "arrow.clockwise", help: L10n.t("overview_refresh_subagents", "Refresh subagents"), size: 22) {
                         Task { await overview.refreshSubagents() }
                     }
@@ -550,7 +877,7 @@ struct OverviewPanelView: View {
                 .fixedSize()
                 .help(L10n.t("overview_subagent_options", "Subagent options"))
             }
-            .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 6)
+            .padding(.leading, 12).padding(.trailing, 6).padding(.top, 8).padding(.bottom, 4)
 
             if let notice = overview.subagentNotice {
                 HStack(alignment: .top, spacing: 6) {
@@ -565,15 +892,13 @@ struct OverviewPanelView: View {
             if !subagents.isEmpty {
                 VStack(spacing: 2) {
                     ForEach(subagents) { agent in
-                        let isExpanded = expandedSubagents.contains(agent.id)
-                        let stopping = sessions.stoppingSubagents.contains(agent.id)
                         OverviewSubagentRowView(
                             agent: agent,
-                            isExpanded: isExpanded,
-                            isStopping: stopping,
+                            isExpanded: expandedSubagents.contains(agent.id),
+                            isStopping: content.stoppingSubagents.contains(agent.id),
                             isInspecting: overview.inspectingSubagentIDs.contains(agent.id),
                             isSendingMessage: overview.sendingMessageID == agent.id,
-                            canInteract: overview.isLiveConversation && conversationID != nil,
+                            canInteract: canInteract,
                             onToggle: {
                                 FoldMotion.toggle {
                                     if expandedSubagents.remove(agent.id) == nil {
@@ -590,7 +915,7 @@ struct OverviewPanelView: View {
                         )
                     }
                 }
-                .padding(.horizontal, 6).padding(.bottom, 6)
+                .padding(.horizontal, 4).padding(.bottom, 4)
             } else {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(L10n.t("overview_subagents_empty", "No subagents in this task yet."))
@@ -601,10 +926,10 @@ struct OverviewPanelView: View {
                     }
                     .buttonStyle(OverviewActionButtonStyle())
                 }
-                .padding(.horizontal, 12).padding(.top, 2).padding(.bottom, 12)
+                .padding(.horizontal, 12).padding(.top, 2).padding(.bottom, 10)
             }
 
-            if backgroundWorkCount > 0 {
+            if content.backgroundWork > 0 {
                 Divider().overlay(Theme.line.opacity(0.3)).padding(.horizontal, 10)
                 OverviewNavigationRow(
                     symbol: "checklist",
@@ -612,24 +937,105 @@ struct OverviewPanelView: View {
                     showsChevron: true,
                     action: { store.sheet = .tasks }
                 ) {
-                    OverviewCountPill(count: backgroundWorkCount)
+                    OverviewCountPill(count: content.backgroundWork)
                 }
-                .padding(.horizontal, 6).padding(.vertical, 4)
+                .padding(4)
             }
         }
+        .accessibilityIdentifier("overview-subagents")
+    }
+}
+
+// MARK: - Folded card
+
+/// The Overview card folded into one line under the toolbar: the session's cost, the changes, the
+/// branch's pull request, and the subagents. A click opens the card again.
+struct OverviewSummaryPill: View, Equatable {
+    @ObservedObject private var language = L10n.state
+    let items: [OverviewSummaryItem]
+    /// Not observed: the pill only tells the store what was chosen.
+    let store: AppStore
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.items == rhs.items }
+
+    var body: some View {
+        Button { store.features.overview.expandCard() } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "square.grid.2x2")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Theme.muted)
+                if items.isEmpty {
+                    Text(L10n.t("overview", "Overview"))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Theme.ink)
+                }
+                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                    if index > 0 {
+                        Circle().fill(Theme.muted.opacity(0.5)).frame(width: 3, height: 3)
+                    }
+                    itemView(item)
+                }
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(Theme.muted.opacity(0.75))
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 30)
+            .fixedSize()
+            .glassSurface(in: Capsule(), interactive: true)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help(L10n.t("overview_expand", "Show overview"))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(L10n.t("overview_summary", "Overview summary"))
+        .accessibilityValue(items.map(\.spoken).joined(separator: ", "))
+        .accessibilityIdentifier("overview-summary")
     }
 
-    private func overviewEmptyCaption(_ text: String) -> some View {
-        Text(text)
-            .font(.system(size: 12))
-            .foregroundStyle(Theme.muted)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 12).padding(.top, 2).padding(.bottom, 12)
+    @ViewBuilder
+    private func itemView(_ item: OverviewSummaryItem) -> some View {
+        switch item {
+        case .cost(let text):
+            Text(text)
+                .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                .foregroundStyle(Theme.ink)
+        case let .changes(additions, deletions):
+            HStack(spacing: 3) {
+                Text("+\(additions)").foregroundStyle(Theme.green)
+                Text("−\(deletions)").foregroundStyle(Theme.red)
+            }
+            .font(.system(size: 11, design: .monospaced))
+        case let .pullRequest(number, state):
+            HStack(spacing: 3) {
+                Image(systemName: state == .merged ? "arrow.triangle.merge" : "arrow.triangle.pull")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(PullRequestRowView.color(for: state))
+                Text("#\(number)").font(.system(size: 11.5, weight: .medium).monospacedDigit()).foregroundStyle(Theme.ink)
+            }
+        case .pullRequests(let count):
+            HStack(spacing: 3) {
+                Image(systemName: "arrow.triangle.pull").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Theme.muted)
+                Text("\(count)").font(.system(size: 11.5, weight: .medium).monospacedDigit()).foregroundStyle(Theme.ink)
+            }
+        case let .subagents(running, total):
+            HStack(spacing: 4) {
+                if running > 0 {
+                    ProgressView().controlSize(.mini).scaleEffect(0.6).frame(width: 10, height: 10)
+                    Text("\(running)").foregroundStyle(Theme.accent)
+                } else {
+                    Image(systemName: "person.2").font(.system(size: 10.5, weight: .medium)).foregroundStyle(Theme.muted)
+                    Text("\(total)").foregroundStyle(Theme.ink)
+                }
+            }
+            .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+        }
     }
 }
 
 // MARK: - Shared Overview components
 
+/// A group of the card's rows, a shade apart from the glass around it.
 private struct OverviewSectionCard<Content: View>: View {
     @ViewBuilder let content: () -> Content
 
@@ -638,8 +1044,47 @@ private struct OverviewSectionCard<Content: View>: View {
             content()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.surface.opacity(0.65), in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line.opacity(0.32), lineWidth: 0.5))
+        .background(Theme.hover.opacity(0.32), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.line.opacity(0.22), lineWidth: 0.5))
+    }
+}
+
+private struct OverviewSectionTitle: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 11.5, weight: .semibold))
+            .foregroundStyle(Theme.muted)
+            .lineLimit(1)
+    }
+}
+
+private struct OverviewCaption: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 12))
+            .foregroundStyle(Theme.muted)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 12).padding(.top, 2).padding(.bottom, 10)
+    }
+}
+
+/// A word beside the cost, such as Estimated.
+private struct OverviewBadge: View {
+    let text: String
+    var tint: Color = Theme.muted
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(tint)
+            .padding(.horizontal, 6).padding(.vertical, 2)
+            .background(tint.opacity(0.14), in: Capsule())
+            .lineLimit(1)
+            .fixedSize()
     }
 }
 
@@ -737,8 +1182,10 @@ private struct PullRequestRowView: View {
         pr.state == .merged ? "arrow.triangle.merge" : "arrow.triangle.pull"
     }
 
-    private var stateColor: Color {
-        switch pr.state {
+    private var stateColor: Color { Self.color(for: pr.state) }
+
+    static func color(for state: PullRequestState) -> Color {
+        switch state {
         case .open: return Theme.green
         case .draft: return Theme.muted
         case .merged: return Color.purple

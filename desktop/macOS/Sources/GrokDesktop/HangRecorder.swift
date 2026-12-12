@@ -253,7 +253,7 @@ enum HangContext {
             let running = store.runs.values.filter(\.isRunning).count
             lines.append("Tasks running: \(running)")
             lines.append("Selected task: \(store.conversation?.messages.count ?? 0) messages, \(store.run.isRunning ? "running (\(store.run.phase))" : "idle")")
-            lines.append("Side panel: \(store.showInspector ? store.sidePanelTab.rawValue : "closed"); minimal mode: \(store.minimalMode ? "on" : "off")")
+            lines.append("Side panel: \(store.showInspector ? store.sidePanelTab.rawValue : "closed"); overview: \(store.overviewCard.rawValue); minimal mode: \(store.minimalMode ? "on" : "off")")
         }
         return lines.joined(separator: "\n")
     }

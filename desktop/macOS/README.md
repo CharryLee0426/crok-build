@@ -128,12 +128,20 @@ only while it is visible.
    bookmarks across once macOS has confirmed it's you. Drag the panel's left edge to
    resize it; double-click the edge to reset it. Drag a file from the panel onto
    the prompt to attach it.
-4. Type **/** in the composer, or press **⇧⌘P**, to browse commands and skills.
+4. The **Overview** card floats over the conversation's top-right corner, side
+   panel open or not. It shows what the session has cost so far (from the
+   harness's own ledger; click it for Session usage), the changes to **Review**
+   (which opens Changes), the branch's pull requests, and the task's subagents,
+   running ones first. Its chevron folds it into a one-line summary (cost,
+   changes, pull request, subagents); click the summary to open it again. Hide
+   or show it with the toolbar's Overview button or **⌥⌘O**; the choice is kept
+   between launches.
+5. Type **/** in the composer, or press **⇧⌘P**, to browse commands and skills.
    Use the arrow keys to navigate, **Tab** to complete a command, **Return** to
    select it, and **Escape** to dismiss. Commands with arguments fill the composer
    so you can add details before sending. The **+** menu and **Extensions** menu
    provide direct access to the same features.
-5. Under the composer, click the branch name to switch branches: search local and
+6. Under the composer, click the branch name to switch branches: search local and
    remote branches (a remote one is checked out as a local tracking branch), or
    type a new name to create a branch from the current commit. Uncommitted changes
    come along, and Git refuses a switch that would overwrite them; switching waits
