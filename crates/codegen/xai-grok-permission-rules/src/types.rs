@@ -147,6 +147,7 @@ pub enum ToolFilter {
     AgentMessage,
 }
 
+/// Where a permission rule came from. `CommandLine` is `--permission-mode`: no file, so no path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RequirementSource {
     Unknown,
@@ -156,6 +157,7 @@ pub enum RequirementSource {
     ManagedConfig { path: std::path::PathBuf },
     Config { path: std::path::PathBuf },
     Settings { path: std::path::PathBuf },
+    CommandLine,
 }
 
 impl std::fmt::Display for RequirementSource {
@@ -170,6 +172,7 @@ impl std::fmt::Display for RequirementSource {
             Self::ManagedConfig { path } => write!(f, "{} (managed config)", path.display()),
             Self::Config { path } => write!(f, "{} (config)", path.display()),
             Self::Settings { path } => write!(f, "{} (settings)", path.display()),
+            Self::CommandLine => f.write_str("--permission-mode (command line)"),
         }
     }
 }

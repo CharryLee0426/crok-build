@@ -955,6 +955,15 @@ pub async fn run(
             &args.allow_rules,
             &args.deny_rules,
         ),
+        session_permission_mode: crate::headless::parse_permission_mode_flag(
+            args.permission_mode_flag.as_deref(),
+        )
+        .unwrap_or_else(|e| {
+            eprintln!("warning: {e}, ignoring");
+            None
+        })
+        .as_ref()
+        .map(Into::into),
         default_yolo_mode: launch_yolo.yolo,
         default_auto_mode: launch_auto && !launch_yolo.yolo,
         status_line: false,

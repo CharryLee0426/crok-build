@@ -1626,6 +1626,7 @@ pub(crate) async fn run_shell_child(
         ctx.hook_registry.clone(),
         ctx.workspace_ops.clone(),
         vec![],
+        None,
         ctx.todo_gate,
         ctx.remote_settings.clone(),
         std::mem::take(&mut ctx.laziness_debug_log),

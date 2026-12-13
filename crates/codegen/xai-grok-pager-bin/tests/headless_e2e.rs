@@ -406,11 +406,10 @@ fn agent_edits_and_creates_files() {
     sandbox.assert_offline();
 }
 
-/// `--permission-mode acceptEdits` should let file edits run without a prompt, as the permissions
-/// guide documents. Today the flag only reaches the agent definition (subagents), not the main
-/// session's permission rules, so headless crok still refuses the edit.
+/// `--permission-mode acceptEdits` lets file edits run without a prompt, as the permissions guide
+/// documents: the flag reaches the main session's permission rules the way a settings
+/// `defaultMode: acceptEdits` does, not only the agent definitions.
 #[test]
-#[ignore = "product bug: --permission-mode acceptEdits does not auto-approve edits"]
 fn permission_mode_accept_edits_flag_applies_edits() {
     let model = editing_model();
     let sandbox = Sandbox::with_model(&model);
@@ -430,6 +429,65 @@ fn permission_mode_accept_edits_flag_applies_edits() {
         "{}",
         run.describe()
     );
+}
+
+/// `--permission-mode` outranks a settings `defaultMode`, in both directions: `default` keeps the
+/// edit behind a prompt over a settings `acceptEdits`, and `acceptEdits` applies it over `dontAsk`.
+#[test]
+fn permission_mode_flag_outranks_settings_default_mode() {
+    let model = editing_model();
+    let sandbox = Sandbox::with_model(&model);
+    sandbox.git_init();
+    let greeting = sandbox.project.join("greeting.txt");
+    let claude = sandbox.home.join(".claude");
+    std::fs::create_dir_all(&claude).unwrap();
+    let settings_mode = |mode: &str| {
+        std::fs::write(
+            claude.join("settings.json"),
+            format!(r#"{{"permissions": {{"defaultMode": "{mode}"}}}}"#),
+        )
+        .unwrap();
+    };
+
+    std::fs::write(&greeting, "hello world\n").unwrap();
+    settings_mode("acceptEdits");
+    let held = sandbox.run(&[
+        "-p",
+        "edit the greeting",
+        "--output-format",
+        "json",
+        "--permission-mode",
+        "default",
+    ]);
+    held.assert_success();
+    assert_eq!(
+        held.stdout_json()["stopReason"],
+        "cancelled",
+        "{}",
+        held.describe()
+    );
+    assert_eq!(
+        std::fs::read_to_string(&greeting).unwrap(),
+        "hello world\n",
+        "--permission-mode default must outrank settings acceptEdits:\n{}",
+        held.describe()
+    );
+
+    settings_mode("dontAsk");
+    let applied = sandbox.run(&[
+        "-p",
+        "edit the greeting",
+        "--permission-mode",
+        "acceptEdits",
+    ]);
+    applied.assert_success();
+    assert_eq!(
+        std::fs::read_to_string(&greeting).unwrap(),
+        "hello crok\n",
+        "--permission-mode acceptEdits must outrank settings dontAsk:\n{}",
+        applied.describe()
+    );
+    sandbox.assert_offline();
 }
 
 // ── failures end the run ──────────────────────────────────────────────────────

@@ -955,6 +955,19 @@ impl PermissionMode {
 }
 const _: () =
     assert!(PermissionMode::VALID_VALUES.len() == <PermissionMode as strum::EnumCount>::COUNT);
+/// The settings `defaultMode` a `--permission-mode` value means, for session permission resolution.
+impl From<&PermissionMode> for xai_grok_permission_rules::rules::DefaultPermissionMode {
+    fn from(mode: &PermissionMode) -> Self {
+        match mode {
+            PermissionMode::Default => Self::Default,
+            PermissionMode::AcceptEdits => Self::AcceptEdits,
+            PermissionMode::Auto => Self::Auto,
+            PermissionMode::DontAsk => Self::DontAsk,
+            PermissionMode::BypassPermissions => Self::BypassPermissions,
+            PermissionMode::Plan => Self::Plan,
+        }
+    }
+}
 #[derive(
     Debug,
     Clone,
@@ -1621,6 +1634,24 @@ impl AgentDefinition {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Every `--permission-mode` spelling maps to the settings `defaultMode` of the same spelling, so the CLI flag and a settings file mean the same mode.
+    #[test]
+    fn permission_mode_maps_to_same_spelled_default_mode() {
+        use std::str::FromStr;
+        use xai_grok_permission_rules::rules::DefaultPermissionMode;
+        for spelling in PermissionMode::VALID_VALUES {
+            let mode: PermissionMode =
+                serde_json::from_value(serde_json::Value::String((*spelling).to_string()))
+                    .unwrap_or_else(|e| panic!("{spelling}: {e}"));
+            let mapped = DefaultPermissionMode::from(&mode);
+            assert_eq!(
+                Ok(mapped),
+                DefaultPermissionMode::from_str(spelling),
+                "{spelling}"
+            );
+            assert_eq!(mapped.as_str(), *spelling);
+        }
+    }
     /// Pins the `spawn_subagent` rename to the shared predicate.
     #[test]
     fn task_tool_rename_matches_task_tool_id_predicate() {
