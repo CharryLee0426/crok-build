@@ -188,4 +188,45 @@ mod tests {
         assert!(meets(&new, "identifier \"dev.chenli.crok.unit-test\"").is_ok());
         assert!(meets(&new, "identifier \"dev.chenli.crok.other\"").is_err());
     }
+
+    #[test]
+    fn labels_for_the_json_events() {
+        assert_eq!(Permissions::Kept.label(), "kept");
+        assert_eq!(Permissions::NothingToKeep.label(), "none");
+        assert_eq!(
+            Permissions::Lost {
+                requirement: "r".into(),
+                reason: "why".into()
+            }
+            .label(),
+            "lost"
+        );
+    }
+
+    #[test]
+    fn requirements_are_found_on_any_line_and_empty_ones_ignored() {
+        let text = "Executable=/x\n  # designated => anchor apple generic\n";
+        assert_eq!(
+            parse_requirement(text).as_deref(),
+            Some("anchor apple generic")
+        );
+        assert_eq!(parse_requirement("designated =>   \n"), None);
+        assert_eq!(parse_requirement(""), None);
+    }
+
+    /// Where there is no codesign (Linux), nothing names a signer: an upgrade keeps nothing and loses nothing.
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn without_codesign_there_is_nothing_to_keep() {
+        let dir = tempfile::tempdir().unwrap();
+        let installed = dir.path().join("crok");
+        std::fs::write(&installed, b"old").unwrap();
+        assert_eq!(designated_requirement(&installed), None);
+        assert!(!carries_over(&installed));
+        assert_eq!(compare(&installed, &installed), Permissions::NothingToKeep);
+        let bundle = dir.path().join("Crok Desktop.app");
+        std::fs::create_dir_all(bundle.join("Contents/Resources")).unwrap();
+        std::fs::write(bundle.join("Contents/Resources/crok"), b"old").unwrap();
+        assert_eq!(compare_app(&bundle, &bundle), Permissions::NothingToKeep);
+    }
 }

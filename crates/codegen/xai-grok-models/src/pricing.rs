@@ -630,4 +630,318 @@ mod tests {
         assert!((price.rates.output - 15.0).abs() < 1e-9);
         assert!(openrouter_price(&crate::openrouter::OpenRouterPricing::default()).is_none());
     }
+
+    fn at_utc(days_since_epoch: u64, hour: u64, minute: u64, second: u64) -> SystemTime {
+        UNIX_EPOCH
+            + Duration::from_secs(days_since_epoch * 86_400 + hour * 3_600 + minute * 60 + second)
+    }
+
+    /// Every builtin model of every provider module has a price on its own list, and no id is
+    /// priced on two lists, so searching all lists for an unknown endpoint finds the same one.
+    #[test]
+    fn every_builtin_model_is_priced_once() {
+        let at = weekend();
+        let mut ids: Vec<(PriceList, String)> = Vec::new();
+        ids.extend(
+            crate::anthropic::builtin_models()
+                .into_iter()
+                .map(|m| (PriceList::Anthropic, m.id)),
+        );
+        ids.extend(
+            crate::deepseek::builtin_models()
+                .into_iter()
+                .map(|m| (PriceList::DeepSeek, m.id)),
+        );
+        ids.extend(
+            crate::meta::builtin_models()
+                .into_iter()
+                .map(|m| (PriceList::Meta, m.id)),
+        );
+        ids.extend(
+            crate::glm::MODELS
+                .iter()
+                .map(|m| (PriceList::Glm, m.id.to_owned())),
+        );
+        ids.push((PriceList::Xai, crate::default_model().to_owned()));
+        let all = [
+            PriceList::Anthropic,
+            PriceList::OpenAi,
+            PriceList::DeepSeek,
+            PriceList::Glm,
+            PriceList::Meta,
+            PriceList::Xai,
+        ];
+        for (list, id) in ids {
+            let own = listed_price(Some(list), &id, at);
+            assert!(own.is_some(), "{id} on {list:?}");
+            let lists: Vec<_> = all
+                .iter()
+                .filter(|other| listed_price(Some(**other), &id, at).is_some())
+                .collect();
+            assert_eq!(lists, [&list], "{id}");
+            assert_eq!(listed_price(None, &id, at), own, "{id}");
+        }
+    }
+
+    /// Anthropic's cache writes cost 1.25x input for five minutes and 2x for an hour, for
+    /// every model and both tiers.
+    #[test]
+    fn anthropic_cache_writes_follow_the_input_price() {
+        for id in [
+            "claude-fable-5-1",
+            "claude-opus-5-5",
+            "claude-sonnet-5-5",
+            "claude-haiku-5-5",
+            "claude-opus-4-1",
+            "claude-3-5-haiku",
+        ] {
+            let price = listed_price(Some(PriceList::Anthropic), id, weekend()).unwrap();
+            let tiers = std::iter::once(price.rates).chain(price.long_context.map(|l| l.rates));
+            for rates in tiers {
+                assert!(
+                    (rates.cache_write - rates.input * 1.25).abs() < 1e-12,
+                    "{id}"
+                );
+                assert_eq!(rates.cache_write_one_hour, Some(rates.input * 2.0), "{id}");
+                assert!(rates.cache_read < rates.input, "{id}");
+            }
+        }
+    }
+
+    /// Asking for the one-hour rate where a model has none prices writes at its only rate.
+    #[test]
+    fn the_one_hour_rate_falls_back_to_the_only_one() {
+        let call = tokens(0, 0, 1_000_000, 0);
+        for (list, id) in [
+            (PriceList::OpenAi, "gpt-5.5"),
+            (PriceList::Xai, "grok-4.6"),
+            (PriceList::Glm, "glm-5.3"),
+        ] {
+            let price = listed_price(Some(list), id, weekend()).unwrap();
+            assert_eq!(price.rates.cache_write_one_hour, None, "{id}");
+            assert_eq!(
+                price.cost_usd(&call, true),
+                price.cost_usd(&call, false),
+                "{id}"
+            );
+        }
+    }
+
+    /// A tier starts at exactly `from` prompt tokens, and cache reads and writes count toward
+    /// the prompt; output never does.
+    #[test]
+    fn tier_boundaries_are_inclusive_and_count_cached_tokens() {
+        let grok = listed_price(Some(PriceList::Xai), "grok-4.6", weekend()).unwrap();
+        let long = grok.long_context.unwrap();
+        assert_eq!(long.from, 200_000);
+        let rate = |call: CallTokens| grok.cost_usd(&call, false) / call.input.max(1) as f64;
+        assert!((rate(tokens(199_999, 0, 0, 0)) * 1e6 - 2.0).abs() < 1e-9);
+        assert!((rate(tokens(200_000, 0, 0, 0)) * 1e6 - 4.0).abs() < 1e-9);
+        // 50K input + 100K read + 50K written is a 200K prompt: the long rates for everything.
+        let mixed = tokens(50_000, 100_000, 50_000, 0);
+        let expected = (50_000.0 * 4.0 + 100_000.0 * 1.0 + 50_000.0 * 4.0) / 1e6;
+        assert!((grok.cost_usd(&mixed, false) - expected).abs() < 1e-9);
+        // A huge reply to a short prompt stays on the short rates.
+        let reply = tokens(1_000, 0, 0, 10_000_000);
+        assert!((grok.cost_usd(&reply, false) - (0.002 + 60.0)).abs() < 1e-9);
+
+        let gpt = listed_price(Some(PriceList::OpenAi), "gpt-5.5", weekend()).unwrap();
+        let input_rate = |n: u64| gpt.cost_usd(&tokens(n, 0, 0, 0), false) / n as f64 * 1e6;
+        assert!((input_rate(272_000) - 5.0).abs() < 1e-9);
+        assert!((input_rate(272_001) - 10.0).abs() < 1e-9);
+    }
+
+    /// Ticks round to the nearest tick and never go negative or overflow, whatever the rates.
+    #[test]
+    fn ticks_are_rounded_and_clamped() {
+        let price = |input: f64| ModelPrice {
+            rates: Rates {
+                input,
+                cache_read: input,
+                cache_write: input,
+                cache_write_one_hour: None,
+                output: input,
+            },
+            long_context: None,
+        };
+        // 1 token at $0.00015 per million is 1.5 ticks, which rounds up.
+        assert_eq!(
+            price(0.000_15).cost_usd_ticks(&tokens(1, 0, 0, 0), false),
+            2
+        );
+        assert_eq!(
+            price(0.000_14).cost_usd_ticks(&tokens(1, 0, 0, 0), false),
+            1
+        );
+        assert_eq!(
+            price(-5.0).cost_usd_ticks(&tokens(1_000, 0, 0, 0), false),
+            0
+        );
+        assert_eq!(
+            price(f64::NAN).cost_usd_ticks(&tokens(1, 0, 0, 0), false),
+            0
+        );
+        assert_eq!(
+            price(f64::INFINITY).cost_usd_ticks(&tokens(1, 0, 0, 0), false),
+            0
+        );
+        assert_eq!(
+            price(1e9).cost_usd_ticks(&tokens(u64::MAX, 0, 0, 0), false),
+            i64::MAX
+        );
+        assert_eq!(price(5.0).cost_usd_ticks(&CallTokens::default(), false), 0);
+    }
+
+    /// The prompt is the sum of its buckets and saturates instead of overflowing.
+    #[test]
+    fn the_prompt_saturates() {
+        assert_eq!(tokens(1, 2, 3, 1_000).prompt(), 6);
+        assert_eq!(tokens(u64::MAX, 1, 1, 0).prompt(), u64::MAX);
+        let grok = listed_price(Some(PriceList::Xai), "grok-4.6", weekend()).unwrap();
+        let call = tokens(10_000, 5_000, 0, 2_000);
+        assert_eq!(
+            grok.cost_usd_ticks_over_calls(&call, 1, false),
+            grok.cost_usd_ticks(&call, false)
+        );
+    }
+
+    /// DeepSeek's peak windows: 01:00-04:00 and 06:00-10:00 UTC, weekdays only, start
+    /// inclusive and end exclusive.
+    #[test]
+    fn deepseek_peak_hours_and_days() {
+        // Day 20_374 since the epoch is Monday 2025-10-13.
+        let monday = 20_374;
+        assert!(!deepseek_peak(at_utc(monday, 0, 59, 59)));
+        assert!(deepseek_peak(at_utc(monday, 1, 0, 0)));
+        assert!(deepseek_peak(at_utc(monday, 3, 59, 59)));
+        assert!(!deepseek_peak(at_utc(monday, 4, 0, 0)));
+        assert!(!deepseek_peak(at_utc(monday, 5, 59, 59)));
+        assert!(deepseek_peak(at_utc(monday, 6, 0, 0)));
+        assert!(deepseek_peak(at_utc(monday, 9, 59, 59)));
+        assert!(!deepseek_peak(at_utc(monday, 10, 0, 0)));
+        assert!(!deepseek_peak(at_utc(monday, 23, 0, 0)));
+        // Friday is a weekday; Saturday and Sunday are off-peak all day.
+        assert!(deepseek_peak(at_utc(monday + 4, 2, 0, 0)));
+        assert!(!deepseek_peak(at_utc(monday + 5, 2, 0, 0)));
+        assert!(!deepseek_peak(at_utc(monday + 6, 7, 0, 0)));
+        assert!(deepseek_peak(at_utc(monday + 7, 7, 0, 0)));
+        // A clock before 1970 reads as the epoch, a Thursday at midnight: off-peak.
+        assert!(!deepseek_peak(UNIX_EPOCH - Duration::from_secs(3_600)));
+        // Every DeepSeek id costs half off-peak.
+        for id in [
+            "deepseek-v4-pro",
+            "deepseek-flash",
+            "deepseek-v4-flash",
+            "deepseek-v4-flash-vision-exp",
+        ] {
+            let peak =
+                listed_price(Some(PriceList::DeepSeek), id, at_utc(monday, 2, 0, 0)).unwrap();
+            let off =
+                listed_price(Some(PriceList::DeepSeek), id, at_utc(monday, 12, 0, 0)).unwrap();
+            assert!(
+                (off.rates.input * 2.0 - peak.rates.input).abs() < 1e-12,
+                "{id}"
+            );
+            assert!(
+                (off.rates.output * 2.0 - peak.rates.output).abs() < 1e-12,
+                "{id}"
+            );
+        }
+    }
+
+    /// Ids are matched case-insensitively, without surrounding space, any namespace, or a
+    /// release date in either of the two forms providers use; other suffixes are kept.
+    #[test]
+    fn normalizing_ids() {
+        assert_eq!(normalize("  Claude-Opus-5-5 "), "claude-opus-5-5");
+        assert_eq!(
+            normalize("openrouter/anthropic/claude-opus-5-5"),
+            "claude-opus-5-5"
+        );
+        assert_eq!(normalize("claude-3-5-haiku-20241022"), "claude-3-5-haiku");
+        assert_eq!(normalize("gpt-5.4-2026-03-05"), "gpt-5.4");
+        // Not a date: wrong widths, or not digits.
+        assert_eq!(normalize("gpt-5.5-2026-4-23"), "gpt-5.5-2026-4-23");
+        assert_eq!(normalize("model-2026-ab-01"), "model-2026-ab-01");
+        assert_eq!(normalize("model-1234567"), "model-1234567");
+        assert_eq!(
+            normalize("muse-spark-1.3-contributor"),
+            "muse-spark-1.3-contributor"
+        );
+        assert_eq!(normalize(""), "");
+        assert_eq!(normalize("trailing/"), "");
+        // Dated and namespaced ids price like the bare one.
+        let bare = listed_price(None, "claude-haiku-4-5", weekend());
+        assert!(bare.is_some());
+        assert_eq!(
+            listed_price(None, "anthropic/claude-haiku-4-5-20251001", weekend()),
+            bare
+        );
+    }
+
+    /// Hosts are matched as whole domains, whatever the scheme, case, port, credentials or
+    /// path; a look-alike host is not the provider.
+    #[test]
+    fn hosts_are_matched_as_domains() {
+        for (url, list) in [
+            ("api.anthropic.com/v1", Some(PriceList::Anthropic)),
+            ("HTTPS://API.ANTHROPIC.COM/V1", Some(PriceList::Anthropic)),
+            ("https://anthropic.com", Some(PriceList::Anthropic)),
+            ("https://api.x.ai?beta=1", Some(PriceList::Xai)),
+            ("https://api.x.ai#top", Some(PriceList::Xai)),
+            ("https://eu.api.openai.com:8443/v1", Some(PriceList::OpenAi)),
+            ("https://deepseek.com", Some(PriceList::DeepSeek)),
+            ("https://anthropic.com.example.net/v1", None),
+            ("https://example.net/api.anthropic.com", None),
+            ("https://api.anthropic.com@example.net/v1", None),
+            ("https://example.net?u=api.x.ai", None),
+            ("https://xx.ai/v1", None),
+            ("http://[::1]:8080/v1", None),
+            ("", None),
+            ("://", None),
+        ] {
+            assert_eq!(PriceList::for_base_url(url), list, "{url:?}");
+        }
+    }
+
+    /// OpenRouter prices are trimmed decimal strings; anything that is not a finite,
+    /// non-negative number is no price, and a missing or bad cache price is the input price.
+    #[test]
+    fn openrouter_prices_reject_what_is_not_a_price() {
+        let pricing = |prompt: &str, completion: &str, read: Option<&str>| {
+            crate::openrouter::OpenRouterPricing {
+                prompt: Some(prompt.into()),
+                completion: Some(completion.into()),
+                input_cache_read: read.map(Into::into),
+                input_cache_write: Some("garbage".into()),
+            }
+        };
+        let trimmed = openrouter_price(&pricing(" 0.000002 ", "0.000004", None)).unwrap();
+        assert!((trimmed.rates.input - 2.0).abs() < 1e-9);
+        assert!((trimmed.rates.cache_write - 2.0).abs() < 1e-9);
+        assert!((trimmed.rates.cache_read - 2.0).abs() < 1e-9);
+        assert_eq!(trimmed.long_context, None);
+        assert_eq!(trimmed.rates.cache_write_one_hour, None);
+        // A free model costs nothing.
+        let free = openrouter_price(&pricing("0", "0", Some("0"))).unwrap();
+        assert_eq!(
+            free.cost_usd_ticks(&tokens(1_000_000, 1, 1, 1_000_000), true),
+            0
+        );
+        for (prompt, completion) in [
+            ("-1", "0.000001"),
+            ("0.000001", "-1"),
+            ("NaN", "0.000001"),
+            ("inf", "0.000001"),
+            ("abc", "0.000001"),
+            ("", "0.000001"),
+        ] {
+            assert!(
+                openrouter_price(&pricing(prompt, completion, None)).is_none(),
+                "{prompt} {completion}"
+            );
+        }
+        let negative_read = openrouter_price(&pricing("0.000001", "0.000002", Some("-1"))).unwrap();
+        assert!((negative_read.rates.cache_read - 1.0).abs() < 1e-9);
+    }
 }

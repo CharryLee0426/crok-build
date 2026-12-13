@@ -544,3 +544,7 @@ impl xai_tool_runtime::Tool for A2aTeamTool {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "a2a_team_tests.rs"]
+mod tests;

@@ -786,4 +786,114 @@ mod tests {
         assert!(excerpt.len() <= 1024);
         assert!(excerpt.starts_with("# 指南"));
     }
+
+    fn write_guide(home: &Path, file: &str, body: &str) {
+        let dir = home.join("docs").join("user-guide");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(file), body).unwrap();
+    }
+
+    /// At most two guides are attached, the best-matching first; a matching topic whose guide is
+    /// not installed is passed over.
+    #[test]
+    fn the_two_best_matching_guides_are_attached_in_order() {
+        let tmp = tempfile::tempdir().unwrap();
+        write_guide(tmp.path(), "30-remote-control.md", "REMOTE BODY\n");
+        write_guide(tmp.path(), "29-phone-use.md", "PHONE BODY\n");
+        write_guide(
+            tmp.path(),
+            "28-browser-and-computer-use.md",
+            "BROWSER BODY\n",
+        );
+        let reference = build_btw_help_reference(
+            "how do I set up remote control, phone use over adb, and browser use?",
+            tmp.path(),
+        )
+        .unwrap();
+        assert_eq!(
+            reference.matches("## Relevant Guide:").count(),
+            2,
+            "{reference}"
+        );
+        let remote = reference.find("REMOTE BODY").unwrap();
+        let phone = reference.find("PHONE BODY").unwrap();
+        assert!(remote < phone);
+        assert!(!reference.contains("BROWSER BODY"));
+        assert!(reference.ends_with("\n</crok_help_reference>"));
+
+        let empty_home = tempfile::tempdir().unwrap();
+        let bare =
+            build_btw_help_reference("how do I set up remote control?", empty_home.path()).unwrap();
+        assert!(!bare.contains("## Relevant Guide:"));
+        assert!(bare.contains(CROK_TUI_QUICK_REFERENCE));
+    }
+
+    /// A guide longer than the budget is cut at a line, says where to read the rest, and leaves
+    /// no room for a second guide.
+    #[test]
+    fn a_long_guide_is_cut_and_crowds_out_the_next() {
+        let tmp = tempfile::tempdir().unwrap();
+        let long: String = (0..2_000)
+            .map(|i| format!("line {i} of the remote guide\n"))
+            .collect();
+        write_guide(tmp.path(), "30-remote-control.md", &long);
+        write_guide(tmp.path(), "29-phone-use.md", "PHONE BODY\n");
+        let reference =
+            build_btw_help_reference("how do I use remote control and phone use?", tmp.path())
+                .unwrap();
+        assert!(
+            reference.contains(
+                "[Truncated — open `/docs Remote Control` in the TUI or read `~/.crok/docs/user-guide/30-remote-control.md` for the full guide.]"
+            ),
+            "{reference}"
+        );
+        assert!(!reference.contains("PHONE BODY"));
+        let excerpt_start = reference.find("line 0 of").unwrap();
+        let excerpt_end = reference.find("\n\n[Truncated").unwrap();
+        assert!(excerpt_end - excerpt_start <= MAX_GUIDE_EXCERPT_BYTES);
+        assert!(reference[..excerpt_end].ends_with("of the remote guide"));
+    }
+
+    /// A command counts only as a whole token: inside parentheses or at the end it does; glued to
+    /// letters, a dash, an underscore or a path it does not.
+    #[test]
+    fn slash_commands_are_whole_tokens() {
+        for text in ["(/help)", "try /model", "/rewind, then", "what is `/btw`"] {
+            assert!(contains_slash_command_token(text), "{text}");
+        }
+        for text in [
+            "/helpful",
+            "/model-x",
+            "/model_y",
+            "a/help",
+            "x_/help",
+            "/help/more",
+            "nothing here",
+        ] {
+            assert!(!contains_slash_command_token(text), "{text}");
+        }
+    }
+
+    /// A topic word needs a question or request around it; without one it is not a help question.
+    #[test]
+    fn topic_words_need_help_intent() {
+        assert!(!is_crok_help_question("Sandbox"));
+        assert!(is_crok_help_question("Sandbox?"));
+        assert!(is_crok_help_question("how do I enable plan mode"));
+        assert!(!is_crok_help_question("refactor the payment module"));
+    }
+
+    /// Short text is kept whole; text without a usable newline is cut on a character boundary.
+    #[test]
+    fn truncation_without_a_line_break_cuts_on_a_character() {
+        assert_eq!(truncate_utf8_lines("short", 10), ("short", false));
+        let (cut, truncated) = truncate_utf8_lines("汉字汉字汉字", 7);
+        assert!(truncated);
+        assert_eq!(cut, "汉字");
+        let (cut, _) = truncate_utf8_lines("\nabcdefgh", 5);
+        assert_eq!(
+            cut, "\nabcd",
+            "a newline at the very start is not a cut point"
+        );
+    }
 }

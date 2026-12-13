@@ -44,10 +44,11 @@ def answer(path: str, body) -> dict:
         return {"results": [{"score_id": s.get("score_id", ""), "accepted": True, "status": "accepted"} for s in scores],
                 "accepted": len(scores)}
     if path.endswith("/ratings"):
-        return {"rating": {**body, "conversationId": path.split("/")[-2], "createdAt": "2026-01-01T00:00:00Z"},
-                "summary": {"totalCount": 1, "goodCount": int(body.get("rating", "").endswith("GOOD")),
-                            "badCount": int(body.get("rating", "").endswith("BAD")), "latestRatedAt": "2026-01-01T00:00:00Z",
-                            "hasBadRating": body.get("rating", "").endswith("BAD")}}
+        # snake_case, as the API answers: the SDK refuses a camelCase reply ("invalid rating payload").
+        return {"rating": {**body, "conversation_id": path.split("/")[-2], "created_at": "2026-01-01T00:00:00Z"},
+                "summary": {"total_count": 1, "good_count": int(body.get("rating", "").endswith("GOOD")),
+                            "bad_count": int(body.get("rating", "").endswith("BAD")), "latest_rated_at": "2026-01-01T00:00:00Z",
+                            "has_bad_rating": body.get("rating", "").endswith("BAD")}}
     if path.endswith("/hooks:evaluate"):
         return {"action": "allow", "evaluations": []}
     return {}

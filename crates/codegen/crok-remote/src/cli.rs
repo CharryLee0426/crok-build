@@ -35,6 +35,8 @@ pub struct Options {
 
 struct Out {
     json: bool,
+    /// Where lines and events go: stdout, or what a test reads back.
+    sink: std::sync::Mutex<Box<dyn Write + Send>>,
 }
 
 impl Out {
@@ -42,22 +44,42 @@ impl Out {
         if !self.json {
             return;
         }
-        let mut stdout = std::io::stdout().lock();
-        let _ = serde_json::to_writer(&mut stdout, &value);
-        let _ = stdout.write_all(b"\n");
-        let _ = stdout.flush();
+        let Ok(mut sink) = self.sink.lock() else {
+            return;
+        };
+        // One write per line, so the line is whole even where others write to stdout too.
+        let Ok(mut line) = serde_json::to_vec(&value) else {
+            return;
+        };
+        line.push(b'\n');
+        let _ = sink.write_all(&line);
+        let _ = sink.flush();
     }
 
     fn line(&self, text: impl AsRef<str>) {
         if self.json {
             return;
         }
-        println!("{}", text.as_ref());
+        let Ok(mut sink) = self.sink.lock() else {
+            return;
+        };
+        let _ = writeln!(sink, "{}", text.as_ref());
+        let _ = sink.flush();
     }
 }
 
 pub async fn run(options: Options) -> anyhow::Result<()> {
-    let out = Out { json: options.json };
+    run_with_output(options, Box::new(std::io::stdout())).await
+}
+
+/// [`run`] writing its lines and events to `out`. A test seam: the end-to-end tests read back what the command said.
+/// `crok remote` itself always runs [`run`].
+#[doc(hidden)]
+pub async fn run_with_output(options: Options, out: Box<dyn Write + Send>) -> anyhow::Result<()> {
+    let out = Out {
+        json: options.json,
+        sink: std::sync::Mutex::new(out),
+    };
     let result = match &options.action {
         Action::Login {
             server,
@@ -168,7 +190,7 @@ async fn login_command(
         && let Some(lines) = crate::qr::render(qr_target, std::io::stdout().is_terminal())
     {
         for line in lines {
-            println!("  {line}");
+            out.line(format!("  {line}"));
         }
         out.line(format!(
             "  {}",
@@ -333,4 +355,93 @@ async fn status_command(out: &Out) -> anyhow::Result<()> {
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use super::*;
+    use crate::credentials::Account;
+
+    #[derive(Clone, Default)]
+    struct Capture(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for Capture {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Capture {
+        fn out(&self, json: bool) -> Out {
+            Out {
+                json,
+                sink: std::sync::Mutex::new(Box::new(self.clone())),
+            }
+        }
+
+        fn text(&self) -> String {
+            String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+        }
+    }
+
+    fn signed_in(account: Account) -> Credentials {
+        Credentials {
+            server: "https://x.convex.cloud".into(),
+            device_id: "d1".into(),
+            refresh_token: "crr_secret".into(),
+            device_name: "Ada's Mac".into(),
+            account,
+            linked_at: 1,
+        }
+    }
+
+    /// Crok Desktop reads one JSON object per line; a terminal reads lines. Each mode stays silent for the other.
+    #[test]
+    fn events_and_lines_go_to_their_own_mode() {
+        let capture = Capture::default();
+        let out = capture.out(true);
+        out.line("for people");
+        out.event(json!({ "event": "signed_out", "wasSignedIn": false }));
+        out.event(json!({ "event": "error", "message": "x" }));
+        assert_eq!(
+            capture.text(),
+            "{\"event\":\"signed_out\",\"wasSignedIn\":false}\n{\"event\":\"error\",\"message\":\"x\"}\n"
+        );
+
+        let capture = Capture::default();
+        let out = capture.out(false);
+        out.event(json!({ "event": "signed_out" }));
+        out.line("✓ Signed out.");
+        out.line("");
+        assert_eq!(capture.text(), "✓ Signed out.\n\n");
+    }
+
+    #[test]
+    fn the_account_is_named_however_much_is_known() {
+        let full = signed_in(Account {
+            name: Some("Ada".into()),
+            email: Some("ada@example.com".into()),
+            image_url: Some("https://img.example/ada.png".into()),
+        });
+        assert_eq!(who(&full), "Ada (ada@example.com)");
+        assert_eq!(
+            account_json(&full),
+            json!({"name": "Ada", "email": "ada@example.com", "imageUrl": "https://img.example/ada.png"})
+        );
+        let anonymous = signed_in(Account::default());
+        assert_eq!(who(&anonymous), "your account");
+        assert_eq!(
+            account_json(&anonymous),
+            json!({"name": null, "email": null, "imageUrl": null})
+        );
+        // The refresh token never appears in what is printed about an account.
+        assert!(!account_json(&full).to_string().contains("crr_secret"));
+    }
 }

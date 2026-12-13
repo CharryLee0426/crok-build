@@ -272,6 +272,10 @@ impl TaskStore {
         is_final: bool,
     ) {
         if let Some(mut entry) = self.tasks.get_mut(task_id) {
+            // A finished task (e.g. canceled) stays finished; a new message reopens it instead.
+            if entry.task.status.state.is_terminal() {
+                return;
+            }
             if let Some(msg) = &message {
                 entry.task.history.push(msg.clone());
             }
@@ -281,7 +285,7 @@ impl TaskStore {
                 task_id: entry.task.id.clone(),
                 context_id: entry.task.context_id.clone(),
                 status,
-                is_final: is_final || state.is_terminal(),
+                is_final: is_final || state.is_terminal() || awaits_client(state),
                 metadata: BTreeMap::new(),
                 kind: "status-update".to_string(),
             });
@@ -387,11 +391,18 @@ impl ServerState {
                 );
             } else if let Some(current) = store.get(&task_id)
                 && !current.status.state.is_terminal()
+                && !awaits_client(current.status.state)
             {
                 ctx.update_status(TaskState::Completed, None, true);
             }
         });
     }
+}
+
+/// Whether the task is paused until the client answers (input or authentication). Such a task
+/// is not complete, but this round of work is over: blocking calls and streams return.
+fn awaits_client(state: TaskState) -> bool {
+    matches!(state, TaskState::InputRequired | TaskState::AuthRequired)
 }
 
 /// Build an Axum [`Router`] exposing all Google A2A v0.3.0 endpoints (Agent Card,
@@ -431,8 +442,35 @@ async fn handle_agent_card(State(state): State<ServerState>) -> Json<AgentCard> 
 async fn handle_jsonrpc(
     State(state): State<ServerState>,
     headers: HeaderMap,
-    Json(req): Json<JsonRpcRequest>,
+    body: axum::body::Bytes,
 ) -> Response {
+    // Parsed here rather than by the `Json` extractor, so malformed input gets a JSON-RPC
+    // error object (parse error / invalid request) instead of a bare HTTP rejection.
+    let value: Value = match serde_json::from_slice(&body) {
+        Ok(value) => value,
+        Err(e) => {
+            return Json(JsonRpcResponse::err(
+                Value::Null,
+                JsonRpcError::new(JsonRpcError::PARSE_ERROR, format!("Parse error: {e}")),
+            ))
+            .into_response();
+        }
+    };
+    let id = value.get("id").cloned().unwrap_or(Value::Null);
+    let req: JsonRpcRequest = match serde_json::from_value(value) {
+        Ok(req) => req,
+        Err(e) => {
+            return Json(JsonRpcResponse::err(
+                id,
+                JsonRpcError::new(
+                    JsonRpcError::INVALID_REQUEST,
+                    format!("Invalid request: {e}"),
+                ),
+            ))
+            .into_response();
+        }
+    };
+
     if !state.authorize(&headers) {
         return (
             StatusCode::UNAUTHORIZED,
@@ -681,7 +719,7 @@ async fn wait_for_terminal(
 ) -> Task {
     loop {
         if let Some(task) = store.get(task_id)
-            && (task.status.state.is_terminal() || task.status.state == TaskState::InputRequired)
+            && (task.status.state.is_terminal() || awaits_client(task.status.state))
         {
             return task;
         }
@@ -796,5 +834,366 @@ impl A2aServerHandle {
 impl Drop for A2aServerHandle {
     fn drop(&mut self) {
         self.shutdown();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+    use crate::a2a::types::Part;
+
+    struct Noop;
+
+    #[async_trait]
+    impl A2aTaskExecutor for Noop {
+        async fn execute(
+            &self,
+            _message: Message,
+            _ctx: TaskExecutionContext,
+        ) -> Result<(), A2aError> {
+            Ok(())
+        }
+    }
+
+    fn addr() -> SocketAddr {
+        "127.0.0.1:4242".parse().unwrap()
+    }
+
+    fn state(auth_token: Option<&str>) -> ServerState {
+        ServerState {
+            card: Arc::new(A2aServerConfig::default().build_agent_card(addr())),
+            store: Arc::new(TaskStore::new()),
+            executor: Arc::new(Noop),
+            auth_token: auth_token.map(str::to_owned),
+        }
+    }
+
+    fn text_artifact(id: &str, text: &str) -> Artifact {
+        Artifact {
+            artifact_id: id.into(),
+            name: None,
+            description: None,
+            parts: vec![Part::text(text)],
+            metadata: BTreeMap::new(),
+            extensions: Vec::new(),
+        }
+    }
+
+    /// The card names the JSON-RPC endpoint under `/a2a/v1`, offers the REST binding at the
+    /// base URL, advertises streaming and the A2UI extension, and declares no security scheme
+    /// when the server has no token.
+    #[test]
+    fn agent_card_for_an_open_server() {
+        let card = A2aServerConfig::default().build_agent_card(addr());
+        assert_eq!(card.protocol_version, A2A_PROTOCOL_VERSION);
+        assert_eq!(card.url, "http://127.0.0.1:4242/a2a/v1");
+        assert_eq!(card.preferred_transport, Some(TransportProtocol::JsonRpc));
+        assert_eq!(
+            card.additional_interfaces,
+            [
+                AgentInterface {
+                    url: "http://127.0.0.1:4242/a2a/v1".into(),
+                    transport: TransportProtocol::JsonRpc
+                },
+                AgentInterface {
+                    url: "http://127.0.0.1:4242".into(),
+                    transport: TransportProtocol::HttpJson
+                },
+            ]
+        );
+        assert!(card.capabilities.streaming);
+        assert!(!card.capabilities.push_notifications);
+        assert_eq!(
+            card.capabilities.extensions[0].uri,
+            crate::a2ui::A2UI_A2A_EXTENSION_URI
+        );
+        assert!(card.security_schemes.is_empty() && card.security.is_empty());
+        assert!(
+            card.default_output_modes
+                .contains(&crate::a2ui::A2UI_MIME_TYPE.to_string())
+        );
+        let skill_ids: Vec<_> = card.skills.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(skill_ids, ["software_engineering", "generative_ui"]);
+        assert_eq!(card.version, env!("CARGO_PKG_VERSION"));
+    }
+
+    /// A public URL (trailing slash trimmed) replaces the bind address, and a token adds the
+    /// bearer security scheme and requirement.
+    #[test]
+    fn agent_card_with_public_url_and_token() {
+        let config = A2aServerConfig {
+            public_url: Some("https://agents.example.com/crok/".into()),
+            auth_token: Some("secret".into()),
+            agent_name: "Named".into(),
+            skills: Vec::new(),
+            ..A2aServerConfig::default()
+        };
+        let card = config.build_agent_card(addr());
+        assert_eq!(card.name, "Named");
+        assert_eq!(card.url, "https://agents.example.com/crok/a2a/v1");
+        assert_eq!(
+            card.additional_interfaces[1].url,
+            "https://agents.example.com/crok"
+        );
+        assert_eq!(
+            card.security_schemes["bearerAuth"],
+            json!({"type": "http", "scheme": "bearer"})
+        );
+        assert_eq!(card.security.len(), 1);
+        assert!(card.security[0]["bearerAuth"].is_empty());
+        assert!(card.skills.is_empty());
+        // The token itself never appears in the public card.
+        assert!(!serde_json::to_string(&card).unwrap().contains("secret"));
+    }
+
+    /// A new message makes a submitted task with fresh ids; the client's ids are kept when given.
+    #[test]
+    fn store_creates_tasks_with_generated_or_given_ids() {
+        let store = TaskStore::new();
+        let (a, _) = store.create_or_continue(Message::user_text("one"));
+        let (b, _) = store.create_or_continue(Message::user_text("two"));
+        assert_ne!(a.id, b.id);
+        assert_ne!(a.context_id, b.context_id);
+        assert_eq!(a.status.state, TaskState::Submitted);
+        assert_eq!(a.history.len(), 1);
+        assert_eq!(a.kind, "task");
+
+        let mut given = Message::user_text("three");
+        given.task_id = Some("task-given".into());
+        given.context_id = Some("ctx-given".into());
+        let (c, _) = store.create_or_continue(given);
+        assert_eq!(
+            (c.id.as_str(), c.context_id.as_str()),
+            ("task-given", "ctx-given")
+        );
+        assert_eq!(store.list().len(), 3);
+        assert_eq!(store.get("task-given").unwrap(), c);
+        assert!(store.get("nope").is_none());
+    }
+
+    /// A message naming an existing task continues it: history grows and the task is working.
+    #[test]
+    fn store_continues_an_existing_task() {
+        let store = TaskStore::new();
+        let (task, _) = store.create_or_continue(Message::user_text("first"));
+        store.update_status(&task.id, TaskState::InputRequired, None, true);
+        let mut follow_up = Message::user_text("second");
+        follow_up.task_id = Some(task.id.clone());
+        let (continued, _) = store.create_or_continue(follow_up);
+        assert_eq!(continued.id, task.id);
+        assert_eq!(continued.context_id, task.context_id);
+        assert_eq!(continued.status.state, TaskState::Working);
+        assert_eq!(continued.history.len(), 2);
+        assert_eq!(store.list().len(), 1);
+    }
+
+    /// Status updates are recorded, their messages join the history, and every subscriber sees
+    /// a status-update event; a terminal state is always final.
+    #[tokio::test]
+    async fn store_broadcasts_status_updates() {
+        let store = TaskStore::new();
+        let (task, mut rx) = store.create_or_continue(Message::user_text("go"));
+        let (_, mut late_rx) = store.subscribe(&task.id).unwrap();
+        store.update_status(&task.id, TaskState::Working, None, false);
+        store.update_status(
+            &task.id,
+            TaskState::Completed,
+            Some(Message::agent_text("done")),
+            false,
+        );
+        for rx in [&mut rx, &mut late_rx] {
+            let StreamEvent::StatusUpdate(working) = rx.recv().await.unwrap() else {
+                panic!("expected status update");
+            };
+            assert_eq!(working.status.state, TaskState::Working);
+            assert!(!working.is_final);
+            assert_eq!(working.task_id, task.id);
+            assert_eq!(working.context_id, task.context_id);
+            let StreamEvent::StatusUpdate(done) = rx.recv().await.unwrap() else {
+                panic!("expected status update");
+            };
+            assert_eq!(done.status.state, TaskState::Completed);
+            assert!(
+                done.is_final,
+                "terminal states are final even when not asked"
+            );
+        }
+        let stored = store.get(&task.id).unwrap();
+        assert_eq!(stored.status.state, TaskState::Completed);
+        assert_eq!(stored.history.len(), 2);
+        assert_eq!(stored.status.message.unwrap().text_content(), "done");
+
+        // Updating or subscribing to an unknown task does nothing.
+        store.update_status("nope", TaskState::Failed, None, true);
+        assert!(store.subscribe("nope").is_none());
+        assert!(store.get("nope").is_none());
+    }
+
+    /// Artifacts are added in order; `append` extends the parts of the artifact with the same id
+    /// and otherwise adds a new one. Each addition is broadcast with its chunk flags.
+    #[tokio::test]
+    async fn store_adds_and_appends_artifacts() {
+        let store = TaskStore::new();
+        let (task, mut rx) = store.create_or_continue(Message::user_text("go"));
+        store.add_artifact(&task.id, text_artifact("a1", "hello "), None, Some(false));
+        store.add_artifact(
+            &task.id,
+            text_artifact("a1", "world"),
+            Some(true),
+            Some(true),
+        );
+        store.add_artifact(&task.id, text_artifact("a2", "other"), Some(false), None);
+        // Appending to an artifact that does not exist yet adds it.
+        store.add_artifact(&task.id, text_artifact("a3", "late"), Some(true), None);
+        store.add_artifact("nope", text_artifact("x", "x"), None, None);
+
+        let stored = store.get(&task.id).unwrap();
+        let ids: Vec<_> = stored
+            .artifacts
+            .iter()
+            .map(|a| a.artifact_id.as_str())
+            .collect();
+        assert_eq!(ids, ["a1", "a2", "a3"]);
+        assert_eq!(stored.artifacts[0].parts.len(), 2);
+        assert_eq!(stored.summary_text(), "hello \n\nworld\n\nother\n\nlate");
+
+        let mut flags = Vec::new();
+        for _ in 0..4 {
+            let StreamEvent::ArtifactUpdate(ev) = rx.recv().await.unwrap() else {
+                panic!("expected artifact update");
+            };
+            assert_eq!(ev.kind, "artifact-update");
+            flags.push((ev.artifact.artifact_id, ev.append, ev.last_chunk));
+        }
+        assert_eq!(
+            flags,
+            [
+                ("a1".to_string(), None, Some(false)),
+                ("a1".to_string(), Some(true), Some(true)),
+                ("a2".to_string(), Some(false), None),
+                ("a3".to_string(), Some(true), None),
+            ]
+        );
+    }
+
+    /// Canceling a live task makes it canceled with a final event; canceling a finished task
+    /// returns it unchanged without an event; an unknown task is `None`.
+    #[tokio::test]
+    async fn store_cancel_semantics() {
+        let store = TaskStore::new();
+        let (task, mut rx) = store.create_or_continue(Message::user_text("go"));
+        let canceled = store.cancel(&task.id).unwrap();
+        assert_eq!(canceled.status.state, TaskState::Canceled);
+        let StreamEvent::StatusUpdate(ev) = rx.recv().await.unwrap() else {
+            panic!("expected status update");
+        };
+        assert!(ev.is_final);
+        assert_eq!(ev.status.state, TaskState::Canceled);
+
+        let (done, mut done_rx) = store.create_or_continue(Message::user_text("x"));
+        store.update_status(&done.id, TaskState::Completed, None, true);
+        let _ = done_rx.recv().await.unwrap();
+        assert_eq!(
+            store.cancel(&done.id).unwrap().status.state,
+            TaskState::Completed
+        );
+        assert!(done_rx.try_recv().is_err(), "no event for a finished task");
+        assert!(store.cancel("nope").is_none());
+    }
+
+    /// The execution context reports cancellation, and treats a vanished task as canceled so a
+    /// long-running executor stops.
+    #[test]
+    fn execution_context_reports_cancellation() {
+        let store = Arc::new(TaskStore::new());
+        let (task, _) = store.create_or_continue(Message::user_text("go"));
+        let ctx = TaskExecutionContext {
+            task_id: task.id.clone(),
+            context_id: task.context_id.clone(),
+            store: Arc::clone(&store),
+        };
+        assert!(!ctx.is_canceled());
+        ctx.update_status(TaskState::Working, None, false);
+        ctx.add_artifact(text_artifact("a", "x"), None, None);
+        assert_eq!(store.get(&task.id).unwrap().artifacts.len(), 1);
+        store.cancel(&task.id);
+        assert!(ctx.is_canceled());
+
+        let orphan = TaskExecutionContext {
+            task_id: "gone".into(),
+            context_id: "c".into(),
+            store,
+        };
+        assert!(orphan.is_canceled());
+    }
+
+    /// Without a token every request is allowed; with one, `Authorization: Bearer` or
+    /// `X-API-Key` must carry it exactly (surrounding whitespace aside).
+    #[test]
+    fn authorization_rules() {
+        let open = state(None);
+        assert!(open.authorize(&HeaderMap::new()));
+
+        let locked = state(Some("s3cret"));
+        let with = |name: &'static str, value: &str| {
+            let mut headers = HeaderMap::new();
+            headers.insert(name, value.parse().unwrap());
+            headers
+        };
+        assert!(!locked.authorize(&HeaderMap::new()));
+        assert!(locked.authorize(&with("authorization", "Bearer s3cret")));
+        assert!(locked.authorize(&with("authorization", "Bearer  s3cret ")));
+        assert!(locked.authorize(&with("x-api-key", "s3cret")));
+        assert!(!locked.authorize(&with("authorization", "Bearer wrong")));
+        assert!(!locked.authorize(&with("authorization", "Basic s3cret")));
+        assert!(!locked.authorize(&with("x-api-key", "wrong")));
+        assert!(!locked.authorize(&with("authorization", "Bearer s3cret-and-more")));
+    }
+
+    /// Missing or ill-typed params are JSON-RPC "invalid params" errors naming the problem.
+    #[test]
+    fn params_parsing_errors() {
+        let missing = parse_params::<TaskIdParams>(None).unwrap_err();
+        assert_eq!(missing.code, JsonRpcError::INVALID_PARAMS);
+        assert!(missing.message.contains("Missing"));
+        let wrong = parse_params::<TaskIdParams>(Some(json!({"id": 5}))).unwrap_err();
+        assert_eq!(wrong.code, JsonRpcError::INVALID_PARAMS);
+        assert!(wrong.message.starts_with("Invalid params"));
+        let ok = parse_params::<TaskIdParams>(Some(json!({"id": "t"}))).unwrap();
+        assert_eq!(ok.id, "t");
+    }
+
+    /// A blocking wait returns as soon as the task is terminal or waiting for input, including
+    /// when that happened before the wait began.
+    #[tokio::test]
+    async fn wait_for_terminal_returns_on_final_states() {
+        let store = Arc::new(TaskStore::new());
+        let (task, mut rx) = store.create_or_continue(Message::user_text("go"));
+        let writer = Arc::clone(&store);
+        let id = task.id.clone();
+        tokio::spawn(async move {
+            writer.update_status(&id, TaskState::Working, None, false);
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            writer.update_status(&id, TaskState::Failed, None, true);
+        });
+        let done = tokio::time::timeout(
+            Duration::from_secs(5),
+            wait_for_terminal(&store, &task.id, &mut rx),
+        )
+        .await
+        .unwrap();
+        assert_eq!(done.status.state, TaskState::Failed);
+
+        let (waiting, mut rx) = store.create_or_continue(Message::user_text("ask"));
+        store.update_status(&waiting.id, TaskState::InputRequired, None, false);
+        let got = tokio::time::timeout(
+            Duration::from_secs(5),
+            wait_for_terminal(&store, &waiting.id, &mut rx),
+        )
+        .await
+        .unwrap();
+        assert_eq!(got.status.state, TaskState::InputRequired);
     }
 }

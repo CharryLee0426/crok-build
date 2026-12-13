@@ -2631,3 +2631,7 @@ mod tests {
         ));
     }
 }
+
+#[cfg(test)]
+#[path = "provider_compat_tests.rs"]
+mod compat_tests;

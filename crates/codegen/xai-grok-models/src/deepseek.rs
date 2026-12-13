@@ -452,4 +452,104 @@ mod tests {
         let flash = models.iter().find(|m| m.id == "deepseek-flash").unwrap();
         assert_eq!(flash.supports_images(), Some(true));
     }
+
+    fn listed(value: serde_json::Value) -> DeepSeekModel {
+        serde_json::from_value(value).unwrap()
+    }
+
+    /// The list is sorted by id, a repeated id keeps its last entry, unusable ids are dropped,
+    /// and a missing name becomes the id.
+    #[test]
+    fn lists_are_sorted_and_deduplicated() {
+        let models = normalize_models(vec![
+            listed(serde_json::json!({"id": "deepseek-z", "name": "Z"})),
+            listed(serde_json::json!({"id": "deepseek-a", "name": "Old"})),
+            listed(serde_json::json!({"id": "deepseek-a", "name": "New"})),
+            listed(serde_json::json!({"id": "deepseek-m"})),
+            listed(serde_json::json!({"id": "with space"})),
+            listed(serde_json::json!({"id": ""})),
+        ])
+        .unwrap();
+        let summary: Vec<_> = models
+            .iter()
+            .map(|m| (m.id.as_str(), m.name.as_str()))
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                ("deepseek-a", "New"),
+                ("deepseek-m", "deepseek-m"),
+                ("deepseek-z", "Z")
+            ]
+        );
+        assert!(normalize_models(vec![listed(serde_json::json!({"id": " "}))]).is_err());
+    }
+
+    /// Nulls in an entry read as empty, a window of zero is the default, and images are
+    /// unknown when no modalities are listed.
+    #[test]
+    fn sparse_entries_read_as_unknown() {
+        let sparse = listed(serde_json::json!({
+            "id": "deepseek-x", "context_window": 0, "input_modalities": null, "effort": null
+        }));
+        assert_eq!(sparse.context_window(), DEFAULT_CONTEXT_WINDOW);
+        assert_eq!(sparse.supports_images(), None);
+        assert_eq!(sparse.effort, DeepSeekEffort::default());
+        let text_only =
+            listed(serde_json::json!({"id": "deepseek-t", "input_modalities": ["text"]}));
+        assert_eq!(text_only.supports_images(), Some(false));
+        assert!(serde_json::from_value::<DeepSeekModel>(serde_json::json!({"name": "x"})).is_err());
+    }
+
+    /// Caches from another version or over the size limit are not read, and a future-dated
+    /// cache is stale.
+    #[test]
+    fn unusable_caches_are_not_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let other_version = dir.path().join("v0.json");
+        std::fs::write(
+            &other_version,
+            serde_json::json!({"version": 0, "fetched_at": 1, "models": builtin_models()})
+                .to_string(),
+        )
+        .unwrap();
+        let oversized = dir.path().join("big.json");
+        std::fs::write(&oversized, " ".repeat(MAX_CATALOG_BYTES + 1)).unwrap();
+        for path in [other_version, oversized, dir.path().join("missing.json")] {
+            assert!(read_cached_models(&path).is_err(), "{}", path.display());
+        }
+        let cache = CachedCatalog {
+            version: CACHE_VERSION,
+            fetched_at: 10,
+            models: builtin_models(),
+        };
+        assert!(cache.fresh_at(10 + CACHE_TTL.as_secs() - 1));
+        assert!(!cache.fresh_at(9));
+    }
+
+    /// An oversized or malformed response is an error and caches nothing.
+    #[tokio::test]
+    async fn junk_responses_are_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("deepseek-models.json");
+        for (body, message) in [
+            ("[]".to_owned(), "invalid DeepSeek model list"),
+            (r#"{"data": [{"id": ""}]}"#.to_owned(), "returned no models"),
+            (
+                format!(
+                    r#"{{"data": [], "pad": "{}"}}"#,
+                    "x".repeat(MAX_CATALOG_BYTES)
+                ),
+                "size limit",
+            ),
+        ] {
+            let (url, server) = serve_once(200, body).await;
+            let error = refresh_models_from(&reqwest::Client::new(), &path, "sk", true, &url)
+                .await
+                .unwrap_err();
+            server.abort();
+            assert!(format!("{error:#}").contains(message), "{error:#}");
+        }
+        assert!(!path.exists());
+    }
 }

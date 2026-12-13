@@ -24,7 +24,7 @@ TEST_DESKTOP_ICON = $(TEST_DESKTOP_DIR)/CrokDesktopTestIcon.icns
 # Clones the main checkout's cargo cache into a linked worktree before its first build (see bin/crok-build-cache).
 SEED_CACHE = -@"$(CURDIR)/bin/crok-build-cache" seed --quiet --profile release --target-dir "$(CARGO_TARGET_DIR)"
 
-.PHONY: build deploy build-desktop deploy-desktop dmg-desktop build-test-tui build-test-desktop clients-prod clients-test import-grok-config cache-status cache-prune cache-hooks check test-shell help
+.PHONY: build deploy build-desktop deploy-desktop dmg-desktop build-test-tui build-test-desktop clients-prod clients-test import-grok-config cache-status cache-prune cache-hooks check test test-e2e test-shell help
 
 # The relay crok signs in to (relay/environments/<name>.env, read by crates/codegen/crok-remote/build.rs): production
 # for every build here except the test builds (crok-test, Crok Desktop Test), which use the dev relay.
@@ -139,6 +139,37 @@ cache-hooks:
 check:
 	@"$(CURDIR)/.github/scripts/checks.sh"
 
+# The fork's own test suites (unit, component and end-to-end), offline: no model, no network, no signed-in ~/.crok.
+# `make test` runs the quick ones: the fork's crates, the relay's vitest suites (lib/ units, React components in jsdom,
+# Convex functions on convex-test), the telemetry bridge, and `make check` (which runs the scripts' Python suites).
+# `make test-e2e` runs what builds the whole crok binary or drives a browser: the binary's CLI, headless and ACP suites
+# against a mock model, its TUI in a pseudo-terminal, the fork's modules inside the large upstream crates, and the web
+# app in Chromium. Both need `npm ci` in relay/ and in the bridge first.
+FORK_TEST_CRATES = crok-remote crok-upgrade xai-grok-a2a xai-grok-models xai-grok-i18n xai-grok-agento11y
+AGENTO11Y_BRIDGE = crates/codegen/xai-grok-agento11y/bridge
+TEST_TARGET = --target-dir "$(CARGO_TARGET_DIR)"
+
+test:
+	$(CARGO) test $(addprefix -p ,$(FORK_TEST_CRATES)) $(TEST_TARGET)
+	cd relay && npm run typecheck:tests && npm test
+	cd $(AGENTO11Y_BRIDGE) && npm run typecheck && npm run check && npm test
+	@"$(CURDIR)/.github/scripts/checks.sh"
+
+test-e2e:
+	$(CARGO) test -p xai-grok-pager-bin --test cli_e2e --test headless_e2e --test acp_stdio_e2e $(TEST_TARGET)
+	PAGER_BINARY="$(abspath $(CARGO_TARGET_DIR))/debug/xai-grok-pager" \
+		$(CARGO) test -p xai-grok-pager-pty-harness --test crok_tui_e2e $(TEST_TARGET) -- --ignored
+	$(CARGO) test -p xai-grok-pager --lib $(TEST_TARGET) -- remote_panel git_graph trace_view
+	$(CARGO) test -p xai-grok-sampler --lib $(TEST_TARGET) -- observe provider_compat
+	$(CARGO) test -p xai-grok-sampler --test observe_e2e --test observe_without_sink $(TEST_TARGET)
+	$(CARGO) test -p xai-grok-login --lib $(TEST_TARGET) -- provider_auth
+	$(CARGO) test -p xai-grok-tools --lib $(TEST_TARGET) -- render_a2ui keys:: phone_use:: a2a_team
+	RUST_MIN_STACK=67108864 GROK_HOME="$$(mktemp -d)" $(CARGO) test -p xai-grok-shell --lib $(TEST_TARGET) -- \
+		a2a_server extensions::a2ui request_log observe_tags crok_help standard_cost
+	$(CARGO) test -p xai-grok-voice --lib $(TEST_TARGET) -- openrouter
+	$(CARGO) test -p xai-grok-telemetry --lib $(TEST_TARGET) -- unified_mirror
+	cd relay && npm run test:e2e:web
+
 # The whole xai-grok-shell suite. Some of its tests overflow the default 2 MiB stack in a debug build, and others
 # read whatever the real ~/.crok is signed in to, so it runs with a larger stack and a home of its own.
 test-shell:
@@ -160,6 +191,8 @@ help:
 		'make cache-prune        Delete superseded and unused cargo build products in all of them.' \
 		'make cache-hooks        Seed new worktrees from this cache and prune automatically (git hooks).' \
 		'make check              Lint the scripts, run their unit tests, check generated files (no build).' \
+		'make test               Run the quick offline test suites: fork crates, relay, bridge, make check.' \
+		'make test-e2e           Run the crok binary, TUI, large-crate and browser end-to-end suites (offline).' \
 		'make test-shell         Run the whole xai-grok-shell suite (larger stack, a home of its own).' \
 		'' \
 		'Overrides: CARGO, RUSTUP, CARGO_TARGET_DIR, PREFIX, BINDIR, DESKTOP_INSTALL_DIR, CROK_AGENTO11Y_BUILTIN_ENV,' \

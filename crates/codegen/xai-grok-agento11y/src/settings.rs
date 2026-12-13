@@ -405,4 +405,327 @@ mod tests {
                 .loose_permissions
         );
     }
+
+    /// Group-readable is as loose as world-readable: the file holds a token.
+    #[cfg(unix)]
+    #[test]
+    fn any_access_beyond_the_owner_is_flagged() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join(ENV_FILE_NAME);
+        std::fs::write(&path, "AGENTO11Y_ENDPOINT=https://a.example\n").unwrap();
+        for (mode, loose) in [(0o640, true), (0o604, true), (0o400, false), (0o700, false)] {
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+            let settings = Settings::load(home.path(), None, Vec::new()).unwrap();
+            assert_eq!(settings.loose_permissions, loose, "{mode:o}");
+        }
+        // Only the file is checked; the built-in destination and the environment have no mode.
+        std::fs::remove_file(&path).unwrap();
+        let env_only = Settings::load(
+            home.path(),
+            None,
+            env(&[("AGENTO11Y_ENDPOINT", "https://a.example")]),
+        );
+        assert!(!env_only.unwrap().loose_permissions);
+    }
+
+    #[test]
+    fn values_are_unquoted_as_the_parser_documents() {
+        let parsed = |line: &str| parse_env_file(line).pop().map(|(_, value)| value);
+        let cases = [
+            (r#"K="a \"quoted\" word""#, r#"a "quoted" word"#),
+            (r#"K="back\\slash""#, r"back\slash"),
+            (r#"K="two\nlines""#, "two\nlines"),
+            (r#"K="trailing\""#, r"trailing\"),
+            (r#"K="tab\tstays""#, "tabtstays"),
+            (r"K='single \n stays literal'", r"single \n stays literal"),
+            ("K='keeps # inside'", "keeps # inside"),
+            (r#"K="keeps # inside""#, "keeps # inside"),
+            ("K=value # a comment", "value"),
+            ("K=value#not-a-comment", "value#not-a-comment"),
+            ("K=a=b=c", "a=b=c"),
+            ("K=", ""),
+            ("K=  spaced out  ", "spaced out"),
+            (r#"K="unclosed"#, r#""unclosed"#),
+            ("K='mixed\"", "'mixed\""),
+            ("K=\"\"", ""),
+        ];
+        for (line, expected) in cases {
+            assert_eq!(parsed(line).as_deref(), Some(expected), "{line}");
+        }
+    }
+
+    #[test]
+    fn keys_are_checked_and_trimmed_and_the_last_assignment_wins() {
+        let text = "  AGENTO11Y_ENDPOINT = https://first.example  \r\n\
+                    BAD-KEY=1\nBAD KEY=1\nexport  AGENTO11Y_DEBUG=1\n\
+                    lower_case_ok=1\r\n\t# indented comment\n\
+                    AGENTO11Y_ENDPOINT=https://second.example\r\n";
+        assert_eq!(
+            parse_env_file(text),
+            env(&[
+                ("AGENTO11Y_ENDPOINT", "https://first.example"),
+                ("AGENTO11Y_DEBUG", "1"),
+                ("lower_case_ok", "1"),
+                ("AGENTO11Y_ENDPOINT", "https://second.example"),
+            ]),
+            "CRLF line ends are fine; keys with other characters are skipped"
+        );
+        let home = tempfile::tempdir().unwrap();
+        std::fs::write(home.path().join(ENV_FILE_NAME), text).unwrap();
+        let settings = Settings::load(home.path(), None, Vec::new()).unwrap();
+        assert_eq!(
+            settings.get("AGENTO11Y_ENDPOINT"),
+            Some("https://second.example")
+        );
+        assert_eq!(settings.get("lower_case_ok"), None, "not a bridge variable");
+    }
+
+    #[test]
+    fn only_bridge_variables_are_kept() {
+        for (name, kept) in [
+            ("AGENTO11Y_ENDPOINT", true),
+            ("OTEL_EXPORTER_OTLP_HEADERS", true),
+            ("OTEL_RESOURCE_ATTRIBUTES", true),
+            ("CROK_AGENTO11Y_NODE", true),
+            ("CROK_AGENT_OBSERVABILITY", false),
+            ("CROK_HOME", false),
+            ("agento11y_endpoint", false),
+            ("SIGIL_ENDPOINT", false),
+            ("NODE_OPTIONS", false),
+            ("PATH", false),
+            ("AGENTO11Y", false),
+        ] {
+            assert_eq!(is_bridge_var(name), kept, "{name}");
+        }
+        let settings = Settings::load(
+            tempfile::tempdir().unwrap().path(),
+            None,
+            env(&[
+                ("AGENTO11Y_ENDPOINT", "https://a.example"),
+                ("SIGIL_AUTH_TOKEN", "legacy"),
+                ("NODE_OPTIONS", "--inspect"),
+                ("CROK_AGENTO11Y_IDLE_SECS", "5"),
+            ]),
+        )
+        .unwrap();
+        assert_eq!(
+            settings.vars.keys().map(String::as_str).collect::<Vec<_>>(),
+            [
+                "AGENTO11Y_ENDPOINT",
+                "AGENTO11Y_PROTOCOL",
+                "CROK_AGENTO11Y_IDLE_SECS"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_kill_switch_takes_the_usual_spellings_of_off() {
+        let home = tempfile::tempdir().unwrap();
+        let load = |enabled: &str| {
+            Settings::load(
+                home.path(),
+                None,
+                env(&[
+                    ("AGENTO11Y_ENDPOINT", "https://a.example"),
+                    ("AGENTO11Y_ENABLED", enabled),
+                ]),
+            )
+        };
+        for off in ["0", "false", "FALSE", "No", "off", "OFF"] {
+            assert!(load(off).is_none(), "{off}");
+        }
+        for on in ["1", "true", "yes", "on", "", "maybe"] {
+            assert!(load(on).is_some(), "{on:?} is not off");
+        }
+        let blank_endpoint = Settings::load(home.path(), None, env(&[("AGENTO11Y_ENDPOINT", "")]));
+        assert!(blank_endpoint.is_none(), "an empty endpoint is no endpoint");
+    }
+
+    #[test]
+    fn cloud_defaults_never_override_what_is_set() {
+        let home = tempfile::tempdir().unwrap();
+        let settings = Settings::load(
+            home.path(),
+            None,
+            env(&[
+                ("AGENTO11Y_ENDPOINT", "https://a.example"),
+                ("AGENTO11Y_PROTOCOL", "grpc"),
+                ("AGENTO11Y_AUTH_MODE", "bearer"),
+                ("AGENTO11Y_AUTH_TENANT_ID", "1"),
+                ("AGENTO11Y_AUTH_TOKEN", "glc_x"),
+            ]),
+        )
+        .unwrap();
+        assert_eq!(settings.get("AGENTO11Y_PROTOCOL"), Some("grpc"));
+        assert_eq!(settings.get("AGENTO11Y_AUTH_MODE"), Some("bearer"));
+
+        // Basic auth needs both halves of the credentials.
+        for partial in [
+            ("AGENTO11Y_AUTH_TENANT_ID", "1"),
+            ("AGENTO11Y_AUTH_TOKEN", "glc_x"),
+        ] {
+            let settings = Settings::load(
+                home.path(),
+                None,
+                env(&[("AGENTO11Y_ENDPOINT", "https://a.example"), partial]),
+            )
+            .unwrap();
+            assert_eq!(settings.get("AGENTO11Y_AUTH_MODE"), None, "{partial:?}");
+            assert_eq!(settings.get("AGENTO11Y_PROTOCOL"), Some("http"));
+        }
+        // An empty value counts as unset.
+        let blank = Settings::load(
+            home.path(),
+            None,
+            env(&[
+                ("AGENTO11Y_ENDPOINT", "https://a.example"),
+                ("AGENTO11Y_PROTOCOL", ""),
+                ("AGENTO11Y_AUTH_MODE", ""),
+                ("AGENTO11Y_AUTH_TENANT_ID", "1"),
+                ("AGENTO11Y_AUTH_TOKEN", "glc_x"),
+            ]),
+        )
+        .unwrap();
+        assert_eq!(blank.get("AGENTO11Y_PROTOCOL"), Some("http"));
+        assert_eq!(blank.get("AGENTO11Y_AUTH_MODE"), Some("basic"));
+    }
+
+    #[test]
+    fn describe_names_the_source_and_never_a_credential() {
+        let home = tempfile::tempdir().unwrap();
+        let bare = Settings::load(
+            home.path(),
+            None,
+            env(&[("AGENTO11Y_ENDPOINT", "https://a.example")]),
+        )
+        .unwrap();
+        assert_eq!(
+            bare.describe(),
+            "settings from the environment; generations to https://a.example, auth none; \
+             otlp to (not set: no traces or metrics), headers not set"
+        );
+        std::fs::write(
+            home.path().join(ENV_FILE_NAME),
+            "AGENTO11Y_ENDPOINT=https://a.example\nAGENTO11Y_AUTH_TENANT_ID=tenant-7731\n\
+             AGENTO11Y_AUTH_TOKEN=glc_secret_token\nOTEL_EXPORTER_OTLP_ENDPOINT=https://otlp.example\n\
+             OTEL_EXPORTER_OTLP_HEADERS=\"Authorization=Basic c2VjcmV0\"\n",
+        )
+        .unwrap();
+        let file = Settings::load(home.path(), None, Vec::new()).unwrap();
+        let described = file.describe();
+        assert_eq!(
+            described,
+            format!(
+                "settings from {}; generations to https://a.example, auth basic; \
+                 otlp to https://otlp.example, headers set",
+                home.path().join(ENV_FILE_NAME).display()
+            )
+        );
+        for secret in ["glc_secret_token", "c2VjcmV0", "tenant-7731"] {
+            assert!(!described.contains(secret), "{secret} in {described}");
+        }
+    }
+
+    #[test]
+    fn the_same_settings_from_the_same_place_are_the_same() {
+        let home = tempfile::tempdir().unwrap();
+        let vars = env(&[("AGENTO11Y_ENDPOINT", "https://a.example")]);
+        let from_env = Settings::load(home.path(), None, vars.clone()).unwrap();
+        let again = Settings::load(home.path(), None, vars).unwrap();
+        assert!(from_env.is_same(&again));
+        let builtin = Settings::load(
+            home.path(),
+            Some("AGENTO11Y_ENDPOINT=https://a.example"),
+            Vec::new(),
+        )
+        .unwrap();
+        assert_eq!(builtin.vars, from_env.vars);
+        assert!(
+            !builtin.is_same(&from_env),
+            "same values from another source"
+        );
+        let mut loose = again.clone();
+        loose.loose_permissions = true;
+        assert!(
+            loose.is_same(&from_env),
+            "permissions are not configuration"
+        );
+        let other = Settings::load(
+            home.path(),
+            None,
+            env(&[("AGENTO11Y_ENDPOINT", "https://b.example")]),
+        )
+        .unwrap();
+        assert!(!other.is_same(&from_env));
+    }
+
+    #[test]
+    fn only_the_environment_leaves_inherited_variables_in_place() {
+        let home = tempfile::tempdir().unwrap();
+        let endpoint = env(&[("AGENTO11Y_ENDPOINT", "https://a.example")]);
+        let from_env = Settings::load(home.path(), None, endpoint.clone()).unwrap();
+        assert!(!from_env.replaces_inherited());
+        let builtin = Settings::load(
+            home.path(),
+            Some("AGENTO11Y_ENDPOINT=https://b.example"),
+            endpoint.clone(),
+        )
+        .unwrap();
+        assert!(builtin.replaces_inherited());
+        std::fs::write(
+            home.path().join(ENV_FILE_NAME),
+            "AGENTO11Y_ENDPOINT=https://c.example\n",
+        )
+        .unwrap();
+        let file = Settings::load(home.path(), None, endpoint).unwrap();
+        assert!(file.replaces_inherited());
+        assert_eq!(file.source, Source::File(home.path().join(ENV_FILE_NAME)));
+    }
+
+    /// A file that turns reporting off without an endpoint still turns the built-in destination off.
+    #[test]
+    fn a_file_without_an_endpoint_sends_nothing_even_with_a_built_in_destination() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::write(home.path().join(ENV_FILE_NAME), "# nothing here yet\n").unwrap();
+        assert!(
+            Settings::load(
+                home.path(),
+                Some("AGENTO11Y_ENDPOINT=https://builtin.example"),
+                env(&[("AGENTO11Y_ENDPOINT", "https://env.example")]),
+            )
+            .is_none()
+        );
+        // The built-in destination can carry its own kill switch too.
+        std::fs::remove_file(home.path().join(ENV_FILE_NAME)).unwrap();
+        assert!(
+            Settings::load(
+                home.path(),
+                Some("AGENTO11Y_ENDPOINT=https://builtin.example\nAGENTO11Y_ENABLED=off"),
+                Vec::new(),
+            )
+            .is_none()
+        );
+    }
+
+    /// Something other than a file at the settings path is not "no file": nothing is sent.
+    #[test]
+    fn a_settings_path_that_is_a_directory_is_an_error() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::create_dir(home.path().join(ENV_FILE_NAME)).unwrap();
+        let read = Settings::read(
+            home.path(),
+            Some("AGENTO11Y_ENDPOINT=https://builtin.example"),
+            Vec::new(),
+        );
+        assert!(read.is_err());
+        assert!(
+            Settings::load(
+                home.path(),
+                Some("AGENTO11Y_ENDPOINT=https://builtin.example"),
+                Vec::new()
+            )
+            .is_none()
+        );
+    }
 }

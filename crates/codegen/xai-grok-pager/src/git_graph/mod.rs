@@ -85,3 +85,52 @@ pub fn run(request: Request) -> Response {
 
 #[cfg(test)]
 mod integration_tests;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_load_answers_its_own_generation() {
+        let request = Request::Load {
+            cwd: PathBuf::from("/nowhere"),
+            scope: Scope::All,
+            limit: 10,
+            generation: 7,
+        };
+        let Response::Loaded { generation, result } = request.fail("no git".into()) else {
+            panic!("a load fails as Loaded");
+        };
+        assert_eq!(generation, 7);
+        assert_eq!(result.err().as_deref(), Some("no git"));
+    }
+
+    #[test]
+    fn a_failed_file_list_names_its_commit() {
+        let request = Request::Files {
+            root: PathBuf::from("/repo"),
+            hash: "abc123".into(),
+            parents: vec!["def456".into()],
+        };
+        let Response::Files { root, hash, result } = request.fail("gone".into()) else {
+            panic!("a file list fails as Files");
+        };
+        assert_eq!(root, PathBuf::from("/repo"));
+        assert_eq!(hash, "abc123");
+        assert_eq!(result.err().as_deref(), Some("gone"));
+    }
+
+    #[test]
+    fn files_of_a_commit_outside_a_repository_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let Response::Files { hash, result, .. } = run(Request::Files {
+            root: dir.path().to_path_buf(),
+            hash: "0123456789abcdef0123456789abcdef01234567".into(),
+            parents: Vec::new(),
+        }) else {
+            panic!("Files answers Files");
+        };
+        assert_eq!(hash, "0123456789abcdef0123456789abcdef01234567");
+        assert!(result.is_err(), "{result:?}");
+    }
+}

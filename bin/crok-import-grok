@@ -27,7 +27,9 @@ mkdir -p "$crok_home"
 # Settings that name the old home by path follow it to the new one.
 for file in "$crok_home/config.toml" "$crok_home/pager.toml" "$crok_home"/hooks/*.json; do
     [[ -f "$file" ]] || continue
-    /usr/bin/sed -i '' -e "s#~/\.grok/#~/.crok/#g" -e "s#\$HOME/\.grok/#\$HOME/.crok/#g" -e "s#$HOME/\.grok/#$crok_home/#g" "$file"
+    # -i with an attached suffix is the one form BSD and GNU sed both read.
+    /usr/bin/sed -i.crok-import -e "s#~/\.grok/#~/.crok/#g" -e "s#\$HOME/\.grok/#\$HOME/.crok/#g" -e "s#$HOME/\.grok/#$crok_home/#g" "$file"
+    rm -f "$file.crok-import"
 done
 printf 'Imported %s into %s\n' "$grok_home" "$crok_home"
 

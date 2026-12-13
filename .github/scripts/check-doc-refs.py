@@ -201,7 +201,7 @@ def check_citations(problems: list[str]) -> None:
             path = m.group(1)
             if OWN.match(path) and not (ROOT / path).is_file():  # upstream's code names documents it never shipped
                 missing.append((source, number, path))
-        for m in re.finditer(r"(?<![\w/.@-])((?:[\w.-]+/)*[\w.-]+\.md)\b(.{0,160})", line):
+        for m in re.finditer(r"(?<![\w/.@-])((?:[\w.-]+/)*[\w.-]+\.md)\b(?=(.{0,160}))", line):
             cited, rest = m.group(1), m.group(2)
             design = bool(re.search(r"(?:^|/)(?:DESIGN|COMMANDS)\.md$", cited))
             doc = cited_document(source, cited)

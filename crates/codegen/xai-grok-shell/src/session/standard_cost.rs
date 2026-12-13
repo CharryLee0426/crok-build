@@ -386,4 +386,44 @@ mod tests {
             None
         );
     }
+
+    /// Cached and written tokens come out of the prompt count, never below zero.
+    #[test]
+    fn prompt_tokens_split_into_disjoint_buckets() {
+        let tokens = call_tokens(&usage(1_000, 600, 300, 50));
+        assert_eq!(
+            (
+                tokens.input,
+                tokens.cache_read,
+                tokens.cache_write,
+                tokens.output
+            ),
+            (100, 600, 300, 50)
+        );
+        let odd = call_tokens(&usage(100, 150, 20, 0));
+        assert_eq!((odd.input, odd.cache_read, odd.cache_write), (0, 150, 20));
+    }
+
+    /// Rows that record no call and no tokens are not usage; a turn marked incomplete marks the
+    /// ledger; an unreadable end time does not stop the turn from being priced.
+    #[test]
+    fn empty_rows_are_skipped_and_incomplete_turns_are_marked() {
+        let mut file = SessionUsageFile::new("s");
+        file.turns = vec![turn(
+            1,
+            "2026-10-14T20:00:00Z",
+            &[("grok-4.6", row(0, 0, 0, 0, 0))],
+        )];
+        assert!(recorded_usage(&file).is_none());
+
+        let mut incomplete = turn(2, "not a time", &[("gpt-5.5", row(1_000, 0, 0, 40, 1))]);
+        incomplete.usage.usage_is_incomplete = true;
+        file.turns.push(incomplete);
+        let ledger = recorded_usage(&file).unwrap();
+        assert!(ledger.incomplete);
+        assert_eq!(ledger.totals.model_calls, 1);
+        assert!(ledger.totals.cost_usd_ticks.is_some_and(|ticks| ticks > 0));
+        assert!(ledger.totals.cost_is_estimated());
+        assert!(!ledger.by_model.contains_key("grok-4.6"));
+    }
 }

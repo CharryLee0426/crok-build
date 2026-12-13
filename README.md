@@ -146,6 +146,25 @@ Merge `upstream/main` into `charlie/dev`, then:
 `make check` runs the checks that need no build, and `make test-shell` runs the whole `xai-grok-shell`
 suite with the larger stack and the home of its own that it needs.
 
+### Testing
+
+The fork's capabilities are covered at three layers, all offline (no model, no network, no signed-in
+`~/.crok`): **unit** tests of single functions, **component** tests of one crate or module wired to its real
+collaborators with fake HTTP servers and temp homes, and **end-to-end** tests across process and network
+boundaries (the real `crok` binary against a mock model, a real A2A client and server, the relay's flows across
+computers and phones, the web app in Chromium).
+
+- `make test` runs the quick suites: the fork's crates (`crok-remote`, `crok-upgrade`, `xai-grok-a2a`,
+  `xai-grok-models`, `xai-grok-i18n`, `xai-grok-agento11y`), the relay's vitest projects (`unit`, `component`,
+  `convex`, under `relay/tests/`), the telemetry bridge's tests, and `make check`, which runs the scripts' Python
+  suites (`evals/`, `observability/`, `release/`, `bin/`, `.github/scripts/`, `desktop/macOS/scripts/`).
+- `make test-e2e` builds the whole binary and runs `crates/codegen/xai-grok-pager-bin/tests/` (CLI, headless and
+  ACP over stdio), the TUI in a pseudo-terminal, the fork's modules inside the large upstream crates, and the
+  relay's Playwright suite (`relay/tests/e2e/`, against `next dev`).
+
+Run `npm ci` in `relay/` and in `crates/codegen/xai-grok-agento11y/bridge/` first. The Swift (Crok Desktop, iOS)
+and Kotlin (Android) suites run on their own toolchains, as before.
+
 ## Continuous integration
 
 The last job of [`.github/workflows/ci.yml`](.github/workflows/ci.yml),

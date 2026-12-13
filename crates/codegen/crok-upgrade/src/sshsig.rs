@@ -197,6 +197,87 @@ impl<'a> Reader<'a> {
     }
 }
 
+/// Signing the way `ssh-keygen -Y sign` does, with keys made on the spot, for the tests of this crate.
+#[cfg(test)]
+pub(crate) mod test_keys {
+    use base64::Engine;
+    use ring::signature::KeyPair;
+    use sha2::Digest;
+
+    use super::put_string;
+
+    /// A fresh ed25519 key pair.
+    pub fn generate() -> ring::signature::Ed25519KeyPair {
+        let rng = ring::rand::SystemRandom::new();
+        let pkcs8 = ring::signature::Ed25519KeyPair::generate_pkcs8(&rng).unwrap();
+        ring::signature::Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).unwrap()
+    }
+
+    /// The SSH wire form of the public key: `string "ssh-ed25519"`, `string key`.
+    pub fn public_blob(key: &ring::signature::Ed25519KeyPair) -> Vec<u8> {
+        let mut blob = Vec::new();
+        put_string(&mut blob, b"ssh-ed25519");
+        put_string(&mut blob, key.public_key().as_ref());
+        blob
+    }
+
+    /// The key as a `.pub` line.
+    pub fn public_line(key: &ring::signature::Ed25519KeyPair) -> String {
+        let encoded = base64::engine::general_purpose::STANDARD.encode(public_blob(key));
+        format!("ssh-ed25519 {encoded} test key\n")
+    }
+
+    /// The unarmored SSHSIG blob over `message`, with every field the caller's to choose.
+    pub fn signature_blob(
+        key: &ring::signature::Ed25519KeyPair,
+        message: &[u8],
+        namespace: &str,
+        hash: &str,
+        version: u32,
+    ) -> Vec<u8> {
+        let digest = match hash {
+            "sha256" => sha2::Sha256::digest(message).to_vec(),
+            _ => sha2::Sha512::digest(message).to_vec(),
+        };
+        let mut signed = Vec::new();
+        signed.extend_from_slice(super::MAGIC);
+        put_string(&mut signed, namespace.as_bytes());
+        put_string(&mut signed, b"");
+        put_string(&mut signed, hash.as_bytes());
+        put_string(&mut signed, &digest);
+        let mut signature = Vec::new();
+        put_string(&mut signature, b"ssh-ed25519");
+        put_string(&mut signature, key.sign(&signed).as_ref());
+
+        let mut blob = Vec::new();
+        blob.extend_from_slice(super::MAGIC);
+        blob.extend_from_slice(&version.to_be_bytes());
+        put_string(&mut blob, &public_blob(key));
+        put_string(&mut blob, namespace.as_bytes());
+        put_string(&mut blob, b"");
+        put_string(&mut blob, hash.as_bytes());
+        put_string(&mut blob, &signature);
+        blob
+    }
+
+    /// `blob` armored as `ssh-keygen` writes it: 70 base64 characters a line.
+    pub fn armor(blob: &[u8]) -> String {
+        let encoded = base64::engine::general_purpose::STANDARD.encode(blob);
+        let mut out = String::from("-----BEGIN SSH SIGNATURE-----\n");
+        for line in encoded.as_bytes().chunks(70) {
+            out.push_str(std::str::from_utf8(line).unwrap());
+            out.push('\n');
+        }
+        out.push_str("-----END SSH SIGNATURE-----\n");
+        out
+    }
+
+    /// `ssh-keygen -Y sign -n <namespace>` over `message`.
+    pub fn sign(key: &ring::signature::Ed25519KeyPair, message: &[u8], namespace: &str) -> String {
+        armor(&signature_blob(key, message, namespace, "sha512", 1))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -258,5 +339,213 @@ YYwiBSa9FEacYwZYexifjKy4X2Md7OywI=
         assert_eq!(TrustedKeys::parse(&text).unwrap().len(), 2);
         assert!(TrustedKeys::parse("ssh-rsa AAAA x\n").is_err());
         assert!(TrustedKeys::parse("\n").is_err());
+    }
+
+    use super::test_keys;
+
+    /// A signature made the way `ssh-keygen` makes one, by a key made here, checks out; with SHA-256 too, which
+    /// `ssh-keygen` can be told to use.
+    #[test]
+    fn a_fresh_key_signs_and_verifies_with_either_hash() {
+        let key = test_keys::generate();
+        let keys = TrustedKeys::parse(&test_keys::public_line(&key)).unwrap();
+        let message = b"0123  crok.tar.gz\n";
+        keys.verify(
+            message,
+            &test_keys::sign(&key, message, "crok-release"),
+            "crok-release",
+        )
+        .unwrap();
+        let sha256 = test_keys::armor(&test_keys::signature_blob(
+            &key,
+            message,
+            "crok-release",
+            "sha256",
+            1,
+        ));
+        keys.verify(message, &sha256, "crok-release").unwrap();
+    }
+
+    /// Rotation: with two trusted keys, a manifest signed by either is accepted.
+    #[test]
+    fn any_trusted_key_may_sign() {
+        let old = test_keys::generate();
+        let new = test_keys::generate();
+        let text = format!(
+            "{}{}",
+            test_keys::public_line(&old),
+            test_keys::public_line(&new)
+        );
+        let keys = TrustedKeys::parse(&text).unwrap();
+        assert_eq!(keys.len(), 2);
+        for key in [&old, &new] {
+            keys.verify(
+                b"m",
+                &test_keys::sign(key, b"m", "crok-release"),
+                "crok-release",
+            )
+            .unwrap();
+        }
+        let stranger = test_keys::generate();
+        let error = keys
+            .verify(
+                b"m",
+                &test_keys::sign(&stranger, b"m", "crok-release"),
+                "crok-release",
+            )
+            .unwrap_err();
+        assert!(error.to_string().contains("does not trust"), "{error}");
+    }
+
+    /// A signature that names a trusted key but was made by another one is caught by the signature check, not
+    /// only by the signer lookup.
+    #[test]
+    fn a_signer_field_naming_a_trusted_key_does_not_vouch_for_the_signature() {
+        let trusted = test_keys::generate();
+        let forger = test_keys::generate();
+        let keys = TrustedKeys::parse(&test_keys::public_line(&trusted)).unwrap();
+        let mut blob = test_keys::signature_blob(&forger, b"m", "crok-release", "sha512", 1);
+        // The public key sits right after the magic and version; swap in the trusted one (same length).
+        let forger_blob = test_keys::public_blob(&forger);
+        let trusted_blob = test_keys::public_blob(&trusted);
+        let at = blob
+            .windows(forger_blob.len())
+            .position(|window| window == forger_blob.as_slice())
+            .unwrap();
+        blob[at..at + trusted_blob.len()].copy_from_slice(&trusted_blob);
+        let error = keys
+            .verify(b"m", &test_keys::armor(&blob), "crok-release")
+            .unwrap_err();
+        assert!(error.to_string().contains("does not match"), "{error}");
+    }
+
+    #[test]
+    fn unsupported_versions_and_hashes_are_refused() {
+        let key = test_keys::generate();
+        let keys = TrustedKeys::parse(&test_keys::public_line(&key)).unwrap();
+        let v2 = test_keys::armor(&test_keys::signature_blob(
+            &key,
+            b"m",
+            "crok-release",
+            "sha512",
+            2,
+        ));
+        let error = keys.verify(b"m", &v2, "crok-release").unwrap_err();
+        assert!(error.to_string().contains("version 2"), "{error}");
+        let md5 = test_keys::armor(&test_keys::signature_blob(
+            &key,
+            b"m",
+            "crok-release",
+            "md5",
+            1,
+        ));
+        let error = keys.verify(b"m", &md5, "crok-release").unwrap_err();
+        assert!(
+            error.to_string().contains("unsupported signature hash"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn armor_and_blob_damage_is_reported() {
+        let key = test_keys::generate();
+        let keys = TrustedKeys::parse(&test_keys::public_line(&key)).unwrap();
+        let good = test_keys::sign(&key, b"m", "crok-release");
+
+        let no_footer = good.replace("-----END SSH SIGNATURE-----", "");
+        let error = keys.verify(b"m", &no_footer, "crok-release").unwrap_err();
+        assert!(error.to_string().contains("footer"), "{error}");
+
+        let no_header = good.replace("-----BEGIN SSH SIGNATURE-----", "");
+        let error = keys.verify(b"m", &no_header, "crok-release").unwrap_err();
+        assert!(error.to_string().contains("header"), "{error}");
+
+        let not_base64 = "-----BEGIN SSH SIGNATURE-----\n!!!!\n-----END SSH SIGNATURE-----\n";
+        let error = keys.verify(b"m", not_base64, "crok-release").unwrap_err();
+        assert!(error.to_string().contains("base64"), "{error}");
+
+        let blob = test_keys::signature_blob(&key, b"m", "crok-release", "sha512", 1);
+        let truncated = test_keys::armor(&blob[..blob.len() - 10]);
+        let error = keys.verify(b"m", &truncated, "crok-release").unwrap_err();
+        assert!(error.to_string().contains("truncated"), "{error}");
+
+        let mut wrong_magic = blob.clone();
+        wrong_magic[0] = b'X';
+        let error = keys
+            .verify(b"m", &test_keys::armor(&wrong_magic), "crok-release")
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("not an SSH signature"),
+            "{error}"
+        );
+
+        // Blank lines and indentation around the armor are tolerated, as `ssh-keygen` output pasted by hand has.
+        let padded = format!("\n\n{}", good.replace('\n', "\n  "));
+        keys.verify(b"m", &padded, "crok-release").unwrap();
+    }
+
+    /// The signature itself must be an ed25519 one, whatever the signer field says.
+    #[test]
+    fn a_signature_of_another_key_type_is_refused() {
+        let key = test_keys::generate();
+        let keys = TrustedKeys::parse(&test_keys::public_line(&key)).unwrap();
+        let blob = test_keys::signature_blob(&key, b"m", "crok-release", "sha512", 1);
+        // The inner signature's type string is the last "ssh-ed25519" in the blob.
+        let at = blob
+            .windows(11)
+            .rposition(|window| window == b"ssh-ed25519")
+            .unwrap();
+        let mut other = blob.clone();
+        other[at..at + 11].copy_from_slice(b"ssh-rsa-xyz");
+        let error = keys
+            .verify(b"m", &test_keys::armor(&other), "crok-release")
+            .unwrap_err();
+        assert!(error.to_string().contains("was not made with"), "{error}");
+    }
+
+    #[test]
+    fn key_file_errors_name_the_line() {
+        let error = TrustedKeys::parse("# keys\nssh-ed25519\n").unwrap_err();
+        assert!(
+            error.to_string().contains("line 2: missing key data"),
+            "{error}"
+        );
+        let error = TrustedKeys::parse("ssh-ed25519 %%%%\n").unwrap_err();
+        assert!(
+            error.to_string().contains("line 1: key data is not base64"),
+            "{error}"
+        );
+
+        // Well-formed base64 whose blob is not an ed25519 key of 32 bytes.
+        let mut short = Vec::new();
+        put_string(&mut short, b"ssh-ed25519");
+        put_string(&mut short, &[7u8; 31]);
+        let line = format!(
+            "ssh-ed25519 {}\n",
+            base64::engine::general_purpose::STANDARD.encode(&short)
+        );
+        let error = TrustedKeys::parse(&line).unwrap_err();
+        assert!(error.to_string().contains("32 bytes"), "{error}");
+
+        let mut rsa = Vec::new();
+        put_string(&mut rsa, b"ssh-rsa");
+        put_string(&mut rsa, &[7u8; 32]);
+        let line = format!(
+            "ssh-ed25519 {}\n",
+            base64::engine::general_purpose::STANDARD.encode(&rsa)
+        );
+        let error = TrustedKeys::parse(&line).unwrap_err();
+        assert!(error.to_string().contains("ssh-rsa"), "{error}");
+    }
+
+    #[test]
+    fn the_shipped_key_is_one_ed25519_key() {
+        let keys = TrustedKeys::parse(crate::TRUSTED_KEYS).unwrap();
+        assert_eq!(keys.len(), 1);
+        assert!(!keys.is_empty());
+        // It is not the key of the test fixtures above.
+        let fixture = TrustedKeys::parse(PUBLIC).unwrap();
+        assert_ne!(keys, fixture);
+        assert!(keys.verify(MESSAGE, SIGNATURE, "crok-release").is_err());
     }
 }

@@ -187,16 +187,20 @@ jobs:
 
       - name: Relay types and offline checks
         # The web app and the Convex functions type-check, and the checks that need no deployment
-        # pass. The runner image's Node (20 or later, as relay/package.json asks) is enough.
+        # pass: the scripts' checks and the vitest suites (unit, React components in jsdom, Convex
+        # functions on convex-test's in-memory backend). The browser suite (Playwright) stays local.
+        # The runner image's Node (20 or later, as relay/package.json asks) is enough.
         working-directory: relay
         run: |
           node --version
           npm ci --no-audit --no-fund
           npx tsc --noEmit
           npx tsc --noEmit -p convex
+          npm run typecheck:tests
           node scripts/markdown-check.mjs
           node scripts/attachments-check.mjs
           node scripts/functions-check.mjs
+          npm test
 
       - name: Telemetry bridge bundle, types and tests
         # The committed dist/agento11y-bridge.mjs is what bridge/src builds, the sources type-check,

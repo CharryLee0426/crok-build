@@ -24,3 +24,32 @@ pub use types::{
     Attachment, AttachmentKind, EventInput, EventKind, HostApp, InboxCommand, SessionFields,
     SessionStatus,
 };
+
+#[cfg(test)]
+mod tests {
+    /// The names re-exported at the crate root are the wire types themselves, and a front end's name is the same
+    /// on the wire (`bridge:connect`'s `app`) as in `as_str`.
+    #[test]
+    fn root_names_are_the_wire_types() {
+        for app in [
+            super::HostApp::Tui,
+            super::HostApp::Desktop,
+            super::HostApp::Cli,
+        ] {
+            assert_eq!(serde_json::to_value(app).unwrap(), app.as_str());
+            let parsed: crate::types::HostApp =
+                serde_json::from_value(app.as_str().into()).unwrap();
+            assert_eq!(parsed, app);
+        }
+        let status: super::SessionStatus = serde_json::from_value("waiting".into()).unwrap();
+        assert_eq!(status, crate::types::SessionStatus::Waiting);
+        let kind: super::EventKind = serde_json::from_value("a2ui".into()).unwrap();
+        assert_eq!(kind, crate::types::EventKind::A2ui);
+        let attachment: super::AttachmentKind = serde_json::from_value("image".into()).unwrap();
+        assert_eq!(attachment, crate::types::AttachmentKind::Image);
+        let fields = super::SessionFields::default();
+        assert!(fields.is_empty());
+        let credentials: Option<super::Credentials> = None;
+        assert!(credentials.is_none());
+    }
+}

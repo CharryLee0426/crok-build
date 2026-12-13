@@ -39,8 +39,23 @@ pub struct Options {
 }
 
 pub async fn run(options: Options) -> Result<()> {
-    let mut reporter = Reporter::new(options.json);
-    let result = run_inner(&options, &mut reporter).await;
+    run_with(options, crate::TRUSTED_KEYS, Box::new(std::io::stdout())).await
+}
+
+/// [`run`] trusting `keys` (`ssh-ed25519` lines, as in [`crate::TRUSTED_KEYS`]) and writing its lines and events
+/// to `out`. A test seam: the end-to-end tests sign a release with a key they make, and read back what the command
+/// said. `crok upgrade` itself always runs [`run`].
+#[doc(hidden)]
+pub async fn run_with(
+    options: Options,
+    keys: &str,
+    out: Box<dyn std::io::Write + Send>,
+) -> Result<()> {
+    let mut reporter = Reporter::new(options.json, out);
+    let result = match TrustedKeys::parse(keys).context("the built-in release keys") {
+        Ok(keys) => run_inner(&options, &keys, &mut reporter).await,
+        Err(error) => Err(error),
+    };
     if let Err(error) = &result {
         reporter.end_progress();
         reporter.event(json!({ "event": "error", "message": format!("{error:#}") }));
@@ -48,10 +63,9 @@ pub async fn run(options: Options) -> Result<()> {
     result
 }
 
-async fn run_inner(options: &Options, reporter: &mut Reporter) -> Result<()> {
-    let keys = TrustedKeys::parse(crate::TRUSTED_KEYS).context("the built-in release keys")?;
+async fn run_inner(options: &Options, keys: &TrustedKeys, reporter: &mut Reporter) -> Result<()> {
     if let Some(dir) = &options.verify_dir {
-        return verify_local(dir, &keys, reporter);
+        return verify_local(dir, keys, reporter);
     }
 
     let current = semver::Version::parse(options.current_release.trim())
@@ -79,7 +93,7 @@ async fn run_inner(options: &Options, reporter: &mut Reporter) -> Result<()> {
     // this copy takes (the disk image for the SDK it was built with) is not offered.
     let manifest = match &wanted {
         Some(_) if update_available || options.force => {
-            Some(release::fetch_manifest(&source, &release.tag, &keys).await?)
+            Some(release::fetch_manifest(&source, &release.tag, keys).await?)
         }
         _ => None,
     };
@@ -538,5 +552,276 @@ mod tests {
     fn built_in_keys_parse() {
         let keys = TrustedKeys::parse(crate::TRUSTED_KEYS).unwrap();
         assert!(!keys.is_empty());
+    }
+
+    use crate::report::Capture;
+    use crate::sshsig::test_keys;
+
+    #[test]
+    fn placeholders_are_filled_everywhere_and_unknown_ones_kept() {
+        assert_eq!(msg("upgrade.nonexistent", "{a}/{a}", &[("a", "x")]), "x/x");
+        assert_eq!(msg("upgrade.nonexistent", "{b}", &[("a", "x")]), "{b}");
+        assert_eq!(msg("upgrade.nonexistent", "plain", &[]), "plain");
+    }
+
+    #[test]
+    fn a_standalone_crok_takes_its_platforms_tarball() {
+        let version = semver::Version::new(9, 9, 9);
+        let target = Target::Binary {
+            path: PathBuf::from("/usr/local/bin/crok"),
+        };
+        match wanted_asset(&target, &version) {
+            Ok(wanted) => {
+                assert_eq!(
+                    Some(wanted.name),
+                    assets::binary_asset_name(&version, assets::arch_label())
+                );
+                assert_eq!(wanted.linked_sdk, None);
+                assert_eq!(wanted.image, None);
+            }
+            Err(error) => {
+                // Only where releases carry no binary at all.
+                assert!(
+                    assets::binary_asset_name(&version, assets::arch_label()).is_none(),
+                    "{error}"
+                );
+                assert!(
+                    error.to_string().contains("build it from source"),
+                    "{error}"
+                );
+            }
+        }
+    }
+
+    /// Without its Info.plist (or off macOS), an app's SDK cannot be read, so no disk image is chosen for it.
+    #[test]
+    fn an_app_without_a_readable_executable_takes_no_image() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = Target::App {
+            bundle: dir.path().join("Crok Desktop.app"),
+        };
+        let error = wanted_asset(&target, &semver::Version::new(9, 9, 9))
+            .err()
+            .expect("no image");
+        assert!(error.to_string().contains("names no executable"), "{error}");
+    }
+
+    #[test]
+    fn a_missing_file_is_explained_for_binaries_and_disk_images() {
+        let binary = Wanted {
+            name: "crok-9.9.9-x86_64-unknown-linux-gnu.tar.gz".into(),
+            linked_sdk: None,
+            image: None,
+        };
+        assert_eq!(
+            missing_asset(&binary, "9.9.9"),
+            "Release 9.9.9 has no crok-9.9.9-x86_64-unknown-linux-gnu.tar.gz for this machine."
+        );
+        let app = Wanted {
+            name: "Crok-Desktop-9.9.9-arm64-macOS26-SDK.dmg".into(),
+            linked_sdk: Some((26, 0)),
+            image: Some(assets::DiskImage::MacOS26Sdk),
+        };
+        let text = missing_asset(&app, "9.9.9");
+        assert!(
+            text.starts_with("Release 9.9.9 has no Crok-Desktop-9.9.9-arm64-macOS26-SDK.dmg."),
+            "{text}"
+        );
+        assert!(text.contains("macOS 26 SDK"), "{text}");
+        assert!(desktop_running().contains("Quit it"));
+    }
+
+    fn lost() -> Permissions {
+        Permissions::Lost {
+            requirement: "certificate leaf = H\"00\"".into(),
+            reason: "code failed to satisfy".into(),
+        }
+    }
+
+    #[test]
+    fn permissions_that_carry_over_or_cannot_are_not_asked_about() {
+        let out = Capture::default();
+        let mut reporter = out.reporter(true);
+        let options = Options::default();
+        for permissions in [Permissions::Kept, Permissions::NothingToKeep] {
+            assert_eq!(
+                keep_permissions(permissions.clone(), &options, "9.9.9", &mut reporter).unwrap(),
+                permissions
+            );
+        }
+        assert_eq!(out.text(), "");
+    }
+
+    /// A release signed by another certificate is refused unless `--allow-new-signature` says otherwise; Crok
+    /// Desktop is told why either way.
+    #[test]
+    fn a_new_signer_needs_permission() {
+        let out = Capture::default();
+        let mut reporter = out.reporter(true);
+        let error =
+            keep_permissions(lost(), &Options::default(), "9.9.9", &mut reporter).unwrap_err();
+        let text = error.to_string();
+        assert!(text.contains("Release 9.9.9 is not signed"), "{text}");
+        assert!(text.contains("--allow-new-signature"), "{text}");
+        assert!(text.contains("Nothing was installed"), "{text}");
+        let allowed = Options {
+            allow_new_signature: true,
+            ..Options::default()
+        };
+        assert_eq!(
+            keep_permissions(lost(), &allowed, "9.9.9", &mut reporter).unwrap(),
+            lost()
+        );
+        let expected = serde_json::json!({
+            "event": "permissions",
+            "permissions": "lost",
+            "requirement": "certificate leaf = H\"00\"",
+            "reason": "code failed to satisfy",
+        });
+        assert_eq!(out.events(), [expected.clone(), expected]);
+    }
+
+    /// A release folder as `release/publish.sh` lays it out: the files, their manifest and its signature.
+    fn release_folder(
+        key: &ring::signature::Ed25519KeyPair,
+        files: &[(&str, &[u8])],
+    ) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let mut manifest = String::new();
+        for (name, contents) in files {
+            std::fs::write(dir.path().join(name), contents).unwrap();
+            let hash = release::sha256_file(&dir.path().join(name)).unwrap();
+            manifest.push_str(&format!("{hash}  {name}\n"));
+        }
+        std::fs::write(dir.path().join(crate::MANIFEST_NAME), &manifest).unwrap();
+        std::fs::write(
+            dir.path().join(crate::SIGNATURE_NAME),
+            test_keys::sign(key, manifest.as_bytes(), crate::SIGNATURE_NAMESPACE),
+        )
+        .unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_release_folder_is_verified_file_by_file() {
+        let key = test_keys::generate();
+        let keys = TrustedKeys::parse(&test_keys::public_line(&key)).unwrap();
+        let dir = release_folder(&key, &[("a.tar.gz", b"aaa"), ("b.dmg", b"bbb")]);
+        let out = Capture::default();
+        verify_local(dir.path(), &keys, &mut out.reporter(false)).unwrap();
+        assert_eq!(
+            out.text(),
+            "SHA256SUMS.txt is signed by a key this crok trusts (1 trusted).\nok  a.tar.gz\nok  b.dmg\n"
+        );
+        let out = Capture::default();
+        verify_local(dir.path(), &keys, &mut out.reporter(true)).unwrap();
+        assert_eq!(
+            out.events(),
+            [serde_json::json!({ "event": "verified", "files": ["a.tar.gz", "b.dmg"] })]
+        );
+    }
+
+    #[test]
+    fn a_release_folder_with_a_changed_or_missing_file_fails() {
+        let key = test_keys::generate();
+        let keys = TrustedKeys::parse(&test_keys::public_line(&key)).unwrap();
+
+        let dir = release_folder(&key, &[("a.tar.gz", b"aaa")]);
+        std::fs::write(dir.path().join("a.tar.gz"), b"tampered").unwrap();
+        let error =
+            verify_local(dir.path(), &keys, &mut Capture::default().reporter(false)).unwrap_err();
+        assert_eq!(error.to_string(), "a.tar.gz does not match its checksum");
+
+        std::fs::remove_file(dir.path().join("a.tar.gz")).unwrap();
+        let error =
+            verify_local(dir.path(), &keys, &mut Capture::default().reporter(false)).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("lists a.tar.gz, which is not in"),
+            "{error}"
+        );
+
+        std::fs::remove_file(dir.path().join(crate::SIGNATURE_NAME)).unwrap();
+        let error =
+            verify_local(dir.path(), &keys, &mut Capture::default().reporter(false)).unwrap_err();
+        assert!(error.to_string().contains("SHA256SUMS.txt.sig"), "{error}");
+
+        std::fs::remove_file(dir.path().join(crate::MANIFEST_NAME)).unwrap();
+        let error =
+            verify_local(dir.path(), &keys, &mut Capture::default().reporter(false)).unwrap_err();
+        assert!(error.to_string().contains("reading"), "{error}");
+    }
+
+    /// A folder signed by a key this crok does not trust is refused before any file in it is looked at.
+    #[test]
+    fn a_release_folder_signed_by_a_stranger_fails() {
+        let stranger = test_keys::generate();
+        let dir = release_folder(&stranger, &[("a.tar.gz", b"aaa")]);
+        let trusted = test_keys::generate();
+        let keys = TrustedKeys::parse(&test_keys::public_line(&trusted)).unwrap();
+        let out = Capture::default();
+        let error = verify_local(dir.path(), &keys, &mut out.reporter(false)).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("is not signed by a crok release key"),
+            "{error:#}"
+        );
+        assert_eq!(out.text(), "");
+    }
+
+    /// `crok upgrade --verify-dir` needs no network: it runs end to end here, and reports a failure as the last
+    /// JSON event.
+    #[tokio::test]
+    async fn verify_dir_runs_through_the_command() {
+        let key = test_keys::generate();
+        let dir = release_folder(&key, &[("a.tar.gz", b"aaa")]);
+        let options = Options {
+            json: true,
+            verify_dir: Some(dir.path().to_path_buf()),
+            ..Options::default()
+        };
+        let out = Capture::default();
+        run_with(
+            options.clone(),
+            &test_keys::public_line(&key),
+            Box::new(out.clone()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(out.events()[0]["event"], "verified");
+
+        let out = Capture::default();
+        let other = test_keys::generate();
+        let error = run_with(
+            options,
+            &test_keys::public_line(&other),
+            Box::new(out.clone()),
+        )
+        .await
+        .unwrap_err();
+        let events = out.events();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["event"], "error");
+        assert_eq!(events[0]["message"], format!("{error:#}"));
+    }
+
+    #[tokio::test]
+    async fn unusable_release_keys_stop_the_command() {
+        let out = Capture::default();
+        let error = run_with(
+            Options {
+                json: true,
+                ..Options::default()
+            },
+            "# no keys at all\n",
+            Box::new(out.clone()),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("no trusted release keys"),
+            "{error:#}"
+        );
+        assert_eq!(out.events()[0]["event"], "error");
     }
 }

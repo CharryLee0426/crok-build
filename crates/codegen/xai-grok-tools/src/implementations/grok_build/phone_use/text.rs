@@ -188,4 +188,55 @@ mod tests {
         low.confidence = 0.3;
         assert_eq!(describe(&[low], &scale), "\"Maybe\" (300, 600) (unsure)");
     }
+
+    /// Matching ignores case, repeated spaces and line breaks in both the query and the text.
+    #[test]
+    fn matching_folds_case_spaces_and_line_breaks() {
+        let boxes = vec![b("Wi-Fi\nSettings", 1.0, 1.0), b("Bluetooth", 2.0, 2.0)];
+        assert_eq!(find(&boxes, "  wi-fi   SETTINGS ", true).len(), 1);
+        assert_eq!(find(&boxes, "fi set", false).len(), 1);
+        assert!(find(&boxes, "fi set", true).is_empty());
+        let unnamed = b("", 3.0, 3.0);
+        assert!(find(&[unnamed], "x", false).is_empty());
+    }
+
+    /// The no-match message lists at most 40 names, cuts long ones, skips blanks, and keeps the
+    /// query on one line.
+    #[test]
+    fn no_match_is_bounded() {
+        let mut boxes: Vec<TextBox> = (0..45).map(|i| b(&format!("n{i}"), 1.0, 1.0)).collect();
+        boxes.insert(0, b("   ", 0.0, 0.0));
+        boxes.insert(1, b(&"a".repeat(50), 0.0, 0.0));
+        let text = no_match("Wea\nther", &boxes);
+        assert!(
+            text.starts_with("No visible text matches \"Wea ther\". Visible: "),
+            "{text}"
+        );
+        assert!(text.contains(&format!("\"{}…\"", "a".repeat(40))), "{text}");
+        assert!(text.contains("\"n38\""));
+        assert!(!text.contains("\"n39\""), "40 names at most: {text}");
+    }
+
+    /// Descriptions swap double quotes, cut long text, mark clickable elements, mark only unsure
+    /// pixel reads, and leave out elements with neither text nor id.
+    #[test]
+    fn descriptions_mark_clicks_and_doubt() {
+        let scale = Scale::for_source(100.0, 100.0);
+        let mut quoted = b("Say \"hi\"", 10.0, 20.0);
+        quoted.clickable = true;
+        quoted.confidence = 0.1;
+        let tree = TextBox {
+            source: Source::Tree,
+            confidence: 0.0,
+            ..b("Exact", 1.0, 1.0)
+        };
+        let long = b(&"x".repeat(250), 2.0, 2.0);
+        let nameless = b("", 3.0, 3.0);
+        let text = describe(&[quoted, tree, long, nameless], &scale);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 3, "{text}");
+        assert_eq!(lines[0], "\"Say 'hi'\" (10, 20) clickable (unsure)");
+        assert_eq!(lines[1], "\"Exact\" (1, 1)");
+        assert_eq!(lines[2], format!("\"{}…\" (2, 2)", "x".repeat(200)));
+    }
 }

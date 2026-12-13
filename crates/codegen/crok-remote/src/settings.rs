@@ -232,4 +232,116 @@ mod tests {
         assert!(validate_url("x.convex.cloud").is_err());
         assert!(validate_url("ftp://x").is_err());
     }
+
+    #[test]
+    fn off_switches_are_spelled_many_ways() {
+        for value in ["0", "false", "FALSE", "No", "off", "OFF"] {
+            assert!(falsy(value), "{value}");
+        }
+        for value in ["1", "true", "yes", "on", "", "disabled"] {
+            assert!(!falsy(value), "{value}");
+        }
+    }
+
+    #[test]
+    fn urls_lose_whitespace_and_trailing_slashes() {
+        assert_eq!(
+            normalize_url(" https://x.convex.cloud// "),
+            "https://x.convex.cloud"
+        );
+        assert_eq!(
+            normalize_url("http://127.0.0.1:3210"),
+            "http://127.0.0.1:3210"
+        );
+        assert_eq!(normalize_url("  "), "");
+    }
+
+    /// A missing, unreadable or odd config file leaves remote control on with the built-in relay.
+    #[test]
+    fn odd_config_files_fall_back_to_the_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let defaults = RemoteSettings {
+            enabled: true,
+            url: None,
+        };
+        assert_eq!(load_from(&dir.path().join("missing.toml")), defaults);
+        let path = dir.path().join("config.toml");
+        for text in [
+            "this is [not toml",
+            "remote = 1\n",
+            "[remote]\nenabled = \"no\"\nurl = 42\n",
+            "[remote]\nurl = \"   \"\n",
+        ] {
+            std::fs::write(&path, text).unwrap();
+            assert_eq!(load_from(&path), defaults, "{text}");
+        }
+        std::fs::write(&path, "remote = { url = \" https://c.convex.cloud/ \" }\n").unwrap();
+        assert_eq!(
+            load_from(&path).url.as_deref(),
+            Some("https://c.convex.cloud")
+        );
+    }
+
+    #[test]
+    fn a_config_edit_creates_the_file_and_keeps_other_remote_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("home").join("config.toml");
+        edit_config(&path, |table| table["enabled"] = toml_edit::value(false)).unwrap();
+        assert!(!load_from(&path).enabled);
+        std::fs::write(
+            &path,
+            "[remote]\nurl = \"https://d.convex.cloud\"\nenabled = false\n",
+        )
+        .unwrap();
+        edit_config(&path, |table| table["enabled"] = toml_edit::value(true)).unwrap();
+        let settings = load_from(&path);
+        assert!(settings.enabled);
+        assert_eq!(settings.url.as_deref(), Some("https://d.convex.cloud"));
+        // No temporary file is left beside it.
+        let names: Vec<_> = std::fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(names, [std::ffi::OsString::from("config.toml")]);
+    }
+
+    /// An edit never rewrites a file it cannot read as TOML, or a `remote` that is not a table.
+    #[test]
+    fn a_config_edit_refuses_files_it_would_damage() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "this is [not toml").unwrap();
+        let error = edit_config(&path, |_| {}).unwrap_err();
+        assert!(error.to_string().contains("is not valid TOML"), "{error}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "this is [not toml");
+        std::fs::write(&path, "remote = 1\n").unwrap();
+        let error = edit_config(&path, |_| {}).unwrap_err();
+        assert!(error.to_string().contains("is not a table"), "{error}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "remote = 1\n");
+    }
+
+    #[test]
+    fn relay_addresses_need_a_host() {
+        assert!(validate_url("https://").is_err());
+        assert!(validate_url("").is_err());
+        assert!(validate_url("HTTPS://X.CONVEX.CLOUD").is_ok());
+        let error = validate_url("ws://x.convex.cloud").unwrap_err();
+        assert!(
+            error.to_string().contains("must start with https://"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn environments_are_matched_whatever_the_spelling() {
+        for (name, url) in ENVIRONMENTS {
+            assert_eq!(environment_of(&format!("  {url}/  ")), Some(*name));
+        }
+        assert_eq!(environment_of(""), None);
+        // An explicit server wins over everything else and is normalized.
+        assert_eq!(
+            server_url(Some("http://127.0.0.1:3210/"), None),
+            "http://127.0.0.1:3210"
+        );
+    }
 }

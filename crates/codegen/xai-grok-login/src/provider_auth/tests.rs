@@ -405,3 +405,179 @@ async fn builtin_privilege_is_local_and_does_not_round_trip() {
     assert_ne!(provider, restored);
     assert!(restored.cached_token().is_none());
 }
+
+/// Provider ids round-trip through `as_str`, `from_id`, `Display` and serde, which must agree:
+/// the id names the credential file, the CLI argument and the wire value.
+#[test]
+fn provider_ids_agree_across_strings_and_serde() {
+    for provider in ModelProvider::ALL {
+        let id = provider.as_str();
+        assert_eq!(ModelProvider::from_id(id), Some(provider));
+        assert_eq!(provider.to_string(), id);
+        assert_eq!(serde_json::to_value(provider).unwrap(), id);
+        assert_eq!(
+            serde_json::from_value::<ModelProvider>(serde_json::json!(id)).unwrap(),
+            provider
+        );
+        assert!(!provider.display_name().is_empty());
+    }
+    assert_eq!(ModelProvider::from_id("OpenRouter"), None, "ids are exact");
+    assert_eq!(ModelProvider::from_id("xai"), None);
+    let mut ids: Vec<_> = ModelProvider::ALL.iter().map(|p| p.as_str()).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), ModelProvider::ALL.len());
+}
+
+/// Every key-only provider names an https page to create the key and at least one environment
+/// variable; the browser providers name no page, and Codex takes no key at all.
+#[test]
+fn key_pages_and_environment_variables_match_the_sign_in_method() {
+    for provider in ModelProvider::ALL {
+        let browser = provider.has_browser_sign_in();
+        assert_eq!(
+            browser,
+            matches!(
+                provider,
+                ModelProvider::OpenRouter | ModelProvider::OpenAiCodex
+            )
+        );
+        match provider.api_key_page() {
+            Some(page) => {
+                assert!(!browser, "{provider}");
+                assert!(page.starts_with("https://"), "{page}");
+            }
+            None => assert!(browser, "{provider} needs a page to create its key"),
+        }
+        assert_eq!(
+            provider.api_key_env_vars().is_empty(),
+            provider == ModelProvider::OpenAiCodex
+        );
+        assert_eq!(
+            provider.accepts_api_key(),
+            provider != ModelProvider::OpenAiCodex
+        );
+    }
+}
+
+/// A pasted key is trimmed; a key with a control character inside, or a blank one, is refused
+/// without echoing it.
+#[test]
+fn pasted_keys_are_trimmed_and_control_characters_refused() {
+    let key =
+        ProviderCredential::api_key(ModelProvider::Anthropic, "\t sk-ant-api03-k \n").unwrap();
+    assert_eq!(key.access_token(), "sk-ant-api03-k");
+    assert!(key.expires_at().is_none() && key.account_id().is_none());
+    assert!(!key.is_expired_or_near());
+    for bad in ["sk-a\u{7}b", "sk-a\rb", "\n\n"] {
+        let error = ProviderCredential::api_key(ModelProvider::Meta, bad).unwrap_err();
+        assert!(!error.to_string().contains("sk-a"), "{error}");
+        assert!(error.to_string().contains("Meta Model API"));
+    }
+    let error = ProviderCredential::api_key(ModelProvider::OpenAiCodex, "sk-x").unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("does not sign in with an API key")
+    );
+}
+
+/// A token is refreshed from a minute before it expires.
+#[test]
+fn a_token_is_near_expiry_within_a_minute() {
+    let mut credential = expired_codex();
+    credential.expires_at = Some(now() + 30);
+    assert!(credential.is_expired_or_near());
+    credential.expires_at = Some(now() + 3_600);
+    assert!(!credential.is_expired_or_near());
+    credential.expires_at = None;
+    assert!(!credential.is_expired_or_near());
+}
+
+/// A stored Codex credential missing its refresh token, account or expiry cannot be used, and
+/// says how to sign in again.
+#[test]
+fn incomplete_codex_credentials_are_refused() {
+    let strip: [fn(&mut ProviderCredential); 4] = [
+        |c| c.refresh_token = None,
+        |c| c.refresh_token = Some(String::new()),
+        |c| c.account_id = None,
+        |c| c.expires_at = None,
+    ];
+    for strip in strip {
+        let mut credential = expired_codex();
+        strip(&mut credential);
+        let error = credential.validate(ModelProvider::OpenAiCodex).unwrap_err();
+        assert!(
+            error.to_string().contains("crok login openai-codex"),
+            "{error}"
+        );
+    }
+    expired_codex()
+        .validate(ModelProvider::OpenAiCodex)
+        .unwrap();
+}
+
+/// A token the API rejected is refreshed when it was issued more than 30 seconds ago, even though
+/// it has not expired, and the rotated credential is stored.
+#[tokio::test]
+async fn a_rejected_older_token_is_refreshed_and_stored() {
+    let server = MockServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut credential = expired_codex();
+    credential.expires_at = Some(now() + 3_600);
+    credential.issued_at = now().saturating_sub(120);
+    storage::write(dir.path(), &credential).unwrap();
+    let access = jwt("account-1", "after-401");
+    Mock::given(method("POST"))
+        .and(path("/token"))
+        .and(body_string_contains("refresh_token=old-refresh-secret"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "access_token": access, "refresh_token": "next-refresh", "expires_in": 600
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let endpoint = format!("{}/token", server.uri());
+    // Another token being rejected says nothing about this one.
+    let untouched = load_with_refresh(
+        dir.path(),
+        ModelProvider::OpenAiCodex,
+        Some("some-other-token"),
+        &endpoint,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(untouched.access_token(), credential.access_token());
+    let refreshed = load_with_refresh(
+        dir.path(),
+        ModelProvider::OpenAiCodex,
+        Some(credential.access_token()),
+        &endpoint,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(refreshed.access_token(), access);
+    let stored = storage::read(dir.path(), ModelProvider::OpenAiCodex)
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.refresh_token.as_deref(), Some("next-refresh"));
+    assert!(stored.expires_at.unwrap() > now() + 500);
+}
+
+/// With nothing stored and no environment key, loading finds nothing and contacts no one.
+#[tokio::test]
+async fn loading_with_nothing_stored_finds_nothing() {
+    let _env = xai_grok_shell_base::env::EnvVarGuard::remove("ANTHROPIC_API_KEY");
+    let dir = tempfile::tempdir().unwrap();
+    for provider in [ModelProvider::OpenAiCodex, ModelProvider::Anthropic] {
+        assert!(
+            load_with_refresh(dir.path(), provider, None, "http://127.0.0.1:1/unused")
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+}

@@ -389,4 +389,74 @@ mod tests {
         );
         assert!(body.ends_with('…'));
     }
+
+    #[derive(Debug)]
+    struct Wrapped(std::io::Error);
+
+    impl std::fmt::Display for Wrapped {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("save failed")
+        }
+    }
+
+    impl std::error::Error for Wrapped {
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+            Some(&self.0)
+        }
+    }
+
+    /// An error field keeps its whole cause chain, and numbers and flags keep their JSON types.
+    #[test]
+    fn errors_keep_their_chain_and_values_their_types() {
+        let error = Wrapped(std::io::Error::other("disk full"));
+        with_mirror(|| {
+            tracing::error!(
+                error = &error as &(dyn std::error::Error + 'static),
+                retries = 2u64,
+                offset = -4i64,
+                ratio = 0.5f64,
+                fatal = true,
+                "mirror probe: typed fields"
+            );
+        });
+        let entry = &entries("mirror probe: typed fields")[0];
+        assert_eq!(entry["ctx"]["error"], "save failed: disk full");
+        assert_eq!(entry["ctx"]["retries"], 2);
+        assert_eq!(entry["ctx"]["offset"], -4);
+        assert_eq!(entry["ctx"]["ratio"], 0.5);
+        assert_eq!(entry["ctx"]["fatal"], true);
+    }
+
+    /// A span that fills in its session id after it starts stamps the events under it from then on.
+    #[test]
+    fn a_session_id_recorded_later_stamps_events() {
+        with_mirror(|| {
+            let span = tracing::info_span!("session", session_id = tracing::field::Empty);
+            let _entered = span.enter();
+            tracing::warn!("mirror probe: before the id");
+            span.record("session_id", "mirror-sid-2");
+            tracing::warn!("mirror probe: after the id");
+        });
+        assert!(entries("mirror probe: before the id")[0]["sid"].is_null());
+        assert_eq!(
+            entries("mirror probe: after the id")[0]["sid"],
+            "mirror-sid-2"
+        );
+    }
+
+    /// Events from the pager are attributed to it; the noisy SSE transport is mirrored only for
+    /// errors.
+    #[test]
+    fn sources_and_noise_are_told_apart() {
+        with_mirror(|| {
+            tracing::warn!(target: "xai_grok_pager::probe", "mirror probe: from the pager");
+            tracing::warn!(target: RMCP_SSE_NOISE_TARGET, "mirror probe: sse reconnect");
+            tracing::error!(target: RMCP_SSE_NOISE_TARGET, "mirror probe: sse failed");
+        });
+        let pager = &entries("mirror probe: from the pager")[0];
+        assert_eq!(pager["src"], "grok-pager");
+        assert_eq!(pager["ctx"]["target"], "xai_grok_pager::probe");
+        assert!(entries("mirror probe: sse reconnect").is_empty());
+        assert_eq!(entries("mirror probe: sse failed").len(), 1);
+    }
 }

@@ -13859,9 +13859,11 @@ dependencies = [
  "flate2",
  "gethostname",
  "reqwest 0.12.24",
+ "serde_json",
  "sha2 0.10.9",
  "tar",
  "tempfile",
+ "tokio",
  "toml",
  "tracing",
  "xai-dirs",
@@ -13869,6 +13871,7 @@ dependencies = [
  "xai-grok-config-types",
  "xai-grok-extra-ca",
  "xai-grok-sampler",
+ "xai-grok-sampling-types",
  "xai-tty-utils",
 ]
 
@@ -15464,6 +15467,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "url",
+ "wiremock",
  "xai-dirs",
  "xai-grok-extra-ca",
  "xai-tty-utils",

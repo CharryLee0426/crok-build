@@ -15,3 +15,7 @@ next-env.d.ts
 .phone-sim*.json
 .vercel
 .env*
+
+# Test runs
+/test-results/
+/playwright-report/

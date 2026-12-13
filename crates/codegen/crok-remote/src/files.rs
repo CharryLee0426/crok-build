@@ -276,4 +276,61 @@ mod tests {
         assert!(cut.ends_with(".gz"));
         assert_eq!(safe_name("名前 です.png"), "名前_です.png");
     }
+
+    #[test]
+    fn safe_names_replace_control_characters_and_trim_dots() {
+        assert_eq!(safe_name("a\tb\nc.txt"), "a_b_c.txt");
+        assert_eq!(safe_name("bell\u{7}.txt"), "bell-.txt");
+        assert_eq!(safe_name(".hidden"), "hidden");
+        assert_eq!(safe_name("name."), "name");
+        assert_eq!(safe_name(""), "file");
+        assert_eq!(safe_name("dir/"), "file");
+        assert_eq!(safe_name("<a|b>*.md"), "-a-b--.md");
+    }
+
+    /// Long names are cut to 120 bytes at a character boundary; an extension of up to 16 bytes is kept.
+    #[test]
+    fn long_names_are_cut_keeping_short_extensions_and_whole_characters() {
+        let plain = safe_name(&"b".repeat(300));
+        assert_eq!(plain, "b".repeat(120));
+        let long_extension = format!("{}.{}", "c".repeat(100), "e".repeat(40));
+        let cut = safe_name(&long_extension);
+        assert_eq!(cut.len(), 120);
+        assert!(cut.starts_with(&"c".repeat(100)), "{cut}");
+        let wide = safe_name(&format!("{}.png", "名".repeat(100)));
+        assert!(wide.len() <= 120, "{}", wide.len());
+        assert!(wide.ends_with(".png"));
+        assert!(wide.chars().all(|c| c == '名' || ".png".contains(c)));
+    }
+
+    #[tokio::test]
+    async fn an_answer_without_a_url_is_an_error() {
+        let (link, relay) = link_answering(vec![Ok(json!({ "uploadUrl": "wrong key" }))]);
+        let error = upload_url(&link, Duration::from_millis(1), Duration::from_secs(5))
+            .await
+            .expect_err("no URL");
+        assert_eq!(error.to_string(), "the relay gave no upload URL");
+        assert_eq!(relay.await.expect("the relay"), 1);
+    }
+
+    /// A link that has stopped (its receiver is gone, or it drops the question) fails the upload at once.
+    #[tokio::test]
+    async fn a_stopped_link_fails_the_upload_at_once() {
+        let (link, sent) = mpsc::unbounded_channel::<ToRelay>();
+        drop(sent);
+        let error = upload_url(&link, Duration::from_millis(1), Duration::from_secs(5))
+            .await
+            .expect_err("closed");
+        assert_eq!(error.to_string(), "the relay connection closed");
+
+        let (link, mut sent) = mpsc::unbounded_channel::<ToRelay>();
+        tokio::spawn(async move {
+            // Takes the question and drops its reply.
+            let _ = sent.recv().await;
+        });
+        let error = upload_url(&link, Duration::from_millis(1), Duration::from_secs(5))
+            .await
+            .expect_err("dropped");
+        assert_eq!(error.to_string(), "the relay connection closed");
+    }
 }

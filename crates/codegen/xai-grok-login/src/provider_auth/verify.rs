@@ -149,7 +149,7 @@ async fn check_at(provider: ModelProvider, key: &str, url: &str) -> KeyCheck {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wiremock::matchers::{header, method, path};
+    use wiremock::matchers::{header, headers, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     #[tokio::test]
@@ -320,5 +320,94 @@ mod tests {
             check_provider_api_key(ModelProvider::OpenRouter, "anything").await,
             KeyCheck::Accepted
         );
+    }
+
+    /// Any status other than success or 401 is no verdict, and says which status came back.
+    #[tokio::test]
+    async fn other_statuses_give_no_verdict_and_name_the_status() {
+        let server = MockServer::start().await;
+        for (status, route) in [(403, "/forbidden"), (429, "/limited"), (500, "/broken")] {
+            Mock::given(method("GET"))
+                .and(path(route))
+                .respond_with(ResponseTemplate::new(status).set_body_string("sk-echo"))
+                .mount(&server)
+                .await;
+            for provider in [
+                ModelProvider::DeepSeek,
+                ModelProvider::Anthropic,
+                ModelProvider::Meta,
+                ModelProvider::Glm,
+            ] {
+                let check =
+                    check_at(provider, "sk-echo", &format!("{}{route}", server.uri())).await;
+                assert_eq!(
+                    check,
+                    KeyCheck::Unverified(format!("unexpected reply (HTTP {status})")),
+                    "{provider} {status}"
+                );
+            }
+        }
+    }
+
+    /// GLM's usage report: the last authentication code is a refusal, any other code or a body
+    /// this build cannot read is no verdict.
+    #[tokio::test]
+    async fn glm_reports_this_build_cannot_read_give_no_verdict() {
+        let server = MockServer::start().await;
+        let bodies = [
+            ("/code-1004", r#"{"code":1004,"success":false}"#),
+            ("/code-1005", r#"{"code":1005,"success":false}"#),
+            ("/no-code", r#"{"success":false}"#),
+            ("/not-json", "<html>maintenance</html>"),
+        ];
+        for (route, body) in bodies {
+            Mock::given(method("GET"))
+                .and(path(route))
+                .and(header("authorization", "glm.key"))
+                // wiremock splits a header on commas, so the list is matched item by item.
+                .and(headers("accept-language", vec!["en-US", "en"]))
+                .respond_with(ResponseTemplate::new(200).set_body_string(body))
+                .mount(&server)
+                .await;
+        }
+        let at = |route: &str| format!("{}{route}", server.uri());
+        assert!(matches!(
+            check_at(ModelProvider::GlmCn, "glm.key", &at("/code-1004")).await,
+            KeyCheck::Rejected(_)
+        ));
+        assert_eq!(
+            check_at(ModelProvider::Glm, "glm.key", &at("/code-1005")).await,
+            KeyCheck::Unverified("unexpected reply (code 1005)".to_owned())
+        );
+        for route in ["/no-code", "/not-json"] {
+            assert_eq!(
+                check_at(ModelProvider::Glm, "glm.key", &at(route)).await,
+                KeyCheck::Unverified("unexpected reply".to_owned()),
+                "{route}"
+            );
+        }
+    }
+
+    /// Providers whose key is never checked here are accepted without a request, and a refused key
+    /// for a provider without a site-specific hint names the provider.
+    #[tokio::test]
+    async fn unchecked_providers_are_accepted_and_refusals_name_the_provider() {
+        assert_eq!(
+            check_provider_api_key(ModelProvider::OpenAiCodex, "token").await,
+            KeyCheck::Accepted
+        );
+        for provider in [
+            ModelProvider::DeepSeek,
+            ModelProvider::Anthropic,
+            ModelProvider::Meta,
+        ] {
+            let KeyCheck::Rejected(why) = rejected(provider) else {
+                panic!("rejected() always refuses");
+            };
+            assert_eq!(
+                why,
+                format!("{} did not accept this API key.", provider.display_name())
+            );
+        }
     }
 }

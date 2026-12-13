@@ -270,4 +270,51 @@ mod tests {
             ]
         );
     }
+
+    /// The Mac keyboard and the browser agree on which printable characters need Shift, so a
+    /// character typed through either tool comes out the same.
+    #[test]
+    fn shift_agrees_with_the_browser_keyboard() {
+        use crate::implementations::grok_build::browser_use::keys::char_def;
+        for c in (0x20u8..0x7f).map(char::from) {
+            assert_eq!(
+                char_key(c).map(|k| k.shifted),
+                char_def(c).map(|k| k.shifted),
+                "{c:?}"
+            );
+        }
+    }
+
+    /// Media and lock keys exist only here; F-keys run to F20; names are case-blind.
+    #[test]
+    fn mac_only_keys_and_function_key_range() {
+        assert_eq!(key("VolumeUp"), Some(plain(72)));
+        assert_eq!(key("AudioMute"), Some(plain(74)));
+        assert_eq!(key("Caps_Lock"), Some(plain(57)));
+        assert_eq!(key("plus"), Some(shifted(24)));
+        assert_eq!(key("F20"), Some(plain(90)));
+        assert!(key("F0").is_none());
+        assert!(key("F21").is_none());
+        assert_eq!(key("ESCAPE"), key("esc"));
+        assert_eq!(char_key('\t'), Some(plain(TAB)));
+        assert!(char_key('é').is_none());
+    }
+
+    /// Every modifier maps to its CoreGraphics flag and a shifted character adds Shift by itself.
+    #[test]
+    fn flags_cover_every_modifier() {
+        let all = parse_chord("ctrl+alt+cmd+shift+a").unwrap();
+        assert_eq!(
+            flags(all.modifiers, false),
+            0x0002_0000 | 0x0004_0000 | 0x0008_0000 | 0x0010_0000
+        );
+        let question = parse_chord("?").unwrap();
+        assert_eq!(flags(question.modifiers, question.key.shifted), 0x0002_0000);
+        assert_eq!(flags(Modifiers::default(), false), 0);
+        assert_eq!(
+            parse_chord("cmd+").unwrap_err(),
+            "'cmd+' is not a key on this keyboard"
+        );
+        assert!(parse_sequence(" \t ").is_err());
+    }
 }

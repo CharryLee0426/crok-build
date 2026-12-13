@@ -409,4 +409,209 @@ mod tests {
         let r3 = Resources::new();
         assert!(extract_notification_handle(&r3).is_none());
     }
+
+    fn surface_updates(
+        rx: &mut tokio::sync::mpsc::UnboundedReceiver<ToolNotification>,
+    ) -> Vec<A2uiSurfaceUpdated> {
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .map(|n| match n {
+                ToolNotification::A2uiSurfaceUpdated(update) => update,
+                other => panic!("unexpected notification: {other:?}"),
+            })
+            .collect()
+    }
+
+    async fn render(
+        ctx: &xai_tool_runtime::ToolCallContext,
+        input: serde_json::Value,
+    ) -> RenderA2uiOutput {
+        let input: RenderA2uiInput = serde_json::from_value(input).expect("valid input");
+        RenderA2uiTool
+            .run(ctx.clone(), input)
+            .await
+            .expect("render_a2ui never fails as a tool")
+    }
+
+    /// A surface's life on the clients: created with a title, its data updated (the title stays),
+    /// then deleted, which drops it from the registry's live list.
+    #[tokio::test]
+    async fn a_surface_is_created_updated_and_deleted() {
+        let (ctx, mut rx) = make_ctx_with_wrapped_notif();
+        let created = render(
+            &ctx,
+            json!({
+                "title": "Checklist",
+                "messages": [{
+                    "version": "1.0",
+                    "createSurface": {
+                        "surfaceId": "list",
+                        "components": [{ "id": "root", "component": "Text", "text": { "@path": "/step" } }],
+                        "dataModel": { "step": "build" }
+                    }
+                }]
+            }),
+        )
+        .await;
+        assert!(created.ok, "{created:?}");
+        assert_eq!(surface_updates(&mut rx).len(), 1);
+
+        let updated = render(
+            &ctx,
+            json!({ "messages": [{ "version": "1.0", "updateDataModel": { "surfaceId": "list", "path": "/step", "value": "test" } }] }),
+        )
+        .await;
+        assert!(updated.ok, "{updated:?}");
+        let notes = surface_updates(&mut rx);
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].snapshot["dataModel"]["step"], json!("test"));
+        assert_eq!(notes[0].title.as_deref(), Some("Checklist"));
+        assert_eq!(
+            notes[0].messages[0]["updateDataModel"]["value"],
+            json!("test")
+        );
+
+        let resources = shared_resources(&ctx).unwrap();
+        let registry = get_or_init_a2ui_registry(&resources).await;
+        assert_eq!(registry.list().len(), 1);
+
+        let deleted = render(
+            &ctx,
+            json!({ "messages": "{\"version\":\"1.0\",\"deleteSurface\":{\"surfaceId\":\"list\"}}" }),
+        )
+        .await;
+        assert!(deleted.ok, "{deleted:?}");
+        let notes = surface_updates(&mut rx);
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].deleted);
+        assert!(registry.list().is_empty());
+        assert!(registry.get("list").is_some_and(|s| s.deleted));
+    }
+
+    /// Several surfaces in one call each get their own notification carrying only their messages.
+    #[tokio::test]
+    async fn each_surface_in_a_batch_is_announced_with_its_own_messages() {
+        let (ctx, mut rx) = make_ctx_with_wrapped_notif();
+        let out = render(
+            &ctx,
+            json!({
+                "messages": [
+                    { "version": "1.0", "createSurface": { "surfaceId": "a", "components": [{ "id": "root", "component": "Text", "text": "A" }] } },
+                    { "version": "1.0", "createSurface": { "surfaceId": "b", "components": [{ "id": "root", "component": "Text", "text": "B" }] } },
+                    { "version": "1.0", "updateComponents": { "surfaceId": "a", "components": [{ "id": "root", "component": "Text", "text": "A2" }] } }
+                ]
+            }),
+        )
+        .await;
+        assert!(out.ok, "{out:?}");
+        assert_eq!(out.surface_ids, vec!["a", "b"]);
+        assert_eq!(
+            out.message,
+            "Rendered A2UI surface(s): a, b. Clients (Desktop, WebUI, iOS, Android) have been updated."
+        );
+        let notes = surface_updates(&mut rx);
+        let counts: Vec<(&str, usize)> = notes
+            .iter()
+            .map(|n| (n.surface_id.as_str(), n.messages.len()))
+            .collect();
+        assert_eq!(counts, vec![("a", 2), ("b", 1)]);
+        assert_eq!(notes[0].catalog_id, xai_grok_a2a::A2UI_BASIC_CATALOG_ID);
+    }
+
+    /// Nothing to render, a malformed envelope, or an unsafe link is refused with the reason, and
+    /// no client hears about it; an envelope later in the batch failing to parse applies nothing.
+    #[tokio::test]
+    async fn bad_payloads_are_refused_without_notifying() {
+        let (ctx, mut rx) = make_ctx_with_wrapped_notif();
+        for messages in [json!([]), serde_json::Value::Null] {
+            let out = render(&ctx, json!({ "messages": messages })).await;
+            assert!(!out.ok);
+            assert!(out.error.as_deref().unwrap().starts_with("EMPTY_MESSAGES"));
+        }
+
+        let out = render(
+            &ctx,
+            json!({
+                "messages": [
+                    { "version": "1.0", "createSurface": { "surfaceId": "ok", "components": [{ "id": "root", "component": "Text", "text": "fine" }] } },
+                    { "version": "1.0", "renderEverything": {} }
+                ]
+            }),
+        )
+        .await;
+        assert!(!out.ok);
+        assert!(
+            out.error
+                .as_deref()
+                .unwrap()
+                .starts_with("messages[1]: [UNKNOWN_MESSAGE_TYPE]"),
+            "{out:?}"
+        );
+        let resources = shared_resources(&ctx).unwrap();
+        let registry = get_or_init_a2ui_registry(&resources).await;
+        assert!(
+            registry.get("ok").is_none(),
+            "nothing is applied when parsing fails"
+        );
+
+        // Browsers ignore tabs inside a scheme, so a split `javascript:` is still refused.
+        let out = render(
+            &ctx,
+            json!({
+                "messages": [{
+                    "version": "1.0",
+                    "createSurface": {
+                        "surfaceId": "img",
+                        "components": [{ "id": "root", "component": "Image", "url": " java\tscript:alert(1)" }]
+                    }
+                }]
+            }),
+        )
+        .await;
+        assert!(!out.ok);
+        assert!(
+            out.error.as_deref().unwrap().contains("[UNSAFE_URL]"),
+            "{out:?}"
+        );
+        assert!(out.message.starts_with("A2UI validation error:"));
+        assert!(rx.try_recv().is_err());
+
+        assert!(
+            serde_json::from_value::<RenderA2uiInput>(json!({ "messages": 42 })).is_err(),
+            "a number is not a message list"
+        );
+        assert!(
+            serde_json::from_value::<RenderA2uiInput>(json!({ "messages": "not json" })).is_err()
+        );
+    }
+
+    /// A session without a notification channel still renders: the registry keeps the surface for
+    /// clients that ask later.
+    #[tokio::test]
+    async fn rendering_without_a_notification_channel_still_records_the_surface() {
+        let mut ctx = xai_tool_runtime::ToolCallContext::default();
+        ctx.extensions.insert(Resources::new().into_shared());
+        let out = render(
+            &ctx,
+            json!({ "messages": [{ "version": "1.0", "createSurface": { "surfaceId": "quiet", "components": [{ "id": "root", "component": "Text", "text": "hi" }] } }] }),
+        )
+        .await;
+        assert!(out.ok, "{out:?}");
+        let resources = shared_resources(&ctx).unwrap();
+        let registry = get_or_init_a2ui_registry(&resources).await;
+        assert!(registry.get("quiet").is_some());
+        assert!(Arc::ptr_eq(
+            &registry,
+            &get_or_init_a2ui_registry(&resources).await
+        ));
+    }
+
+    /// The tool is read-only and says which notification it sends.
+    #[test]
+    fn render_a2ui_metadata_is_read_only() {
+        let tool = RenderA2uiTool;
+        assert_eq!(tool.id().as_str(), RENDER_A2UI_TOOL_NAME);
+        assert!(ToolMetadata::is_read_only(&tool));
+        assert!(tool.capabilities().is_read_only);
+        assert_eq!(tool.emitted_notifications(), ["A2uiSurfaceUpdated"]);
+    }
 }

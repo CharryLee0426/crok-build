@@ -5,15 +5,18 @@ use std::time::Instant;
 
 pub struct Reporter {
     json: bool,
+    /// Where lines and events go: stdout, or what a test reads back.
+    out: Box<dyn Write + Send>,
     progress_tty: bool,
     progress_shown: bool,
     last_progress: Option<(Instant, u64)>,
 }
 
 impl Reporter {
-    pub fn new(json: bool) -> Self {
+    pub fn new(json: bool, out: Box<dyn Write + Send>) -> Self {
         Self {
             json,
+            out,
             progress_tty: !json && std::io::stderr().is_terminal(),
             progress_shown: false,
             last_progress: None,
@@ -25,10 +28,13 @@ impl Reporter {
         if !self.json {
             return;
         }
-        let mut stdout = std::io::stdout().lock();
-        let _ = serde_json::to_writer(&mut stdout, &value);
-        let _ = stdout.write_all(b"\n");
-        let _ = stdout.flush();
+        // One write per line, so the line is whole even where others write to stdout too.
+        let Ok(mut line) = serde_json::to_vec(&value) else {
+            return;
+        };
+        line.push(b'\n');
+        let _ = self.out.write_all(&line);
+        let _ = self.out.flush();
     }
 
     /// A line for the person at the terminal; silent in JSON mode.
@@ -37,7 +43,8 @@ impl Reporter {
             return;
         }
         self.end_progress();
-        println!("{}", line.as_ref());
+        let _ = writeln!(self.out, "{}", line.as_ref());
+        let _ = self.out.flush();
     }
 
     /// A phase change, in both modes.
@@ -100,4 +107,134 @@ impl Reporter {
 
 fn megabytes(bytes: u64) -> String {
     format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+}
+
+/// A writer the tests read back.
+#[cfg(test)]
+#[derive(Clone, Default)]
+pub(crate) struct Capture(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+#[cfg(test)]
+impl Capture {
+    pub fn text(&self) -> String {
+        String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+    }
+
+    /// Every line, parsed as JSON.
+    pub fn events(&self) -> Vec<serde_json::Value> {
+        self.text()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+
+    pub fn reporter(&self, json: bool) -> Reporter {
+        Reporter::new(json, Box::new(self.clone()))
+    }
+}
+
+#[cfg(test)]
+impl Write for Capture {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn a_terminal_gets_lines_and_no_events() {
+        let out = Capture::default();
+        let mut reporter = out.reporter(false);
+        reporter.text("one");
+        reporter.event(json!({ "event": "check" }));
+        reporter.status("download", "two");
+        assert_eq!(out.text(), "one\ntwo\n");
+    }
+
+    /// Crok Desktop reads one JSON object per line, and nothing else, from stdout.
+    #[test]
+    fn json_mode_writes_only_events() {
+        let out = Capture::default();
+        let mut reporter = out.reporter(true);
+        reporter.text("not for the app");
+        reporter.event(json!({ "event": "check", "latest": "9.9.9" }));
+        reporter.status("verify", "Verifying…");
+        assert_eq!(
+            out.events(),
+            [
+                json!({ "event": "check", "latest": "9.9.9" }),
+                json!({ "event": "status", "phase": "verify", "message": "Verifying…" }),
+            ]
+        );
+    }
+
+    fn progress_events(out: &Capture) -> Vec<(u64, Option<u64>)> {
+        out.events()
+            .iter()
+            .filter(|event| event["event"] == "progress")
+            .map(|event| (event["bytes"].as_u64().unwrap(), event["total"].as_u64()))
+            .collect()
+    }
+
+    /// Progress is throttled to a few events a second, except that the first, the last and every 4 MB are
+    /// always reported.
+    #[test]
+    fn progress_is_throttled_but_keeps_the_first_the_last_and_big_steps() {
+        let out = Capture::default();
+        let mut reporter = out.reporter(true);
+        let total = Some(10 << 20);
+        reporter.progress(0, total);
+        reporter.progress(1, total);
+        reporter.progress(2, total);
+        reporter.progress(5 << 20, total);
+        reporter.progress(5 << 20 | 1, total);
+        reporter.progress(10 << 20, total);
+        assert_eq!(
+            progress_events(&out),
+            [(0, total), (5 << 20, total), (10 << 20, total)]
+        );
+        // After the download ends, the next one starts reporting at once.
+        reporter.end_progress();
+        reporter.progress(7, None);
+        assert_eq!(progress_events(&out).last(), Some(&(7, None)));
+    }
+
+    #[test]
+    fn progress_is_reported_again_after_a_quarter_second() {
+        let out = Capture::default();
+        let mut reporter = out.reporter(true);
+        reporter.progress(0, None);
+        std::thread::sleep(std::time::Duration::from_millis(260));
+        reporter.progress(1, None);
+        assert_eq!(progress_events(&out), [(0, None), (1, None)]);
+    }
+
+    /// A terminal that is not a TTY (a pipe, a log) gets no progress lines at all.
+    #[test]
+    fn text_mode_progress_never_reaches_stdout() {
+        let out = Capture::default();
+        let mut reporter = out.reporter(false);
+        reporter.progress_tty = false;
+        reporter.progress(0, Some(100));
+        reporter.progress(100, Some(100));
+        reporter.end_progress();
+        assert_eq!(out.text(), "");
+    }
+
+    #[test]
+    fn megabytes_have_one_decimal() {
+        assert_eq!(megabytes(0), "0.0 MB");
+        assert_eq!(megabytes(1024 * 1024 * 3 / 2), "1.5 MB");
+        assert_eq!(megabytes(250 << 20), "250.0 MB");
+    }
 }

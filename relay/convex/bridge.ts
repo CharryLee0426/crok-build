@@ -70,6 +70,20 @@ function fitModelList(models: ModelOption[]): ModelOption[] {
   return fitted;
 }
 
+/**
+ * Whether two values are alike as stored. Convex stores an object's fields in sorted order, so a value read back can
+ * list them in another order than the same value built here: compare with every object's keys sorted.
+ */
+function sameValue(a: unknown, b: unknown): boolean {
+  const sorted = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(sorted);
+    if (value === null || typeof value !== "object") return value;
+    const fields = value as Record<string, unknown>;
+    return Object.fromEntries(Object.keys(fields).sort().map((key) => [key, sorted(fields[key])]));
+  };
+  return JSON.stringify(sorted(a)) === JSON.stringify(sorted(b));
+}
+
 function capText(text: string): string {
   if (text.length <= MAX_EVENT_TEXT) return text;
   return `${text.slice(0, MAX_EVENT_TEXT - 40)}\n\n… [${text.length - MAX_EVENT_TEXT + 40} more characters on the computer]`;
@@ -353,7 +367,7 @@ export const setPending = mutation({
           })),
         }
       : undefined;
-    if (JSON.stringify(session.pending) !== JSON.stringify(next)) await ctx.db.patch(session._id, { pending: next });
+    if (!sameValue(session.pending, next)) await ctx.db.patch(session._id, { pending: next });
     return null;
   },
 });
@@ -451,7 +465,7 @@ export const pushEvents = mutation({
         for (const [key, value] of Object.entries(fields)) {
           if (value !== undefined && (existing as Record<string, unknown>)[key] !== value) patch[key] = value;
         }
-        if (attachments !== undefined && JSON.stringify(attachments) !== JSON.stringify(existing.attachments)) {
+        if (attachments !== undefined && !sameValue(attachments, existing.attachments)) {
           patch.attachments = attachments;
         }
         if (Object.keys(patch).length > 0) await ctx.db.patch(existing._id, patch);
@@ -754,7 +768,7 @@ export const setCommands = mutation({
           commands: clipped,
           updatedAt: now,
         });
-      } else if (JSON.stringify(row.commands) !== JSON.stringify(clipped)) {
+      } else if (!sameValue(row.commands, clipped)) {
         await ctx.db.patch(row._id, { commands: clipped, updatedAt: now });
       }
     };

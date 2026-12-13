@@ -412,4 +412,191 @@ mod tests {
         assert!(!dir.path().join("platform-tools/stale").exists());
         assert!(!dir.path().parent().unwrap().join("escape").exists());
     }
+
+    /// Banner lines, blank lines and lines with a single word are not devices.
+    #[test]
+    fn device_lists_skip_what_is_not_a_device() {
+        let out = "* daemon not running; starting now at tcp:5037\n* daemon started successfully\nList of devices attached\ngarbage\n\n   \nR5CT123   device  usb:1-1 product:x\n";
+        assert_eq!(
+            parse_devices(out),
+            vec![Attached {
+                id: "R5CT123".into(),
+                state: "device".into(),
+                transport: Transport::Usb,
+            }]
+        );
+        assert!(parse_devices("").is_empty());
+        assert_eq!(Transport::Usb.label(), "USB");
+        assert!(
+            Transport::Wifi.label().starts_with("Wi") && Transport::Wifi.label().ends_with("Fi")
+        );
+    }
+
+    /// mDNS rows may be space-separated, carry IPv6 hosts and dashed serials; rows without a
+    /// service name, a host, or a valid port are dropped.
+    #[test]
+    fn mdns_rows_are_checked_before_use() {
+        let out = "adb-AB-CD-12-x1y2 _adb-tls-connect._tcp 192.168.1.9:5555\n\
+                   adb-R5CT-q\t_adb-tls-connect._tcp\tfe80::1%wlan0:40001\n\
+                   adb-NOPORT-q\t_adb-tls-connect._tcp\t192.168.1.9:http\n\
+                   adb-NOHOST-q\t_adb-tls-connect._tcp\t:5555\n\
+                   phone-1\t_adb-tls-connect._tcp\t192.168.1.9:5555\n\
+                   adb-nosuffix\t_adb-tls-connect._tcp\t192.168.1.9:5555\n\
+                   adb-R5CT-q\t_adb-tls-connect._tcp\n";
+        let found = parse_mdns(out, "connect");
+        let serials: Vec<(&str, &str)> = found
+            .iter()
+            .map(|s| (s.serial.as_str(), s.host.as_str()))
+            .collect();
+        assert_eq!(
+            serials,
+            vec![("AB-CD-12", "192.168.1.9"), ("R5CT", "fe80::1%wlan0")]
+        );
+        assert_eq!(found[1].address, "fe80::1%wlan0:40001");
+        assert!(parse_mdns(out, "pairing").is_empty());
+    }
+
+    /// Quoted text reaches a real POSIX shell unchanged, whatever quotes and metacharacters it
+    /// holds.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn quoted_text_survives_a_real_shell() {
+        for text in [
+            "",
+            "it's",
+            "''",
+            "$HOME `echo hi` \\n; echo pwned && exit 1",
+            "汉字 😀",
+        ] {
+            let script = format!("printf %s {}", shell_quote(text));
+            let out = run(
+                Path::new("/bin/sh"),
+                None,
+                &["-c", &script],
+                Duration::from_secs(10),
+            )
+            .await
+            .unwrap();
+            assert!(out.success, "{text:?}: {}", out.message());
+            assert_eq!(out.text(), text);
+        }
+    }
+
+    /// `run` puts the serial before the arguments, reports a failing exit and what it printed,
+    /// gives up after the timeout, and names an adb it could not start.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn run_passes_the_serial_and_reports_failures() {
+        let echoed = run(
+            Path::new("/bin/echo"),
+            Some("R5CT123"),
+            &["shell", "wm", "size"],
+            Duration::from_secs(10),
+        )
+        .await
+        .unwrap();
+        assert_eq!(echoed.text(), "-s R5CT123 shell wm size\n");
+
+        let failed = run(
+            Path::new("/bin/sh"),
+            None,
+            &["-c", "echo out; echo err >&2; exit 3"],
+            Duration::from_secs(10),
+        )
+        .await
+        .unwrap();
+        assert!(!failed.success);
+        assert_eq!(failed.message(), "out\nerr");
+
+        let slow = run(
+            Path::new("/bin/sh"),
+            None,
+            &["-c", "exec sleep 30"],
+            Duration::from_millis(200),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(slow, "adb -c did not finish within 0 s");
+
+        let missing = run(
+            Path::new("/nonexistent/adb"),
+            None,
+            &["devices"],
+            Duration::from_secs(1),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            missing.starts_with("could not run adb (/nonexistent/adb):"),
+            "{missing}"
+        );
+    }
+
+    /// Output joins stdout and stderr as a person reads them, without stray blank lines.
+    #[test]
+    fn output_messages_join_both_streams() {
+        let both = Output {
+            stdout: b"  out\n".to_vec(),
+            stderr: " err \n".into(),
+            success: false,
+        };
+        assert_eq!(both.message(), "out\nerr");
+        let only_err = Output {
+            stderr: "denied".into(),
+            ..Default::default()
+        };
+        assert_eq!(only_err.message(), "denied");
+        let bad_utf8 = Output {
+            stdout: vec![0xff, b'o', b'k'],
+            ..Default::default()
+        };
+        assert_eq!(bad_utf8.text(), "\u{fffd}ok");
+    }
+
+    /// A download that is not a zip, or a zip without adb, fails and leaves the copy already
+    /// there untouched.
+    #[test]
+    fn a_bad_download_keeps_the_old_copy() {
+        use std::io::Write as _;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("platform-tools")).unwrap();
+        std::fs::write(dir.path().join("platform-tools/adb"), b"old").unwrap();
+
+        let error = unpack(b"<html>captive portal</html>", dir.path()).unwrap_err();
+        assert!(
+            error.starts_with("could not unpack Android platform-tools:"),
+            "{error}"
+        );
+
+        let mut buffer = std::io::Cursor::new(Vec::new());
+        {
+            let mut writer = zip::ZipWriter::new(&mut buffer);
+            let options = zip::write::SimpleFileOptions::default();
+            writer
+                .start_file("platform-tools/fastboot", options)
+                .unwrap();
+            writer.write_all(b"fastboot").unwrap();
+            writer.finish().unwrap();
+        }
+        let error = unpack(buffer.get_ref(), dir.path()).unwrap_err();
+        assert!(
+            error.ends_with("the archive has no platform-tools/adb"),
+            "{error}"
+        );
+        assert_eq!(
+            std::fs::read(dir.path().join("platform-tools/adb")).unwrap(),
+            b"old"
+        );
+        // Staging directories are temporary and cleaned up after a failure.
+        let leftovers: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with(".platform-tools-")
+            })
+            .collect();
+        assert!(leftovers.is_empty());
+    }
 }

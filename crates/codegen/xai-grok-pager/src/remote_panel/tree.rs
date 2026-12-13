@@ -494,3 +494,313 @@ pub fn filter_models(models: &[Model], query: &str) -> Vec<usize> {
         .map(|(i, _)| i)
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn office_and_laptop() -> Value {
+        json!({
+            "signedIn": true,
+            "computers": [
+                { "deviceId": "d1", "deviceName": "Office PC", "online": true, "projects": [
+                    { "name": "webapp", "path": "/w/webapp", "sessions": [
+                        { "sessionId": "relay:a", "title": "Fix the login redirect", "cwd": "/w/webapp" },
+                        { "sessionId": "relay:b", "title": "Add billing tests", "cwd": "/w/webapp/api" },
+                    ]},
+                    { "name": "docs", "path": "/w/docs", "sessions": [] },
+                ]},
+                { "deviceId": "d2", "deviceName": "Old Laptop", "online": false, "projects": [
+                    { "name": "api", "path": "/old/api", "sessions": [
+                        { "sessionId": "relay:c", "title": "Upgrade tokio", "cwd": "/old/api" },
+                    ]},
+                ]},
+            ],
+        })
+    }
+
+    /// Each row as (depth, key, matched), to compare whole trees at once.
+    fn shape(computers: &[Computer], rows: &[Row]) -> Vec<(u8, RowKey, bool)> {
+        rows.iter()
+            .map(|row| {
+                let key = row.kind.key(computers).expect("row inside the list");
+                (row.kind.depth(), key, row.matched)
+            })
+            .collect()
+    }
+
+    fn c(id: &str) -> RowKey {
+        RowKey::Computer(id.into())
+    }
+
+    fn p(device: &str, path: &str) -> RowKey {
+        RowKey::Project {
+            device_id: device.into(),
+            path: path.into(),
+        }
+    }
+
+    fn s(id: &str) -> RowKey {
+        RowKey::Session(id.into())
+    }
+
+    #[test]
+    fn sessions_started_here_come_first_grouped_by_project() {
+        let mut payload = office_and_laptop();
+        payload["here"] = json!({ "deviceId": "me", "sessions": [
+            { "sessionId": "s1", "title": "From the phone", "projectPath": "/w/app", "cwd": "/w/app/web",
+              "status": "running", "lastActivityAt": 3.0, "startedFrom": { "kind": "phone", "name": "iPhone" } },
+            { "sessionId": "s2", "cwd": "/w/lib/sub", "startedFrom": {} },
+            { "sessionId": "s3", "projectPath": "/w/app" },
+            { "title": "no id, skipped" },
+        ]});
+        let (signed_in, computers) = parse_sessions(&payload);
+        assert!(signed_in);
+        assert_eq!(computers.len(), 3, "this computer, then the two others");
+        let here = &computers[0];
+        assert!(here.here && here.online);
+        assert_eq!(here.device_id, "me");
+        assert_eq!(here.name, tl("This computer").to_string());
+        let projects: Vec<(&str, &str, usize)> = here
+            .projects
+            .iter()
+            .map(|p| (p.name.as_str(), p.path.as_str(), p.sessions.len()))
+            .collect();
+        // A session without a project path is filed under its working directory.
+        assert_eq!(
+            projects,
+            vec![("app", "/w/app", 2), ("sub", "/w/lib/sub", 1)]
+        );
+        let first = &here.projects[0].sessions[0];
+        assert_eq!(first.from.as_deref(), Some("iPhone"));
+        assert_eq!(first.cwd, "/w/app/web");
+        assert_eq!(first.activity(), Some(Activity::Working));
+        assert_eq!(here.projects[1].sessions[0].from, None);
+        assert!(computers[1..].iter().all(|computer| !computer.here));
+
+        let started = parse_here(&payload);
+        assert_eq!(started.len(), 3);
+        assert_eq!(started[1].project_path, "/w/lib/sub");
+        assert_eq!(started[0].last_activity_ms, Some(3.0));
+    }
+
+    #[test]
+    fn here_without_a_device_id_or_sessions() {
+        let payload =
+            json!({ "here": { "sessions": [{ "sessionId": "s1", "projectPath": "/" }] } });
+        let (signed_in, computers) = parse_sessions(&payload);
+        assert!(!signed_in, "a missing signedIn is signed out");
+        assert_eq!(computers.len(), 1);
+        assert_eq!(computers[0].device_id, "here");
+        // A root path has no file name; the path itself names the project.
+        assert_eq!(computers[0].projects[0].name, "/");
+
+        let empty = json!({ "computers": [], "here": { "deviceId": "me", "sessions": [] } });
+        assert!(
+            parse_sessions(&empty).1.is_empty(),
+            "no sessions here, no row for it"
+        );
+        assert!(parse_here(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn incomplete_entries_are_skipped_and_names_fall_back() {
+        let payload = json!({ "computers": [
+            { "deviceName": "No id, skipped" },
+            { "deviceId": "d1", "deviceName": "   ", "lastSeenAt": 7.0, "projects": [
+                { "name": "no path, skipped" },
+                { "path": "/p", "sessions": [
+                    { "sessionId": "  " },
+                    { "sessionId": "relay:x", "lastActivityAt": 9.0, "status": "error" },
+                ]},
+            ]},
+        ]});
+        let (_, computers) = parse_sessions(&payload);
+        assert_eq!(computers.len(), 1);
+        let computer = &computers[0];
+        assert_eq!(computer.name, "d1", "a blank name falls back to the id");
+        assert!(!computer.online, "a missing online flag is offline");
+        assert_eq!(
+            computer.last_seen_ms,
+            Some(7.0),
+            "the relay's lastSeenAt wins"
+        );
+        assert_eq!(computer.projects.len(), 1);
+        let project = &computer.projects[0];
+        assert_eq!(
+            project.name, "/p",
+            "a project without a name shows its path"
+        );
+        assert_eq!(project.sessions.len(), 1, "a blank session id is skipped");
+        let session = &project.sessions[0];
+        assert_eq!((session.title.as_str(), session.unread), ("", 0));
+        assert_eq!(session.activity(), None, "an errored session is not busy");
+        assert_eq!(computer.unread(), 0);
+    }
+
+    #[test]
+    fn row_kinds_know_their_place_and_key() {
+        let (_, computers) = parse_sessions(&office_and_laptop());
+        let session = RowKind::Session { c: 0, p: 0, s: 1 };
+        assert_eq!(session.computer(), 0);
+        assert_eq!(session.project(), Some((0, 0)));
+        assert_eq!(session.depth(), 2);
+        assert_eq!(session.key(&computers), Some(s("relay:b")));
+        assert_eq!(RowKind::Computer { c: 1 }.project(), None);
+        assert_eq!(
+            RowKind::Project { c: 0, p: 1 }.key(&computers),
+            Some(p("d1", "/w/docs"))
+        );
+        for out_of_range in [
+            RowKind::Computer { c: 9 },
+            RowKind::Project { c: 0, p: 9 },
+            RowKind::Session { c: 0, p: 1, s: 0 },
+        ] {
+            assert_eq!(out_of_range.key(&computers), None, "{out_of_range:?}");
+        }
+    }
+
+    #[test]
+    fn folds_start_from_online_state_and_the_project_default() {
+        let (_, computers) = parse_sessions(&office_and_laptop());
+        let folded = Folds::new(true);
+        assert_eq!(
+            shape(&computers, &build_rows(&computers, &folded, "")),
+            vec![
+                (0, c("d1"), false),
+                (1, p("d1", "/w/webapp"), false),
+                (1, p("d1", "/w/docs"), false),
+                (0, c("d2"), false),
+            ],
+            "/remote new: online computers open at their folded projects"
+        );
+        assert!(!folded.is_open(RowKind::Session { c: 0, p: 0, s: 0 }, &computers));
+
+        let mut folds = Folds::new(false);
+        folds.set(RowKind::Computer { c: 1 }, &computers, true);
+        folds.set(RowKind::Project { c: 0, p: 0 }, &computers, false);
+        assert_eq!(
+            shape(&computers, &build_rows(&computers, &folds, " ")),
+            vec![
+                (0, c("d1"), false),
+                (1, p("d1", "/w/webapp"), false),
+                (1, p("d1", "/w/docs"), false),
+                (0, c("d2"), false),
+                (1, p("d2", "/old/api"), false),
+                (2, s("relay:c"), false),
+            ],
+            "a blank filter is no filter; chosen folds beat the defaults"
+        );
+    }
+
+    #[test]
+    fn a_filter_shows_matches_with_their_parents_and_ignores_folds() {
+        let (_, computers) = parse_sessions(&office_and_laptop());
+        let folds = Folds::new(true);
+        let rows = |query: &str| shape(&computers, &build_rows(&computers, &folds, query));
+
+        assert_eq!(
+            rows("billing"),
+            vec![
+                (0, c("d1"), false),
+                (1, p("d1", "/w/webapp"), false),
+                (2, s("relay:b"), true),
+            ]
+        );
+        // A session's folder counts; so does a project's path, which brings all its sessions.
+        assert_eq!(
+            rows("/old/api"),
+            vec![
+                (0, c("d2"), false),
+                (1, p("d2", "/old/api"), true),
+                (2, s("relay:c"), true),
+            ]
+        );
+        // A computer's name brings everything on it, unmarked.
+        assert_eq!(
+            rows("office"),
+            vec![
+                (0, c("d1"), true),
+                (1, p("d1", "/w/webapp"), false),
+                (2, s("relay:a"), false),
+                (2, s("relay:b"), false),
+                (1, p("d1", "/w/docs"), false),
+            ]
+        );
+        // An empty project still shows when its name matches.
+        assert_eq!(
+            rows("docs"),
+            vec![(0, c("d1"), false), (1, p("d1", "/w/docs"), true)]
+        );
+        assert!(rows("no such thing").is_empty());
+    }
+
+    #[test]
+    fn agent_shaped_models_win_and_labels_fall_back() {
+        let payload = json!({
+            "availableModels": [
+                { "modelId": "m1", "description": "Fast and cheap", "_meta": { "reasoningEfforts": [
+                    { "id": "low", "name": "Low-ish" },
+                    { "id": "high", "label": "High", "description": "Think more", "default": true },
+                    { "id": "bare" },
+                    { "label": "no id, skipped" },
+                ]}},
+                { "name": "no id, skipped" },
+                { "modelId": "m2", "name": "Model Two" },
+            ],
+            "models": [{ "id": "relay-shape", "name": "Ignored" }],
+        });
+        let models = parse_models(&payload);
+        let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            vec!["m1", "m2"],
+            "the agent's shape wins over the relay's"
+        );
+        assert_eq!(models[0].name, "m1", "a model without a name shows its id");
+        let efforts: Vec<(&str, &str, bool)> = models[0]
+            .efforts
+            .iter()
+            .map(|e| (e.id.as_str(), e.name.as_str(), e.default))
+            .collect();
+        assert_eq!(
+            efforts,
+            vec![
+                ("low", "Low-ish", false),
+                ("high", "High", true),
+                ("bare", "bare", false)
+            ]
+        );
+        assert_eq!(models[0].efforts[1].description, "Think more");
+        assert!(models[1].efforts.is_empty(), "no _meta, no thinking levels");
+
+        let relay = parse_models(&json!({ "availableModels": [], "models": [
+            { "id": "r1", "efforts": [{ "id": "deep" }] },
+        ]}));
+        assert_eq!(relay.len(), 1);
+        assert_eq!(relay[0].name, "r1");
+        assert!(!relay[0].efforts[0].default, "no defaultEffort, no default");
+        assert!(parse_models(&json!("not an object")).is_empty());
+    }
+
+    #[test]
+    fn models_filter_by_name_id_or_description() {
+        let models = parse_models(&json!({ "availableModels": [
+            { "modelId": "grok-code-fast-1", "name": "Grok Code Fast", "description": "Fast and cheap" },
+            { "modelId": "openrouter/claude", "name": "Claude via OpenRouter" },
+            { "modelId": "local-llama", "name": "Llama", "description": "Runs on this GPU" },
+        ]}));
+        assert_eq!(filter_models(&models, ""), vec![0, 1, 2]);
+        assert_eq!(filter_models(&models, "  "), vec![0, 1, 2]);
+        assert_eq!(filter_models(&models, "openrouter"), vec![1]);
+        assert_eq!(filter_models(&models, "gpu"), vec![2]);
+        assert_eq!(
+            filter_models(&models, " cheap "),
+            vec![0],
+            "the query is trimmed"
+        );
+        assert!(filter_models(&models, "gemini").is_empty());
+    }
+}

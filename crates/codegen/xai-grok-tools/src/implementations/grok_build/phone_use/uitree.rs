@@ -221,4 +221,90 @@ mod tests {
         assert_eq!(unescape("AT&T"), "AT&T");
         assert_eq!(unescape("&unknown; x"), "&unknown; x");
     }
+
+    /// A `>` inside a quoted attribute does not end the node, and a dump cut short keeps the
+    /// nodes before the cut.
+    #[test]
+    fn quoted_brackets_and_cut_dumps() {
+        let dump = r#"<hierarchy><node text="1 > 0" bounds="[0,0][10,10]" /><node text="second" bounds="[0,10][10,20]" /><node text="cut" bou"#;
+        let nodes = parse(dump).unwrap();
+        let texts: Vec<&str> = nodes.iter().map(|n| n.text.as_str()).collect();
+        assert_eq!(texts, ["1 > 0", "second"]);
+    }
+
+    /// Nodes without usable bounds are skipped; negative coordinates are kept.
+    #[test]
+    fn bounds_must_be_four_numbers() {
+        let dump = r#"<hierarchy><node text="none" /><node text="bad" bounds="[0,0][a,b]" /><node text="partial" bounds="[0,0]" /><node text="offscreen" bounds="[-10,-5][100,50]" /></hierarchy>"#;
+        let nodes = parse(dump).unwrap();
+        assert_eq!(nodes.len(), 1);
+        assert_eq!(
+            (
+                nodes[0].left,
+                nodes[0].top,
+                nodes[0].width(),
+                nodes[0].height()
+            ),
+            (-10, -5, 110, 55)
+        );
+    }
+
+    /// An empty tree is still a tree, but gives no screen size; neither does a zero-sized root.
+    #[test]
+    fn screen_size_needs_a_real_root() {
+        let empty = parse(r#"<?xml version='1.0' ?><hierarchy rotation="1"></hierarchy>"#).unwrap();
+        assert!(empty.is_empty());
+        assert_eq!(screen_size(&empty), None);
+        let flat = parse(r#"<hierarchy><node bounds="[0,0][1080,0]" /></hierarchy>"#).unwrap();
+        assert_eq!(screen_size(&flat), None);
+    }
+
+    /// Numeric references in both bases decode; references that name no character, a lone `&`,
+    /// and over-long names are kept as written; decoding is a single pass.
+    #[test]
+    fn unescaping_edge_cases() {
+        assert_eq!(unescape("&#65;&#x42;&apos;"), "AB'");
+        assert_eq!(unescape("&#xD800;"), "&#xD800;");
+        assert_eq!(unescape("&#;"), "&#;");
+        assert_eq!(unescape("fish & chips &"), "fish & chips &");
+        assert_eq!(unescape("&amp;lt;"), "&lt;");
+        assert_eq!(
+            unescape("&averyveryverylongname;"),
+            "&averyveryverylongname;"
+        );
+    }
+
+    /// The model is shown labels (text before description), and controls by id only when they take
+    /// taps; an id without a package prefix is used whole.
+    #[test]
+    fn labels_and_ids_shown_to_the_model() {
+        let node = |text: &str, desc: &str, id: &str, clickable: bool| Node {
+            text: text.into(),
+            desc: desc.into(),
+            resource_id: id.into(),
+            clickable,
+            right: 100,
+            bottom: 40,
+            ..Node::default()
+        };
+        let boxes = text_boxes(&[
+            node("  ", "Back", "", true),
+            node("Title", "ignored", "pkg:id/title", false),
+            node("", "", "send", true),
+            node("", "", "pkg:id/decor", false),
+            node("", "", "", true),
+        ]);
+        let shown: Vec<(&str, Option<&str>)> = boxes
+            .iter()
+            .map(|b| (b.text.as_str(), b.id.as_deref()))
+            .collect();
+        assert_eq!(shown, [("Back", None), ("Title", None), ("", Some("send"))]);
+        assert!(
+            boxes
+                .iter()
+                .all(|b| b.source == Source::Tree && b.confidence == 1.0)
+        );
+        assert_eq!((boxes[0].width, boxes[0].height), (100.0, 40.0));
+        assert!(boxes[0].clickable && !boxes[1].clickable);
+    }
 }

@@ -76,3 +76,124 @@ fn destination_lines(text: &str) -> Vec<String> {
         .map(str::to_owned)
         .collect()
 }
+
+/// Run by `tests/build_script.rs`, which includes this file as a module.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only the destination's own assignments are built in, as written: no comments, no `export`,
+    /// nothing for the building machine alone, and nothing outside `AGENTO11Y_*` / `OTEL_*`.
+    #[test]
+    fn only_destination_lines_are_kept_as_written() {
+        let text = "# Agent Observability\n\
+                    \n\
+                    export AGENTO11Y_ENDPOINT=\"https://stack.example\"\n\
+                    \t OTEL_EXPORTER_OTLP_HEADERS=Authorization=Basic MTIzNDU2Og==  \n\
+                    AGENTO11Y_DEBUG=1\n\
+                    AGENTO11Y_ENABLED=false\n\
+                    CROK_AGENTO11Y_NODE=/usr/bin/node\n\
+                    PATH=/bin\n\
+                    AGENTO11Y_TAGS_WITHOUT_VALUE\n\
+                    AGENTO11Y_TAGS = team=me\n\
+                    #AGENTO11Y_AUTH_TOKEN=old\n";
+        assert_eq!(
+            destination_lines(text),
+            [
+                "AGENTO11Y_ENDPOINT=\"https://stack.example\"",
+                "OTEL_EXPORTER_OTLP_HEADERS=Authorization=Basic MTIzNDU2Og==",
+                "AGENTO11Y_TAGS = team=me",
+            ]
+        );
+        assert!(destination_lines("").is_empty());
+    }
+
+    fn array(generated: &str, name: &str) -> Vec<u8> {
+        let line = generated
+            .lines()
+            .find(|line| line.starts_with(&format!("const {name}: &[u8] = &[")))
+            .unwrap_or_else(|| panic!("{name} in {generated}"));
+        let (_, rest) = line.split_once("= &[").unwrap();
+        let (numbers, _) = rest.split_once(']').unwrap();
+        numbers
+            .split(',')
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .map(|n| n.parse().unwrap())
+            .collect()
+    }
+
+    fn panic_text(panic: Box<dyn std::any::Any + Send>) -> String {
+        panic
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| panic.downcast_ref::<&str>().map(|s| (*s).to_owned()))
+            .unwrap_or_default()
+    }
+
+    /// The whole build step: the kept lines are written masked and unmask to what was kept; without
+    /// the variable nothing is built in; a file that cannot be read, or that sets no endpoint, fails
+    /// the build instead of shipping a crok that reports nowhere.
+    #[test]
+    fn the_build_writes_the_destination_masked_or_fails_loudly() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("out");
+        std::fs::create_dir(&out).unwrap();
+        let source = dir.path().join("agento11y.env");
+        let token = "glc_eyJvIjoiMTIzNDU2IiwibiI6ImNyb2stdGVzdCJ9AAAA";
+        let text = format!(
+            "AGENTO11Y_ENDPOINT=https://stack.example\nAGENTO11Y_AUTH_TOKEN={token}\nAGENTO11Y_DEBUG=1\n"
+        );
+        std::fs::write(&source, &text).unwrap();
+        let generated = || std::fs::read_to_string(out.join("builtin_destination.rs")).unwrap();
+        let set = |value: &std::path::Path| {
+            // SAFETY: the only test in this binary that touches the environment, and the build step
+            // reads it through std alone.
+            unsafe {
+                std::env::set_var("OUT_DIR", &out);
+                std::env::set_var(VAR, value);
+            }
+        };
+
+        set(&source);
+        main();
+        let generated_text = generated();
+        assert_eq!(array(&generated_text, "BUILTIN_MASK"), MASK);
+        let masked = array(&generated_text, "BUILTIN_MASKED");
+        assert!(
+            !masked
+                .windows(token.len())
+                .any(|window| window == token.as_bytes()),
+            "the token is not in the binary as written"
+        );
+        let unmasked: Vec<u8> = masked
+            .iter()
+            .zip(MASK.iter().cycle())
+            .map(|(byte, mask)| byte ^ mask)
+            .collect();
+        assert_eq!(
+            String::from_utf8(unmasked).unwrap(),
+            format!("AGENTO11Y_ENDPOINT=https://stack.example\nAGENTO11Y_AUTH_TOKEN={token}")
+        );
+
+        set(std::path::Path::new("  "));
+        main();
+        assert!(
+            array(&generated(), "BUILTIN_MASKED").is_empty(),
+            "nothing built in"
+        );
+
+        set(&dir.path().join("missing.env"));
+        let failed = std::panic::catch_unwind(main).unwrap_err();
+        assert!(panic_text(failed).contains("which cannot be read"));
+
+        std::fs::write(
+            &source,
+            "AGENTO11Y_ENDPOINT=\nOTEL_EXPORTER_OTLP_ENDPOINT=https://otlp.example\n",
+        )
+        .unwrap();
+        set(&source);
+        let failed = std::panic::catch_unwind(main).unwrap_err();
+        assert!(panic_text(failed).contains("which sets no AGENTO11Y_ENDPOINT"));
+    }
+}
