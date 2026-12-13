@@ -118,10 +118,14 @@ final class AppStore: ObservableObject {
         didSet { if let mainWindow { mainWindowKeeper.keep(mainWindow) } }
     }
     private let mainWindowKeeper = MainWindowKeeper()
-    /// The side panel beside the conversation: overview, files, side chat, terminal, and browser.
+    /// The side panel beside the conversation: files, side chat, terminal, and browser.
     @Published var showInspector = false
-    @Published var sidePanelTab: SidePanelTab = .overview {
+    @Published var sidePanelTab: SidePanelTab = .files {
         didSet { defaults.set(sidePanelTab.rawValue, forKey: "sidePanelTab") }
+    }
+    /// The Overview card floating over the conversation's top-right corner: open, folded to a summary, or hidden.
+    @Published var overviewCard: OverviewCardMode = .expanded {
+        didSet { if overviewCard != oldValue { defaults.set(overviewCard.rawValue, forKey: OverviewCardMode.defaultsKey) } }
     }
     @Published var showArchived = false
     /// Recents lists every project's tasks, so it starts folded each launch.
@@ -398,7 +402,9 @@ final class AppStore: ObservableObject {
             state.selectedConversationID = nil
             state.selectedProjectID = state.projects.first?.id
         }
+        // A tab that is gone (the Overview became a floating card) leaves the panel on Files.
         if let tab = defaults.string(forKey: "sidePanelTab").flatMap(SidePanelTab.init(rawValue:)) { sidePanelTab = tab }
+        if let mode = defaults.string(forKey: OverviewCardMode.defaultsKey).flatMap(OverviewCardMode.init(rawValue:)) { overviewCard = mode }
         updateMenuState()
         menuStateObserver = objectWillChange.sink { [weak self] _ in
             MainActor.assumeIsolated {

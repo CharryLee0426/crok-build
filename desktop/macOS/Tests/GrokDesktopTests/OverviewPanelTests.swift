@@ -4,18 +4,24 @@ import XCTest
 @MainActor
 final class OverviewPanelTests: XCTestCase {
     private var directory: URL!
+    private var defaultsName: String!
+    /// Its own, so a side panel tab another test left in the standard defaults does not open here.
+    private var defaults: UserDefaults!
 
     override func setUpWithError() throws {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent("grok-overview-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defaultsName = "GrokDesktopTests.OverviewPanel.\(UUID().uuidString)"
+        defaults = UserDefaults(suiteName: defaultsName)
     }
 
     override func tearDownWithError() throws {
+        if let defaultsName { defaults?.removePersistentDomain(forName: defaultsName) }
         if let directory { try? FileManager.default.removeItem(at: directory) }
     }
 
     private func makeStore() -> (AppStore, Project) {
-        let store = AppStore(stateFile: directory.appendingPathComponent("state-\(UUID().uuidString).json"), binaryPath: "/usr/bin/false")
+        let store = AppStore(stateFile: directory.appendingPathComponent("state-\(UUID().uuidString).json"), defaults: defaults, binaryPath: "/usr/bin/false")
         let project = Project(path: directory.path)
         store.state = DesktopState(projects: [project], selectedProjectID: project.id)
         return (store, project)
@@ -144,10 +150,11 @@ final class OverviewPanelTests: XCTestCase {
         XCTAssertEqual(OverviewPanelModel.orderedSubagents(agents).map(\.id), ["run-1", "init-1", "done-1", "fail-1"])
     }
 
-    func testOverviewActionsOpenExpectedTabsAndPanels() {
+    func testOverviewActionsOpenReviewUsageAndTheComposer() {
         let (store, _) = makeStore()
         defer { store.shutdown() }
-        XCTAssertEqual(store.sidePanelTab, .overview)
+        XCTAssertEqual(store.sidePanelTab, .files, "the side panel no longer has an Overview tab")
+        XCTAssertFalse(store.showInspector)
 
         let overview = store.features.overview
         overview.openReview()
@@ -155,18 +162,9 @@ final class OverviewPanelTests: XCTestCase {
         XCTAssertEqual(store.sidePanelTab, .files)
         XCTAssertEqual(store.features.files.scope, .changes)
 
-        overview.openFiles()
-        XCTAssertEqual(store.sidePanelTab, .files)
-        XCTAssertEqual(store.features.files.scope, .all)
-
-        overview.openSideChat()
-        XCTAssertEqual(store.sidePanelTab, .sideChat)
-
-        overview.openBrowser()
-        XCTAssertEqual(store.sidePanelTab, .browser)
-
-        overview.openPlugins()
-        XCTAssertEqual(store.featurePanel, .plugins)
+        overview.openUsage()
+        XCTAssertEqual(store.sheet, .usage(.usage))
+        XCTAssertEqual(store.features.account.usageTab, .usage)
 
         let pr = PullRequestInfo(
             number: 38,

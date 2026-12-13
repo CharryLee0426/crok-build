@@ -36,6 +36,7 @@ enum KeyboardShortcutCatalog {
         Group(title: "Task", symbol: "bubble.left.and.text.bubble.right", entries: [
             Entry(action: "Plan mode", keys: ["⌥", "⌘", "P"]),
             Entry(action: "Stop the running turn", keys: ["⌘", "."]),
+            Entry(action: "Show or hide the overview", keys: ["⌥", "⌘", "O"]),
             Entry(action: "Files, side chat, terminal, and browser", keys: ["⌘", "J"]),
             Entry(action: "Terminal", keys: ["⌃", "`"]),
             Entry(action: "Browser", keys: ["⌥", "⌘", "B"]),
