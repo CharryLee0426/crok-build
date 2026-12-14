@@ -1740,4 +1740,143 @@ mod tests {
             ["U new Some(Running) -", "U new Some(Idle) -"]
         );
     }
+
+    /// Relay answers become plain JSON or the relay's `{code, message}`; a dropped connection is a transport
+    /// failure (retried), never a function error.
+    #[test]
+    fn call_results_keep_the_relays_code_and_message() {
+        assert_eq!(
+            call_result(value(json!({"a": 1.0}))).unwrap(),
+            json!({"a": 1.0})
+        );
+        let error = call_result(refusal("OFFLINE")).unwrap_err();
+        assert_eq!(error.code(), Some("OFFLINE"));
+        assert_eq!(error.to_string(), "No.");
+        let error = call_result(server_error()).unwrap_err();
+        assert!(matches!(error, ApiError::Function { code: None, .. }));
+        assert_eq!(error.to_string(), "Server Error");
+        let error = call_result(Err(anyhow::anyhow!("socket closed"))).unwrap_err();
+        assert!(matches!(error, ApiError::Transport(_)));
+        assert_eq!(error.to_string(), "socket closed");
+
+        // An error whose data carries no message falls back to the error's own.
+        let data = convex::Value::try_from(json!({ "code": "INVALID" })).unwrap();
+        let bare = Ok(FunctionResult::ConvexError(convex::ConvexError {
+            message: "Uncaught ConvexError".into(),
+            data,
+        }));
+        let error = call_result(bare).unwrap_err();
+        assert_eq!(error.code(), Some("INVALID"));
+        assert_eq!(error.to_string(), "Uncaught ConvexError");
+    }
+
+    #[test]
+    fn error_codes_and_descriptions() {
+        let Ok(refused) = refusal("REVOKED") else {
+            unreachable!()
+        };
+        assert_eq!(error_code(&refused).as_deref(), Some("REVOKED"));
+        assert_eq!(describe(&refused), "No.");
+        let Ok(failed) = server_error() else {
+            unreachable!()
+        };
+        assert_eq!(error_code(&failed), None);
+        assert_eq!(describe(&failed), "Server Error");
+        let Ok(fine) = value(json!(1.0)) else {
+            unreachable!()
+        };
+        assert_eq!(error_code(&fine), None);
+        assert_eq!(describe(&fine), "");
+    }
+
+    #[test]
+    fn catalog_uploads_are_done_refused_or_failed() {
+        assert_eq!(catalog_outcome(&value(json!(null))), CatalogOutcome::Done);
+        assert_eq!(
+            catalog_outcome(&refusal("EXPIRED")),
+            CatalogOutcome::Refused
+        );
+        assert_eq!(catalog_outcome(&server_error()), CatalogOutcome::Refused);
+        assert_eq!(
+            catalog_outcome(&Err(anyhow::anyhow!("closed"))),
+            CatalogOutcome::Failed
+        );
+    }
+
+    /// A relay that does not take attachments gets the items without them rather than refusing the whole write.
+    #[test]
+    fn attachments_are_left_out_for_an_older_relay() {
+        let mut with = event("k", "look");
+        with.attachments = Some(vec![crate::types::Attachment {
+            storage_id: Some("st".into()),
+            thumb_id: None,
+            name: "a.png".into(),
+            mime_type: "image/png".into(),
+            size: 1.0,
+            kind: crate::types::AttachmentKind::Image,
+            width: None,
+            height: None,
+            url: None,
+            thumb_url: None,
+        }]);
+        let stripped = without_attachments(vec![with.clone(), event("j", "plain")]);
+        assert!(stripped.iter().all(|event| event.attachments.is_none()));
+        assert_eq!(stripped[0].text, "look");
+        assert_eq!(stripped.len(), 2);
+    }
+
+    #[test]
+    fn merged_events_keep_their_first_place_and_take_their_latest_state() {
+        let mut events = vec![event("a", "1"), event("b", "1")];
+        merge_events(
+            &mut events,
+            vec![event("c", "1"), event("a", "2"), event("c", "2")],
+        );
+        let shape: Vec<String> = events
+            .iter()
+            .map(|e| format!("{}={}", e.key, e.text))
+            .collect();
+        assert_eq!(shape, ["a=2", "b=1", "c=2"]);
+    }
+
+    #[test]
+    fn arguments_must_be_an_object() {
+        assert!(to_args(json!([1, 2])).is_empty());
+        assert!(to_args(json!("x")).is_empty());
+        assert!(to_args_with_nulls(json!(null)).is_empty());
+        // Nested nulls in arrays of objects are dropped too.
+        let args = to_args(json!({"list": [{"a": null, "b": true}]}));
+        assert_eq!(
+            args.get("list").unwrap().clone().export(),
+            json!([{"b": true}])
+        );
+    }
+
+    #[test]
+    fn a_backlog_of_one_or_of_unregistered_sessions_is_left_alone() {
+        use crate::types::SessionStatus::Idle;
+        let mut one: VecDeque<ToRelay> = VecDeque::from(vec![upsert("s", Some(Idle), None)]);
+        fold_backlog(&mut one, &registered(&["s"]));
+        assert_eq!(shape(&one), ["U s Some(Idle) -"]);
+
+        let mut pushes: VecDeque<ToRelay> = VecDeque::from(vec![
+            push("new", vec![event("a", "1")]),
+            push("new", vec![event("a", "2")]),
+        ]);
+        fold_backlog(&mut pushes, &registered(&["other"]));
+        assert_eq!(shape(&pushes), ["P new a=1", "P new a=2"]);
+    }
+
+    /// A cached token serves only while it is good for longer than the margin asked for.
+    #[tokio::test]
+    async fn a_cached_token_is_used_until_near_its_end() {
+        let (tokens, calls) = tokens(vec![Ok(access("fresh", 60.0 * 60.0 * 1000.0))]);
+        assert_eq!(tokens.cached(0.0), None);
+        assert_eq!(tokens.get(false, &[]).await.unwrap(), "fresh");
+        assert_eq!(tokens.cached(REFRESH_MARGIN_MS).as_deref(), Some("fresh"));
+        // Not forced and still good: no second refresh.
+        assert_eq!(tokens.get(false, &[]).await.unwrap(), "fresh");
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(tokens.cached(2.0 * 60.0 * 60.0 * 1000.0), None);
+    }
 }

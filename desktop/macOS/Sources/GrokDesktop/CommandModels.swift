@@ -156,7 +156,7 @@ struct GoalState {
     }
 }
 
-struct SubagentState: Identifiable {
+struct SubagentState: Identifiable, Equatable {
     var id: String
     var title: String = "Subagent"
     var agentType: String = ""

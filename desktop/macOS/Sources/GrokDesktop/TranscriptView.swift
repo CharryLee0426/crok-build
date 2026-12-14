@@ -58,13 +58,15 @@ struct TranscriptView: View {
             compact: compactConversation,
             status: run.isRunning ? (run.approvals.isEmpty && run.questions.isEmpty ? run.phase + "…" : "Waiting for your response") : nil,
             language: L10n.resolvedCode)
+        // The find bar and the Overview card over the list; its rows keep clear of both.
+        let cover = OverviewCardHost.transcriptCover(mode: OverviewCardHost.mode(for: store), findBar: tools.findPresented ? findBarHeight : nil)
         // A revision number is cheap to compare; the streaming text itself can be megabytes.
         return ZStack(alignment: .top) {
             // The rows run under the window's title bar and under the find bar, as far as the
             // glass over them; the list keeps its rows clear of both when it rests at its top.
             TranscriptList(store: store, tools: tools, follow: follow, display: display,
                            revision: store.transcriptRevision(of: id), count: conversation?.messages.count ?? 0,
-                           scrollRequest: tools.scrollRequest, coveredTop: tools.findPresented ? findBarHeight : 0)
+                           scrollRequest: tools.scrollRequest, coveredTop: cover.top, coveredTrailing: cover.trailing)
                 .ignoresSafeArea(.container, edges: .top)
             if tools.findPresented {
                 TranscriptFindBar().onGeometryChange(for: CGFloat.self) { $0.size.height } action: { findBarHeight = $0 }
@@ -132,6 +134,7 @@ struct MessageView: View, Equatable {
             && a.id == b.id && a.kind == b.kind && a.status == b.status && a.toolID == b.toolID
             && same(a.text, b.text) && (a.detail == nil) == (b.detail == nil) && same(a.detail ?? "", b.detail ?? "")
             && a.attachments?.map(\.id) == b.attachments?.map(\.id) && a.remoteFrom == b.remoteFrom
+            && a.a2uiSurface == b.a2uiSurface
     }
 
     /// Streamed text only grows, so the length usually settles it without reading the text.
@@ -183,6 +186,15 @@ struct MessageView: View, Equatable {
             ToolCallView(message: message, expanded: isExpanded, onExpand: onExpand)
         case .system:
             HStack(alignment: .top, spacing: 9) { Image(systemName: "exclamationmark.circle"); Text(message.text).textSelection(.enabled) }.font(.system(size: 14)).foregroundStyle(Theme.muted).padding(13).background(Theme.sidebar).clipShape(RoundedRectangle(cornerRadius: 9))
+        case .a2ui:
+            if let surface = message.a2uiSurface {
+                A2UISurfaceCardView(
+                    surface: surface,
+                    scrollable: false,
+                    onAction: { _, _, _, _, _ in },
+                    onDismiss: nil
+                )
+            }
         }
     }
 }

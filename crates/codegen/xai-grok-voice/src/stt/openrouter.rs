@@ -266,4 +266,155 @@ mod tests {
         assert_eq!(t.language, "fr");
         assert_eq!(t.url, "https://openrouter.ai/api/v1/audio/transcriptions");
     }
+
+    /// A transcriber that posts to a local fake instead of OpenRouter: the URL is the only change,
+    /// since the real one must be https.
+    async fn against_fake(server: &wiremock::MockServer) -> OpenRouterTranscriber {
+        let config = VoiceConfig {
+            model: "openai/whisper-1".into(),
+            language: "fr".into(),
+            sample_rate: 8_000,
+            user_agent: "crok-test/1.0".into(),
+            ..VoiceConfig::default()
+        };
+        let mut transcriber = OpenRouterTranscriber::new(&config).unwrap();
+        transcriber.url = format!("{}/audio/transcriptions", server.uri());
+        transcriber
+    }
+
+    /// One utterance is posted with the key, title and user agent, as base64 WAV at the
+    /// configured rate, and the trimmed text comes back.
+    #[tokio::test]
+    async fn transcribe_posts_wav_and_returns_trimmed_text() {
+        use base64::Engine as _;
+        use wiremock::matchers::{header, method, path};
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(method("POST"))
+            .and(path("/audio/transcriptions"))
+            .and(header("authorization", "Bearer sk-or-test"))
+            .and(header("x-title", "Crok Build"))
+            .and(header("user-agent", "crok-test/1.0"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200)
+                    .set_body_string(r#"{"text":"  guten tag \n"}"#),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        let transcriber = against_fake(&server).await;
+        let pcm = [0x10u8, 0x00, 0x20, 0x00];
+        let text = transcriber.transcribe("sk-or-test", &pcm).await.unwrap();
+        assert_eq!(text, "guten tag");
+
+        let requests = server.received_requests().await.unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&requests[0].body).unwrap();
+        assert_eq!(body["model"], "openai/whisper-1");
+        assert_eq!(body["language"], "fr");
+        assert_eq!(body["input_audio"]["format"], "wav");
+        let wav = base64::engine::general_purpose::STANDARD
+            .decode(body["input_audio"]["data"].as_str().unwrap())
+            .unwrap();
+        assert_eq!(wav, pcm16_wav(&pcm, 8_000));
+        assert_eq!(u32::from_le_bytes(wav[24..28].try_into().unwrap()), 8_000);
+    }
+
+    /// Refusals from the service are explained without echoing the key back.
+    #[tokio::test]
+    async fn refusals_are_explained_without_the_key() {
+        use wiremock::matchers::method;
+        let cases = [
+            (
+                401,
+                r#"{"error":{"message":"No auth credentials found"}}"#,
+                "crok login openrouter",
+            ),
+            (
+                402,
+                r#"{"error":{"message":"Insufficient credits"}}"#,
+                "add credits",
+            ),
+            (
+                404,
+                r#"{"error":{"message":"Model openai/whisper-1 not found"}}"#,
+                "Pick a transcription model",
+            ),
+            (500, "", "OpenRouter: HTTP 500"),
+        ];
+        for (status, body, hint) in cases {
+            let server = wiremock::MockServer::start().await;
+            wiremock::Mock::given(method("POST"))
+                .respond_with(wiremock::ResponseTemplate::new(status).set_body_string(body))
+                .mount(&server)
+                .await;
+            let error = against_fake(&server)
+                .await
+                .transcribe("sk-or-secret", &[0, 0])
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains(hint), "{status}: {error}");
+            assert!(!error.contains("sk-or-secret"), "{status}: {error}");
+        }
+    }
+
+    /// A success reply that is not the expected JSON is a parse error, and an unreachable service
+    /// a request failure.
+    #[tokio::test]
+    async fn garbled_replies_and_unreachable_services_fail() {
+        use wiremock::matchers::method;
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(method("POST"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_string("<html>"))
+            .mount(&server)
+            .await;
+        let error = against_fake(&server)
+            .await
+            .transcribe("k", &[0, 0])
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("OpenRouter response parse error"), "{error}");
+
+        let mut unreachable = against_fake(&server).await;
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        unreachable.url = format!(
+            "http://{}/audio/transcriptions",
+            closed.local_addr().unwrap()
+        );
+        drop(closed);
+        let error = unreachable
+            .transcribe("k", &[0, 0])
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("OpenRouter request failed"), "{error}");
+    }
+
+    /// A missing `text` field is an empty transcript, not an error.
+    #[test]
+    fn a_reply_without_text_is_an_empty_transcript() {
+        assert_eq!(parse_response(200, "{}", "m").unwrap(), "");
+        let err = parse_response(400, r#"{"error":{"message":"  "}}"#, "m")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("HTTP 400"),
+            "a blank message falls back to the status: {err}"
+        );
+    }
+
+    /// The API base must be https; the scheme is read case-blind and trailing slashes dropped.
+    #[test]
+    fn the_api_base_must_be_https() {
+        let with_base = |base: &str| VoiceConfig {
+            openrouter_api_base: base.into(),
+            ..VoiceConfig::default()
+        };
+        assert!(OpenRouterTranscriber::new(&with_base("http://openrouter.ai/api/v1")).is_err());
+        assert!(OpenRouterTranscriber::new(&with_base("HTTP://openrouter.ai/api/v1")).is_err());
+        let t = OpenRouterTranscriber::new(&with_base("HTTPS://proxy.example/api/v1//")).unwrap();
+        assert_eq!(t.url, "https://proxy.example/api/v1/audio/transcriptions");
+        let bare = OpenRouterTranscriber::new(&with_base("proxy.example/v1")).unwrap();
+        assert_eq!(bare.url, "https://proxy.example/v1/audio/transcriptions");
+    }
 }

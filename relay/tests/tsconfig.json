@@ -1,0 +1,10 @@
+{
+  /* Type-checks the offline suites and the Playwright specs (`npm run typecheck:tests`); the app's tsconfig leaves them out. */
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "incremental": false,
+    "types": ["node", "vitest/importMeta"]
+  },
+  "include": ["../next-env.d.ts", "./**/*.ts", "./**/*.tsx", "../playwright.config.ts", "../vitest.config.mts"],
+  "exclude": []
+}

@@ -298,8 +298,11 @@ def longest_identical_run(parsed: dict) -> int:
 
 
 def without_secrets(env: dict) -> dict:
-    """`env` without the variables whose names say they hold a secret."""
-    return {name: value for name, value in env.items() if not SECRET_NAME.search(name)}
+    """`env` without the variables whose names say they hold a secret. Git config given in the
+    environment goes as a whole: its GIT_CONFIG_KEY_<n> match, and a GIT_CONFIG_COUNT left without
+    them stops every git command (its values can hold a credential too)."""
+    return {name: value for name, value in env.items()
+            if not SECRET_NAME.search(name) and not re.fullmatch(r"GIT_CONFIG_(COUNT|VALUE_\d+)", name)}
 
 
 def check_trial(case: dict, trial_dir: pathlib.Path, snapshot: dict, parsed: dict) -> list[dict]:

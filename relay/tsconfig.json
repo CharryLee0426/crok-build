@@ -19,5 +19,5 @@
     "paths": { "@/*": ["./*"] }
   },
   "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts", ".next/dev/types/**/*.ts", "**/*.mts"],
-  "exclude": ["node_modules", "convex", "scripts"]
+  "exclude": ["node_modules", "convex", "scripts", "tests", "playwright.config.ts", "vitest.config.mts"]
 }

@@ -113,3 +113,7 @@ pub(super) async fn lock(home: &Path, provider: ModelProvider) -> anyhow::Result
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
+
+#[cfg(test)]
+#[path = "storage_tests.rs"]
+mod tests;

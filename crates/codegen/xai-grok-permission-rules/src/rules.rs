@@ -32,6 +32,18 @@ impl FromStr for DefaultPermissionMode {
 }
 
 impl DefaultPermissionMode {
+    /// The settings / `--permission-mode` spelling; inverse of [`FromStr`].
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::AcceptEdits => "acceptEdits",
+            Self::Plan => "plan",
+            Self::Auto => "auto",
+            Self::DontAsk => "dontAsk",
+            Self::BypassPermissions => "bypassPermissions",
+        }
+    }
+
     pub fn effects(self) -> DefaultModeEffects {
         match self {
             Self::AcceptEdits => DefaultModeEffects {

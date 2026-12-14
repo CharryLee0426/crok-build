@@ -308,4 +308,116 @@ mod tests {
         assert_eq!(load_in(dir.path(), "dev").unwrap(), None);
         assert_eq!(load_in(dir.path(), "prod").unwrap(), Some(mine));
     }
+
+    /// The file's shape is camelCase JSON that Crok Desktop and older releases read too.
+    #[test]
+    fn the_file_is_camel_case_json() {
+        let value = serde_json::to_value(sample()).unwrap();
+        assert_eq!(
+            value,
+            serde_json::json!({
+                "server": "https://x.convex.cloud",
+                "deviceId": "d1",
+                "refreshToken": "crr_secret",
+                "deviceName": "Mac",
+                "account": {"name": "Ada", "email": "ada@example.com", "imageUrl": null},
+                "linkedAt": 1,
+            })
+        );
+    }
+
+    /// A file written before accounts were saved, or by a newer crok with more fields, still loads.
+    #[test]
+    fn older_and_newer_files_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("credentials.json");
+        std::fs::write(
+            &path,
+            r#"{"server":"https://x.convex.cloud","deviceId":"d","refreshToken":"t","deviceName":"Mac","linkedAt":5,"futureField":true}"#,
+        )
+        .unwrap();
+        let loaded = load_from(&path).unwrap().unwrap();
+        assert_eq!(loaded.account, Account::default());
+        assert_eq!(loaded.linked_at, 5);
+    }
+
+    #[test]
+    fn a_damaged_file_is_an_error_naming_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("credentials.json");
+        std::fs::write(&path, b"{\"server\": ").unwrap();
+        let error = load_from(&path).unwrap_err();
+        assert!(error.to_string().contains("is not valid"), "{error}");
+        assert!(error.to_string().contains("credentials.json"), "{error}");
+        // A folder where the file should be is an error too, not "signed out".
+        let folder = dir.path().join("folder.json");
+        std::fs::create_dir(&folder).unwrap();
+        assert!(load_from(&folder).is_err());
+        assert!(remove_at(&folder).is_err());
+    }
+
+    /// Saving again replaces the file whole, in a folder only the owner can open, and leaves no temporary file.
+    #[test]
+    fn saving_again_replaces_the_file_and_leaves_nothing_else() {
+        let dir = tempfile::tempdir().unwrap();
+        let remote = dir.path().join("remote");
+        let path = remote.join("credentials.json");
+        save_to(&path, &sample()).unwrap();
+        let mut again = sample();
+        again.device_id = "d2".into();
+        again.account = Account::default();
+        save_to(&path, &again).unwrap();
+        assert_eq!(load_from(&path).unwrap(), Some(again));
+        let names: Vec<_> = std::fs::read_dir(&remote)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(names, [std::ffi::OsString::from("credentials.json")]);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&remote).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700);
+        }
+    }
+
+    /// A link planted where the temporary file goes is not followed: the token is never written through it.
+    #[cfg(unix)]
+    #[test]
+    fn a_planted_link_is_not_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        let remote = dir.path().join("remote");
+        std::fs::create_dir(&remote).unwrap();
+        let elsewhere = dir.path().join("elsewhere");
+        std::fs::write(&elsewhere, b"untouched").unwrap();
+        let tmp = remote.join(format!(".credentials.{}.tmp", std::process::id()));
+        std::os::unix::fs::symlink(&elsewhere, &tmp).unwrap();
+        let path = remote.join("credentials.json");
+        assert!(save_to(&path, &sample()).is_err());
+        assert_eq!(std::fs::read(&elsewhere).unwrap(), b"untouched");
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn nothing_saved_is_no_sign_in() {
+        let dir = tempfile::tempdir().unwrap();
+        for env in ["prod", "dev", "custom"] {
+            assert_eq!(load_in(dir.path(), env).unwrap(), None);
+        }
+        assert_eq!(load_in(&dir.path().join("missing"), "prod").unwrap(), None);
+    }
+
+    #[test]
+    fn an_account_is_shown_with_what_is_known() {
+        let name_only = Account {
+            name: Some("Ada".into()),
+            ..Account::default()
+        };
+        assert_eq!(name_only.display(), "Ada");
+        let email_only = Account {
+            email: Some("ada@example.com".into()),
+            ..Account::default()
+        };
+        assert_eq!(email_only.display(), "ada@example.com");
+    }
 }

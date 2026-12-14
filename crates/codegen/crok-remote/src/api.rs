@@ -270,4 +270,101 @@ mod tests {
         assert_eq!(plain.code(), None);
         assert_eq!(plain.to_string(), "Server Error");
     }
+
+    #[test]
+    fn a_success_without_a_value_is_null() {
+        assert_eq!(
+            parse_response(&json!({"status": "success"})).unwrap(),
+            Value::Null
+        );
+    }
+
+    /// The relay's own message wins over Convex's wrapper text; with neither, a generic one is given.
+    #[test]
+    fn error_messages_fall_back_in_order() {
+        let coded = parse_response(&json!({
+            "status": "error",
+            "errorMessage": "Uncaught ConvexError: {\"code\":\"OFFLINE\"}",
+            "errorData": {"code": "OFFLINE"}
+        }))
+        .unwrap_err();
+        assert_eq!(coded.code(), Some("OFFLINE"));
+        assert!(!coded.is_revoked());
+        assert_eq!(
+            coded.to_string(),
+            "Uncaught ConvexError: {\"code\":\"OFFLINE\"}"
+        );
+
+        let bare = parse_response(&json!({"status": "error"})).unwrap_err();
+        assert_eq!(bare.to_string(), "the relay returned an error");
+        assert!(matches!(bare, ApiError::Function { code: None, .. }));
+
+        // A code that is not a string is no code.
+        let odd =
+            parse_response(&json!({"status": "error", "errorData": {"code": 7, "message": "m"}}))
+                .unwrap_err();
+        assert_eq!(odd.code(), None);
+        assert_eq!(odd.to_string(), "m");
+    }
+
+    /// Anything that is not a Convex answer is a transport failure, not a function error: it is retried, and
+    /// never read as a sign-out.
+    #[test]
+    fn other_bodies_are_transport_failures() {
+        for body in [
+            json!({"status": "pending"}),
+            json!({"value": 1}),
+            json!("Server Error"),
+            json!(null),
+        ] {
+            let error = parse_response(&body).unwrap_err();
+            assert!(matches!(error, ApiError::Transport(_)), "{body}");
+            assert_eq!(error.code(), None);
+            assert!(!error.is_revoked());
+            assert!(
+                error.to_string().starts_with("unexpected relay response"),
+                "{error}"
+            );
+        }
+        let transport = ApiError::Transport("cannot reach the relay".into());
+        assert_eq!(transport.to_string(), "cannot reach the relay");
+    }
+
+    #[test]
+    fn the_server_address_is_normalized() {
+        let api = Api::new(" https://x.convex.cloud/ ").unwrap();
+        assert_eq!(api.server(), "https://x.convex.cloud");
+    }
+
+    /// The relay's answers, as `relay/convex/deviceAuth.ts` shapes them.
+    #[test]
+    fn sign_in_shapes_parse() {
+        let start: LoginStart = serde_json::from_value(json!({
+            "deviceCode": "dc", "userCode": "BCDF-GHJK",
+            "verificationUrl": "https://crok.example/link",
+            "verificationUrlComplete": "https://crok.example/link?code=BCDF-GHJK",
+            "expiresAt": 1.7e12, "interval": 5
+        }))
+        .unwrap();
+        assert_eq!(start.user_code, "BCDF-GHJK");
+        assert_eq!(start.interval, 5.0);
+        // A relay without a web address gives no URLs.
+        let bare: LoginStart = serde_json::from_value(json!({
+            "deviceCode": "dc", "userCode": "U", "verificationUrl": null,
+            "expiresAt": 1.0, "interval": 1.0
+        }))
+        .unwrap();
+        assert_eq!(bare.verification_url, None);
+        assert_eq!(bare.verification_url_complete, None);
+
+        let token: AccessToken = serde_json::from_value(json!({
+            "deviceId": "d", "accessToken": "jwt", "accessTokenExpiresAt": 2.0
+        }))
+        .unwrap();
+        assert_eq!(token.access_token, "jwt");
+
+        let poll: PollBody = serde_json::from_value(json!({"status": "pending"})).unwrap();
+        assert_eq!(poll.status, "pending");
+        assert!(poll.device_id.is_none() && poll.user.is_none());
+    }
 }

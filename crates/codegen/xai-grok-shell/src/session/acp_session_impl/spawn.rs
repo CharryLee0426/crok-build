@@ -324,6 +324,7 @@ pub(crate) async fn spawn_session_actor(
     hook_registry_override: Option<std::sync::Arc<xai_grok_hooks::discovery::HookRegistry>>,
     workspace_ops: xai_grok_workspace::WorkspaceOps,
     cli_permission_rules: Vec<xai_grok_workspace::permission::types::PermissionRule>,
+    cli_permission_mode: Option<xai_grok_workspace::permission::rules::DefaultPermissionMode>,
     todo_gate: bool,
     remote_settings: Option<crate::util::config::RemoteSettings>,
     laziness_debug_log: Option<std::path::PathBuf>,
@@ -389,6 +390,7 @@ pub(crate) async fn spawn_session_actor(
                     tool_context.cwd.as_path(),
                     project_trusted,
                     yolo_lock.as_ref(),
+                    cli_permission_mode,
                 )
                 .instrument(tracing::info_span!("spawn.permission_config_load"))
                 .await;
@@ -2682,6 +2684,7 @@ pub(crate) async fn spawn_session_on_thread(
     hook_registry_override: Option<std::sync::Arc<xai_grok_hooks::discovery::HookRegistry>>,
     workspace_ops: xai_grok_workspace::WorkspaceOps,
     cli_permission_rules: Vec<xai_grok_workspace::permission::types::PermissionRule>,
+    cli_permission_mode: Option<xai_grok_workspace::permission::rules::DefaultPermissionMode>,
     todo_gate: bool,
     remote_settings: Option<crate::util::config::RemoteSettings>,
     laziness_debug_log: Option<std::path::PathBuf>,
@@ -2896,6 +2899,7 @@ pub(crate) async fn spawn_session_on_thread(
                     hook_registry_override,
                     workspace_ops,
                     cli_permission_rules,
+                    cli_permission_mode,
                     todo_gate,
                     remote_settings,
                     laziness_debug_log,

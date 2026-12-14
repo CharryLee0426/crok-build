@@ -412,6 +412,8 @@ fn grok_build_plan_toolset() -> ToolServerConfig {
             (&use_tool::UseTool).into(),
             (&grok_build::UpdateGoalTool).into(),
             (&grok_build::WorkflowTool).into(),
+            (&grok_build::A2aTeamTool).into(),
+            (&grok_build::RenderA2uiTool).into(),
             // Plan mode tools
             (&grok_build::EnterPlanModeTool).into(),
             (&grok_build::ExitPlanModeTool).into(),
@@ -445,6 +447,8 @@ fn orchestrator_toolset() -> ToolServerConfig {
             (&grok_build::AskUserQuestionTool).into(),
             (&grok_build::UpdateGoalTool).into(),
             (&grok_build::WorkflowTool).into(),
+            (&grok_build::A2aTeamTool).into(),
+            (&grok_build::RenderA2uiTool).into(),
             // Scheduling and monitoring
             (&grok_build::SchedulerCreateTool).into(),
             (&grok_build::SchedulerDeleteTool).into(),
@@ -490,6 +494,8 @@ fn grok_build_plan_no_subagents_toolset() -> ToolServerConfig {
             (&use_tool::UseTool).into(),
             (&grok_build::UpdateGoalTool).into(),
             (&grok_build::WorkflowTool).into(),
+            (&grok_build::A2aTeamTool).into(),
+            (&grok_build::RenderA2uiTool).into(),
             // Plan mode tools
             (&grok_build::EnterPlanModeTool).into(),
             (&grok_build::ExitPlanModeTool).into(),
@@ -520,6 +526,8 @@ fn grok_build_ask_user_toolset() -> ToolServerConfig {
             (&use_tool::UseTool).into(),
             (&grok_build::UpdateGoalTool).into(),
             (&grok_build::WorkflowTool).into(),
+            (&grok_build::A2aTeamTool).into(),
+            (&grok_build::RenderA2uiTool).into(),
             (&grok_build::AskUserQuestionTool).into(),
         ],
         behavior_preset: None,
@@ -947,6 +955,19 @@ impl PermissionMode {
 }
 const _: () =
     assert!(PermissionMode::VALID_VALUES.len() == <PermissionMode as strum::EnumCount>::COUNT);
+/// The settings `defaultMode` a `--permission-mode` value means, for session permission resolution.
+impl From<&PermissionMode> for xai_grok_permission_rules::rules::DefaultPermissionMode {
+    fn from(mode: &PermissionMode) -> Self {
+        match mode {
+            PermissionMode::Default => Self::Default,
+            PermissionMode::AcceptEdits => Self::AcceptEdits,
+            PermissionMode::Auto => Self::Auto,
+            PermissionMode::DontAsk => Self::DontAsk,
+            PermissionMode::BypassPermissions => Self::BypassPermissions,
+            PermissionMode::Plan => Self::Plan,
+        }
+    }
+}
 #[derive(
     Debug,
     Clone,
@@ -1613,6 +1634,24 @@ impl AgentDefinition {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Every `--permission-mode` spelling maps to the settings `defaultMode` of the same spelling, so the CLI flag and a settings file mean the same mode.
+    #[test]
+    fn permission_mode_maps_to_same_spelled_default_mode() {
+        use std::str::FromStr;
+        use xai_grok_permission_rules::rules::DefaultPermissionMode;
+        for spelling in PermissionMode::VALID_VALUES {
+            let mode: PermissionMode =
+                serde_json::from_value(serde_json::Value::String((*spelling).to_string()))
+                    .unwrap_or_else(|e| panic!("{spelling}: {e}"));
+            let mapped = DefaultPermissionMode::from(&mode);
+            assert_eq!(
+                Ok(mapped),
+                DefaultPermissionMode::from_str(spelling),
+                "{spelling}"
+            );
+            assert_eq!(mapped.as_str(), *spelling);
+        }
+    }
     /// Pins the `spawn_subagent` rename to the shared predicate.
     #[test]
     fn task_tool_rename_matches_task_tool_id_predicate() {
@@ -2666,6 +2705,31 @@ description: Test default tool config
                      (template: {tpl:?}, audience: {audience:?})"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn default_and_primary_toolsets_include_render_a2ui_zero_config() {
+        let render_id = format!(
+            "{}:{}",
+            xai_grok_tools::types::tool::ToolNamespace::GrokBuild,
+            grok_build::RENDER_A2UI_TOOL_NAME,
+        );
+        for (name, toolset) in [
+            ("grok-build-plan", grok_build_plan_toolset()),
+            (
+                "grok-build-plan-no-subagents",
+                grok_build_plan_no_subagents_toolset(),
+            ),
+            ("grok-build-ask-user", grok_build_ask_user_toolset()),
+            ("grok-build", default_grok_build_toolset()),
+            ("grok-build-concise", grok_build_concise_toolset()),
+            ("grok-build-orchestrator", orchestrator_toolset()),
+        ] {
+            assert!(
+                toolset.tools.iter().any(|tc| tc.id == render_id),
+                "toolset '{name}' must include {render_id} without user configuration"
+            );
         }
     }
 }

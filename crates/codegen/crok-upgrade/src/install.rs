@@ -13,13 +13,16 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 
 /// The new `crok`, extracted beside the binary it replaces and run once. Dropping it removes it.
+///
+/// Only the path is kept: the handle the extraction wrote through is closed before the probe
+/// runs, since Linux refuses to execute a file that is still open for writing (`ETXTBSY`).
 pub struct StagedBinary {
-    file: tempfile::NamedTempFile,
+    file: tempfile::TempPath,
 }
 
 impl StagedBinary {
     pub fn path(&self) -> &Path {
-        self.file.path()
+        &self.file
     }
 
     /// Renames the new binary over `target`.
@@ -61,14 +64,16 @@ pub fn stage_binary(archive: &Path, target: &Path) -> Result<StagedBinary> {
         staged = Some(temp);
         break;
     }
-    let staged = staged.context("the archive holds no crok executable")?;
+    let staged = staged
+        .context("the archive holds no crok executable")?
+        .into_temp_path();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(staged.path(), std::fs::Permissions::from_mode(0o755))?;
+        std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755))?;
     }
-    clear_quarantine(staged.path());
-    let probe = Command::new(staged.path())
+    clear_quarantine(&staged);
+    let probe = Command::new(&staged)
         .arg("--version")
         .env("CROK_DISABLE_AUTOUPDATER", "1")
         .output()
@@ -700,5 +705,242 @@ mod tests {
         assert!(!replaced.exists(), "a replaced bundle left behind goes");
         assert!(replacing.exists());
         assert!(kept_copy.exists());
+    }
+
+    /// A gzipped tarball at `path` holding `files` (name, contents, mode) and the folders in `folders`.
+    fn tarball(path: &Path, folders: &[&str], files: &[(&str, &[u8], u32)]) {
+        let file = std::fs::File::create(path).unwrap();
+        let encoder = flate2::write::GzEncoder::new(file, flate2::Compression::fast());
+        let mut builder = tar::Builder::new(encoder);
+        for folder in folders {
+            let mut header = tar::Header::new_gnu();
+            header.set_entry_type(tar::EntryType::Directory);
+            header.set_size(0);
+            header.set_mode(0o755);
+            header.set_cksum();
+            builder
+                .append_data(&mut header, folder, std::io::empty())
+                .unwrap();
+        }
+        for (name, contents, mode) in files {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(contents.len() as u64);
+            header.set_mode(*mode);
+            header.set_cksum();
+            builder.append_data(&mut header, name, *contents).unwrap();
+        }
+        builder.into_inner().unwrap().finish().unwrap();
+    }
+
+    fn staging_left_in(dir: &Path) -> Vec<String> {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with(".crok-upgrade-"))
+            .collect()
+    }
+
+    /// Release tarballs put `crok` in a versioned folder; a folder that happens to be called `crok` is not it.
+    #[test]
+    fn the_crok_file_is_found_inside_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("release.tar.gz");
+        tarball(
+            &archive,
+            &["crok", "crok-9.9.9-x86_64-unknown-linux-gnu"],
+            &[
+                (
+                    "crok-9.9.9-x86_64-unknown-linux-gnu/README.md",
+                    b"read me",
+                    0o644,
+                ),
+                (
+                    "crok-9.9.9-x86_64-unknown-linux-gnu/crok",
+                    b"#!/bin/sh\necho crok 9.9.9\n",
+                    0o644,
+                ),
+            ],
+        );
+        let target = dir.path().join("crok-installed");
+        std::fs::write(&target, b"old").unwrap();
+        let staged = stage_binary(&archive, &target).unwrap();
+        // Staged beside the target, so the install is a rename on one volume, and executable whatever the
+        // archive said.
+        assert_eq!(staged.path().parent(), target.parent());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(staged.path())
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o755);
+        }
+        assert_eq!(
+            std::fs::read(&target).unwrap(),
+            b"old",
+            "nothing replaced yet"
+        );
+        staged.install(&target).unwrap();
+        assert!(std::fs::read_to_string(&target).unwrap().contains("9.9.9"));
+        assert!(staging_left_in(dir.path()).is_empty());
+    }
+
+    /// A download that does not run here (another architecture, a broken build) is refused before anything is
+    /// replaced, with what it printed, and its staged copy is removed.
+    #[test]
+    fn a_crok_that_does_not_run_is_refused_and_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("broken.tar.gz");
+        tarball(
+            &archive,
+            &[],
+            &[(
+                "crok",
+                b"#!/bin/sh\necho exec format error >&2\nexit 3\n",
+                0o755,
+            )],
+        );
+        let target = dir.path().join("crok");
+        std::fs::write(&target, b"old").unwrap();
+        let error = stage_binary(&archive, &target).err().expect("refused");
+        let text = format!("{error:#}");
+        assert!(text.contains("does not run on this machine"), "{text}");
+        assert!(text.contains("exec format error"), "{text}");
+        assert_eq!(std::fs::read(&target).unwrap(), b"old");
+        assert!(staging_left_in(dir.path()).is_empty());
+    }
+
+    /// The probe runs `crok --version` with the auto-updater off, so the new binary does not update itself.
+    #[test]
+    fn the_probe_asks_for_the_version_with_the_updater_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("strict.tar.gz");
+        let script = b"#!/bin/sh\n[ \"$1\" = --version ] && [ \"$CROK_DISABLE_AUTOUPDATER\" = 1 ] || exit 9\necho crok 9.9.9\n";
+        tarball(&archive, &[], &[("crok", script, 0o755)]);
+        let target = dir.path().join("crok");
+        std::fs::write(&target, b"old").unwrap();
+        stage_binary(&archive, &target).unwrap();
+    }
+
+    #[test]
+    fn a_staged_binary_that_is_not_installed_is_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("release.tar.gz");
+        tarball(&archive, &[], &[("crok", b"#!/bin/sh\nexit 0\n", 0o755)]);
+        let target = dir.path().join("crok");
+        let staged = stage_binary(&archive, &target).unwrap();
+        let path = staged.path().to_path_buf();
+        assert!(path.exists());
+        drop(staged);
+        assert!(!path.exists());
+        assert!(!target.exists());
+    }
+
+    #[test]
+    fn unreadable_archives_are_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("crok");
+        let error = stage_binary(&dir.path().join("missing.tar.gz"), &target)
+            .err()
+            .expect("missing");
+        assert!(error.to_string().contains("opening"), "{error}");
+        let garbage = dir.path().join("garbage.tar.gz");
+        std::fs::write(&garbage, b"this is not gzip").unwrap();
+        let error = stage_binary(&garbage, &target).err().expect("garbage");
+        assert!(
+            format!("{error:#}").contains("reading the archive"),
+            "{error:#}"
+        );
+        let error = stage_binary(&garbage, Path::new("/"))
+            .err()
+            .expect("no parent");
+        assert!(error.to_string().contains("no parent folder"), "{error}");
+    }
+
+    #[test]
+    fn install_results_round_trip_as_the_app_reads_them() {
+        let result = InstallResult {
+            version: "9.9.9".into(),
+            previous: "1.0.0".into(),
+            installed: false,
+            message: Some("Crok Desktop is running".into()),
+        };
+        let json = serde_json::to_value(&result).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "version": "9.9.9",
+                "previous": "1.0.0",
+                "installed": false,
+                "message": "Crok Desktop is running",
+            })
+        );
+        assert_eq!(
+            serde_json::from_value::<InstallResult>(json).unwrap(),
+            result
+        );
+    }
+
+    /// The fallback when macOS refuses changes inside the bundle: the whole bundle is moved aside and the new one
+    /// put in its place; the old one is named so a later install sweeps it if it is left behind.
+    #[test]
+    fn swapping_the_whole_bundle_moves_the_old_one_aside() {
+        let dir = tempfile::tempdir().unwrap();
+        let (bundle, staged) = bundle_and_staged(dir.path());
+        let old = swap_app(&staged, &bundle).unwrap();
+        assert_eq!(
+            std::fs::read(bundle.join("Contents/MacOS/GrokDesktop")).unwrap(),
+            b"new"
+        );
+        assert_eq!(
+            std::fs::read(old.join("Contents/MacOS/GrokDesktop")).unwrap(),
+            b"old"
+        );
+        let name = old.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(name.starts_with(".Crok Desktop.app.old-"), "{name}");
+    }
+
+    #[test]
+    fn a_failed_swap_puts_the_old_bundle_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let (bundle, staged) = bundle_and_staged(dir.path());
+        std::fs::remove_dir_all(&staged.app).unwrap();
+        assert!(swap_app(&staged, &bundle).is_err());
+        assert_eq!(
+            std::fs::read(bundle.join("Contents/MacOS/GrokDesktop")).unwrap(),
+            b"old"
+        );
+    }
+
+    #[test]
+    fn a_failed_exchange_leaves_both_sides_as_they_were() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a");
+        std::fs::create_dir(&a).unwrap();
+        std::fs::write(a.join("marker"), "from a").unwrap();
+        assert!(exchange(&a, &dir.path().join("missing")).is_err());
+        assert_eq!(std::fs::read_to_string(a.join("marker")).unwrap(), "from a");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn sweeping_a_folder_that_is_not_there_does_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        sweep_stale_staging(&dir.path().join("missing"));
+    }
+
+    /// Without macOS's tools, a bundle has no readable version, is not a test build, and nothing runs from it.
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn bundle_queries_without_macos_tools() {
+        let dir = tempfile::tempdir().unwrap();
+        let (bundle, _staged) = bundle_and_staged(dir.path());
+        assert!(!is_test_build(&bundle));
+        let error = bundle_version(&bundle).unwrap_err();
+        assert!(error.to_string().contains("has no version"), "{error}");
+        assert!(running_pids(&bundle).is_empty());
+        clear_quarantine(&bundle);
     }
 }

@@ -1237,4 +1237,114 @@ mod tests {
         };
         assert!(not_reachable(&[unauthorized]).contains("Allow"));
     }
+
+    /// Key names are trimmed, spaces and dashes read as underscores, and anything that is not a
+    /// single named key (a chord, punctuation, a non-ASCII letter) is refused.
+    #[test]
+    fn key_names_are_normalized_and_chords_refused() {
+        assert_eq!(
+            key_code("  Page-Down ").as_deref(),
+            Some("KEYCODE_PAGE_DOWN")
+        );
+        assert_eq!(key_code("ESC").as_deref(), Some("KEYCODE_ESCAPE"));
+        assert_eq!(
+            key_code("app switcher").as_deref(),
+            Some("KEYCODE_APP_SWITCH")
+        );
+        assert_eq!(key_code("end").as_deref(), Some("KEYCODE_MOVE_END"));
+        assert_eq!(key_code("Z").as_deref(), Some("KEYCODE_Z"));
+        for name in ["ctrl+a", ".", "é", ""] {
+            assert_eq!(key_code(name), None, "{name:?}");
+        }
+    }
+
+    /// An alias picks the first of its packages that is installed, and an alias with none of its
+    /// packages installed falls back to matching the name inside package ids.
+    #[test]
+    fn aliases_prefer_their_first_installed_package() {
+        let installed: Vec<String> = [
+            "com.samsung.android.messaging",
+            "com.google.android.apps.messaging",
+            "com.example.maps.offline",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        assert_eq!(
+            match_package("Messages", &installed).as_deref(),
+            Some("com.google.android.apps.messaging")
+        );
+        assert_eq!(
+            match_package("Google Maps", &installed),
+            None,
+            "the alias' package is missing and no id contains `googlemaps`"
+        );
+        assert_eq!(
+            match_package("maps", &installed).as_deref(),
+            Some("com.example.maps.offline")
+        );
+        assert_eq!(match_package("!!!", &installed), None);
+    }
+
+    /// A malformed override falls back to the physical size; spaces around the `x` are allowed.
+    #[test]
+    fn screen_sizes_tolerate_odd_output() {
+        assert_eq!(
+            parse_wm_size("Override size: bogus\nPhysical size: 1080 x 2400\n"),
+            Some((1080.0, 2400.0))
+        );
+        assert_eq!(parse_wm_size("Physical size: 1080x"), None);
+    }
+
+    /// The first activity record naming a component wins; records without one are passed over.
+    #[test]
+    fn resumed_activity_skips_records_without_a_component() {
+        let out = "mResumedActivity: ActivityRecord{1 u0 t1}\n  topResumedActivity=ActivityRecord{2 u0 org.mozilla.firefox/.App t3}\n  ResumedActivity: ActivityRecord{3 u0 com.other/.Main t4}\n";
+        assert_eq!(parse_resumed(out).as_deref(), Some("org.mozilla.firefox"));
+    }
+
+    /// A PNG header with a zero dimension, a truncated header, or another first chunk gives no
+    /// size.
+    #[test]
+    fn png_sizes_need_a_whole_nonzero_header() {
+        let header = |chunk: &[u8], width: u32, height: u32| {
+            let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\r".to_vec();
+            png.extend_from_slice(chunk);
+            png.extend_from_slice(&width.to_be_bytes());
+            png.extend_from_slice(&height.to_be_bytes());
+            png
+        };
+        assert_eq!(png_size(&header(b"IHDR", 1, 1)), Some((1, 1)));
+        assert_eq!(png_size(&header(b"IHDR", 0, 10)), None);
+        assert_eq!(png_size(&header(b"IDAT", 10, 10)), None);
+        assert_eq!(png_size(&header(b"IHDR", 10, 10)[..22]), None);
+    }
+
+    /// Runs are cut exactly at the paste size, and a lone carriage return is an Enter.
+    #[test]
+    fn runs_split_exactly_at_the_paste_size() {
+        let at_limit = "a".repeat(PASTE_CHUNK);
+        assert_eq!(text_steps(&at_limit), vec![TextStep::Run(at_limit.clone())]);
+        let over = "a".repeat(PASTE_CHUNK + 1);
+        assert_eq!(
+            text_steps(&over),
+            vec![TextStep::Run(at_limit), TextStep::Run("a".into())]
+        );
+        assert_eq!(
+            text_steps("x\r"),
+            vec![TextStep::Run("x".into()), TextStep::Key("KEYCODE_ENTER")]
+        );
+    }
+
+    /// A phone that is attached but offline is told apart from none at all.
+    #[test]
+    fn an_offline_phone_is_named_as_offline() {
+        let offline = Attached {
+            id: "R5CT".into(),
+            state: "offline".into(),
+            transport: Transport::Wifi,
+        };
+        assert!(not_reachable(&[offline]).contains("offline"));
+        assert!(!not_reachable(&[]).contains("offline"));
+    }
 }

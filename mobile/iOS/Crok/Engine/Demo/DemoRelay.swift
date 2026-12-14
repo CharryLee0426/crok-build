@@ -275,6 +275,38 @@ final class DemoRelay: RelayBackend, SessionsAPI, CommandsAPI, DevicesAPI, Accou
         }
     }
 
+    func sendA2uiAction(
+        _ sessionDocId: DocID,
+        surfaceId: String,
+        name: String,
+        sourceComponentId: String,
+        contextJson: String?,
+        dataModelJson: String?,
+        clientId: String
+    ) async throws -> DocID {
+        try await mutate(.milliseconds(150)) { world in
+            let i = try world.index(of: sessionDocId)
+            var env = "staging"
+            if let raw = contextJson?.data(using: .utf8),
+               let obj = try? JSONSerialization.jsonObject(with: raw) as? [String: Any],
+               let picked = obj["env"] as? String, !picked.isEmpty {
+                env = picked
+            } else if let raw = dataModelJson?.data(using: .utf8),
+                      let obj = try? JSONSerialization.jsonObject(with: raw) as? [String: Any],
+                      let picked = obj["env"] as? String, !picked.isEmpty {
+                env = picked
+            }
+            let updatedPayload = """
+            {"version":"1.0","surfaceId":"\(surfaceId)","catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json","sendDataModel":true,"root":"root","title":"Deploy Release","components":[{"id":"root","component":"Column","children":["hdr","status"]},{"id":"hdr","component":"Text","text":"Deployment Submitted","variant":"h2"},{"id":"status","component":"Text","text":"Action `\(name)` confirmed for **\(env)**.","variant":"body"}],"dataModel":{"env":"\(env)","confirmed":true},"deleted":false}
+            """
+            if let existing = world.sessions[i].events.last(where: { $0.kind == .a2ui && $0.key == "a2ui:\(surfaceId)" }) {
+                world.updateEvent(i, id: existing.id, text: updatedPayload)
+            }
+            _ = world.pushEvent(i, kind: .assistant, text: "Confirmed `\(name)` for \(env).")
+            return world.newId("command")
+        }
+    }
+
     // MARK: FilesAPI
 
     /// An upload that takes a moment and reports its progress, as over a network; the bytes stay on the phone.

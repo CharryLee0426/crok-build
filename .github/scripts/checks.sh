@@ -70,18 +70,32 @@ no_leftovers() {
 }
 step "no build leftovers are tracked" no_leftovers
 
-# The scripts' own tests: no model, no network, no crok.
+# The scripts' own tests: no model, no network, no crok. Each runs on temp folders and local servers
+# only, and leaves the checkout, ~/.crok and ~/.grok as they were.
 export PYTHONDONTWRITEBYTECODE=1
 step "eval runner tests" python3 evals/test_run.py
+step "eval suites and smoke baseline tests" python3 evals/test_suites.py
 # Every eval case fails as given and passes with its reference fix (python3 and git only).
 step "eval cases against their reference fixes" python3 evals/run.py selftest
 step "observability stack tests" python3 observability/agento11y/test_stack.py
+step "LLM dashboard generator tests" python3 observability/grafana-llm/test_build_dashboards.py
+step "LLM usage backfill tests" python3 observability/grafana-llm/test_backfill.py
+step "release library and notes check tests" python3 release/test_release_lib.py
+step "release notes assembly tests" python3 release/notes/test_assemble.py
+step "release workflow plan and eval step tests" python3 .github/scripts/release/test_release_steps.py
+step "build cache tool tests" python3 bin/test_crok_build_cache.py
+step "crok-test and crok-import-grok tests" python3 bin/test_bin_scripts.py
+step "mock model server tests" python3 relay/scripts/test_mock_llm.py
 
+step "desktop tutorial generator tests" python3 desktop/macOS/scripts/test_gen_tutorial.py
 step "desktop tutorial matches the terminal's pages" python3 desktop/macOS/scripts/gen-tutorial.py --check
 
 # One thing kept in several places, compared from the sources: nothing here builds or runs the code.
+step "desktop commands check tests" python3 desktop/macOS/scripts/test_check_commands.py
 step "desktop commands follow the terminal's" python3 desktop/macOS/scripts/check-commands.py
+step "document references check tests" python3 .github/scripts/test_check_doc_refs.py
 step "documents and comments point at what exists" python3 .github/scripts/check-doc-refs.py
+step "parity check tests" python3 .github/scripts/test_check_parity.py
 step "web, relay, bridge, iOS and Android agree on what they share" python3 .github/scripts/check-parity.py
 
 # rustfmt reads the sources only (no build, no network), and rust-toolchain.toml pins its version,

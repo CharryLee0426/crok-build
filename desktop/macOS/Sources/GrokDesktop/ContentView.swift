@@ -52,7 +52,7 @@ struct ContentView: View {
                 if let banner = store.banner { BannerRow(text: banner) }
                 GeometryReader { geometry in
                     HStack(spacing: 0) {
-                        ConversationView().frame(maxWidth: .infinity)
+                        ConversationColumn(availableHeight: geometry.size.height).frame(maxWidth: .infinity)
                             .background { GlassBackdrop(role: .canvas, over: .sidebar).ignoresSafeArea() }
                         if store.showInspector {
                             SidePanelView(containerWidth: geometry.size.width)
@@ -112,12 +112,29 @@ struct ContentView: View {
                 }
                 .help(L10n.t("reveal_named_in_finder", "Reveal {name} in Finder", ["name": project.name]))
                 Button {
+                    store.features.overview.toggleCard()
+                } label: {
+                    Label(L10n.t("overview", "Overview"), systemImage: store.overviewCard.isVisible ? "square.grid.2x2.fill" : "square.grid.2x2")
+                }.help(store.overviewCard.isVisible ? L10n.t("overview_hide", "Hide overview · ⌥⌘O") : L10n.t("overview_show", "Show overview · ⌥⌘O"))
+                Button {
                     withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { store.showInspector.toggle() }
                 } label: {
                     Label(L10n.t("side_panel_label", "Side panel"), systemImage: "sidebar.right")
-                }.help(store.showInspector ? L10n.t("side_panel_hide", "Hide side panel · ⌘J") : L10n.t("side_panel_show", "Show overview, files, side chat, terminal, and browser · ⌘J"))
+                }.help(store.showInspector ? L10n.t("side_panel_hide", "Hide side panel · ⌘J") : L10n.t("side_panel_show", "Show files, side chat, terminal, and browser · ⌘J"))
             }
         }
+    }
+}
+
+/// The conversation, with the task's Overview card floating over its top-right corner: it shows with
+/// the side panel closed, and sits beside the panel when it is open.
+struct ConversationColumn: View {
+    /// How tall the column is, which bounds the card.
+    var availableHeight: CGFloat
+
+    var body: some View {
+        ConversationView()
+            .overlay(alignment: .topTrailing) { OverviewCardHost(availableHeight: availableHeight) }
     }
 }
 

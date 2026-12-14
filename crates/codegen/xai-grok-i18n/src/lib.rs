@@ -413,7 +413,17 @@ pub fn canonical_ui_language(value: Option<&str>) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Mutex, MutexGuard, PoisonError};
+
     use super::*;
+
+    /// Tests that set the process-wide locale hold this, so they cannot change it under each
+    /// other while running in parallel.
+    static GLOBAL_LOCALE: Mutex<()> = Mutex::new(());
+
+    fn global_locale() -> MutexGuard<'static, ()> {
+        GLOBAL_LOCALE.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 
     #[test]
     fn parse_locale_basic() {
@@ -491,6 +501,7 @@ mod tests {
 
     #[test]
     fn t_fallback_on_missing_key() {
+        let _guard = global_locale();
         // A clearly invalid key should return the empty string.
         set_locale(Locale::En);
         assert_eq!(t("this.key.does.not.exist"), "");
@@ -499,6 +510,7 @@ mod tests {
 
     #[test]
     fn t_known_key() {
+        let _guard = global_locale();
         set_locale(Locale::En);
         assert_eq!(t("common.cancel"), "Cancel");
 
@@ -534,6 +546,7 @@ mod tests {
 
     #[test]
     fn settings_helpers() {
+        let _guard = global_locale();
         set_locale(Locale::En);
         assert_eq!(settings_label("ui_language"), Some("Interface language"));
         assert_eq!(
@@ -623,5 +636,134 @@ mod tests {
     #[test]
     fn supported_locales_starts_with_auto() {
         assert_eq!(SUPPORTED_LOCALES[0].0, "auto");
+    }
+
+    /// Every locale's code parses back to it, is already canonical, and survives the `u8`
+    /// round trip the global store uses; an out-of-range byte reads as English.
+    #[test]
+    fn locale_codes_round_trip() {
+        for &locale in ALL_LOCALES {
+            assert_eq!(parse_locale(locale.code()), Some(locale));
+            assert_eq!(canonical_ui_language(Some(locale.code())), locale.code());
+            assert_eq!(locale_from_u8(locale as u8), locale);
+        }
+        assert_eq!(locale_from_u8(6), Locale::En);
+        assert_eq!(locale_from_u8(u8::MAX), Locale::En);
+        // The picker lists "auto" and then every locale, in catalog column order.
+        let picker: Vec<&str> = SUPPORTED_LOCALES
+            .iter()
+            .skip(1)
+            .map(|(code, _)| *code)
+            .collect();
+        let all: Vec<&str> = ALL_LOCALES.iter().map(|l| l.code()).collect();
+        assert_eq!(picker, all);
+    }
+
+    /// What `parse_locale` accepts beyond the basics, and what it does not: only Chinese takes
+    /// a region (all of it read as Simplified), and input is not trimmed.
+    #[test]
+    fn parse_locale_edges() {
+        assert_eq!(parse_locale("zh_TW"), Some(Locale::ZhHans));
+        assert_eq!(parse_locale("zh-hans"), Some(Locale::ZhHans));
+        assert_eq!(parse_locale("ZH_cn"), Some(Locale::ZhHans));
+        for rejected in [
+            "en-US",
+            "de_DE",
+            " en",
+            "en ",
+            "english",
+            "zh-Hant-TW-extra",
+            "a-very-long-locale-tag",
+            "日本語",
+            "ｅｎ",
+            "-",
+        ] {
+            assert_eq!(parse_locale(rejected), None, "{rejected:?}");
+        }
+    }
+
+    /// Canonicalising is idempotent, and anything unrecognised becomes "auto".
+    #[test]
+    fn canonical_ui_language_is_idempotent() {
+        for raw in [
+            "", "auto", "Auto", "EN", "zh", "zh_CN", "ZH-HANS", "ja", "es", "fr", "De", "xx",
+            "en-US",
+        ] {
+            let once = canonical_ui_language(Some(raw));
+            assert_eq!(canonical_ui_language(Some(once)), once, "{raw}");
+            assert!(
+                SUPPORTED_LOCALES.iter().any(|(code, _)| *code == once),
+                "{raw} -> {once}"
+            );
+        }
+        assert_eq!(canonical_ui_language(Some("xx")), "auto");
+    }
+
+    /// The system locale ignores the encoding, the territory and a `@modifier` after it, maps
+    /// the C/POSIX locales and unsupported languages to English, and does not skip past a set
+    /// but unsupported variable to a lower-priority one.
+    #[test]
+    fn the_system_locale_reads_posix_values() {
+        let only = |key: &'static str, value: &'static str| {
+            move |k: &str| (k == key).then(|| value.to_owned())
+        };
+        for (value, locale) in [
+            ("zh_CN.UTF-8", Locale::ZhHans),
+            ("ja_JP.eucJP", Locale::Ja),
+            ("de_DE@euro", Locale::De),
+            ("fr_CA", Locale::Fr),
+            ("es", Locale::Es),
+            ("C.UTF-8", Locale::En),
+            ("POSIX", Locale::En),
+            ("pt_BR.UTF-8", Locale::En),
+        ] {
+            assert_eq!(locale_from_env(only("LANG", value)), locale, "{value}");
+        }
+        let both = |key: &str| match key {
+            "LC_ALL" => Some("pt_BR.UTF-8".to_owned()),
+            "LANG" => Some("de_DE.UTF-8".to_owned()),
+            _ => None,
+        };
+        assert_eq!(locale_from_env(both), Locale::En);
+    }
+
+    /// A translation is looked up in the locale asked for, whatever the global one is.
+    #[test]
+    fn translations_by_explicit_locale() {
+        for &locale in ALL_LOCALES {
+            assert_eq!(
+                translation_in(locale, "common.cancel", "Cancel"),
+                lookup_in(locale, "common.cancel")
+            );
+        }
+        assert_eq!(lookup_in(Locale::Fr, "common.cancel"), Some("Annuler"));
+        assert_eq!(lookup_in(Locale::Es, "no.such.key"), None);
+    }
+
+    /// Filling handles adjacent and repeated placeholders, Unicode around them, and leaves
+    /// empty or unclosed braces as written.
+    #[test]
+    fn fill_edge_cases() {
+        assert_eq!(fill("{a}{b}{a}", &[("a", &"x"), ("b", &2)]), "x2x");
+        assert_eq!(fill("価格 {n} 円", &[("n", &100)]), "価格 100 円");
+        assert_eq!(fill("{} and {", &[("", &"empty")]), "empty and {");
+        assert_eq!(fill("open {a", &[("a", &1)]), "open {a");
+        assert_eq!(fill("{{a}}", &[("a", &1)]), "{{a}}");
+        assert_eq!(fill("", &[("a", &1)]), "");
+        assert_eq!(fill("{a}", &[("a", &"{a}")]), "{a}");
+    }
+
+    /// The split for an inline value finds the exact placeholder, not one that merely starts
+    /// with its name, and uses the first occurrence.
+    #[test]
+    fn placeholder_split_finds_the_exact_name() {
+        assert_eq!(find_placeholder("{valueX} {value}", "value"), Some(9));
+        assert_eq!(find_placeholder("{value} {value}", "value"), Some(0));
+        assert_eq!(find_placeholder("no braces", "value"), None);
+        assert_eq!(find_placeholder("{val", "value"), None);
+        assert_eq!(
+            tl_parts("zz {value} then {value} zz", "value"),
+            ("zz ", " then {value} zz")
+        );
     }
 }

@@ -41,6 +41,7 @@ Logs: <main checkout>/target/.crok-build-cache/{auto-prune,seed}.log.
 """
 
 import argparse
+import contextlib
 import ctypes
 import errno
 import fcntl
@@ -896,7 +897,9 @@ def cmd_hook(args):
                 and "--target-dir" not in command
                 and not os.environ.get("CARGO_TARGET_DIR")
             ):
-                seed(root, os.path.join(root, "target"), os.path.join(main, "target"), 0, True, profiles)
+                # seed() reports each clone even when quiet (the background seed logs it): not here.
+                with open(os.devnull, "w") as devnull, contextlib.redirect_stdout(devnull):
+                    seed(root, os.path.join(root, "target"), os.path.join(main, "target"), 0, True, profiles)
         start_auto_prune(main)
     except Exception:  # noqa: BLE001 - see above
         pass

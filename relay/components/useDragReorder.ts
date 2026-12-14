@@ -126,10 +126,13 @@ export function useDragReorder({
       const self = g.items[g.from];
       const first = g.items[0];
       const last = g.items[g.items.length - 1];
-      const top = Math.min(Math.max(g.y - base - g.grab, first.top), last.top + last.height - self.height);
+      const at = g.y - base - g.grab;
+      const top = Math.min(Math.max(at, first.top), last.top + last.height - self.height);
       g.el.style.transform = `translateY(${top - self.top}px)`;
 
-      const mid = top + self.height / 2;
+      // The slot follows the pointer, not the drawn (clamped) row: clamped, a row no shorter than the last could never
+      // pass its middle, nor one taller than the first stay above it.
+      const mid = at + self.height / 2;
       const others = g.items.filter((_, i) => i !== g.from);
       let to = 0;
       while (to < others.length && others[to].top + others[to].height / 2 < mid) to++;

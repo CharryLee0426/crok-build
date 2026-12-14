@@ -83,11 +83,17 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.chenli.crok.mobile.logic.A2uiActionPayload
@@ -118,9 +124,32 @@ fun A2uiSurfaceCard(
 ) {
     val snapshot = remember(item.payloadJson) { A2uiParser.parseSnapshot(item.payloadJson) }
         ?: return
-    if (snapshot.deleted) return
-
     val colors = CrokTheme.colors
+    if (snapshot.deleted) {
+        val label = snapshot.title?.takeIf { it.isNotBlank() } ?: item.title ?: snapshot.surfaceId
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, colors.divider, RoundedCornerShape(12.dp)),
+                shape = RoundedCornerShape(12.dp),
+                color = colors.card.copy(alpha = 0.7f),
+            ) {
+                Text(
+                    text = "UI closed: $label",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textSecondary,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                )
+            }
+        }
+        return
+    }
+
     var dataModel by remember(snapshot.surfaceId, item.payloadJson) {
         mutableStateOf(snapshot.dataModel)
     }
@@ -132,7 +161,26 @@ fun A2uiSurfaceCard(
         val eventObj = actionObj["event"] as? JsonObject
         val funcObj = actionObj["functionCall"] as? JsonObject
 
+        if (funcObj != null) {
+            val call = (funcObj["call"] ?: funcObj["@call"])?.jsonPrimitive?.contentOrNull
+            if (call == "openUrl") {
+                val url = A2uiPointer.resolveString((funcObj["args"] as? JsonObject)?.get("url"), dataModel, scopePrefix)
+                if (A2uiPointer.isSafeUrl(url)) {
+                    runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
+                    }
+                    lastAction = "openUrl"
+                }
+            }
+            return
+        }
+
         if (eventObj != null) {
+            // Validate all surface components with @checks before dispatching action.
+            for (comp in snapshot.components.values) {
+                val errs = A2uiPointer.evaluateChecks(comp.prop("@checks") ?: comp.prop("checks"), dataModel, scopePrefix)
+                if (errs.isNotEmpty()) return
+            }
             val name = eventObj["name"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return
             val resolvedCtx = A2uiPointer.resolveActionContext(eventObj["context"], dataModel, scopePrefix)
             lastAction = name
@@ -146,18 +194,6 @@ fun A2uiSurfaceCard(
                 ),
             )
             return
-        }
-
-        if (funcObj != null) {
-            val call = funcObj["call"]?.jsonPrimitive?.contentOrNull
-            if (call == "openUrl") {
-                val url = A2uiPointer.resolveString((funcObj["args"] as? JsonObject)?.get("url"), dataModel, scopePrefix)
-                if (A2uiPointer.isSafeUrl(url)) {
-                    runCatching {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
-                    }
-                }
-            }
         }
     }
 
@@ -394,7 +430,7 @@ private fun A2uiNode(
                 else -> MaterialTheme.typography.bodyMedium
             }
             val color = if (variant == "caption") colors.textSecondary else colors.textPrimary
-            Text(text = text, style = style, color = color)
+            Text(text = formatInlineMarkdown(text), style = style, color = color)
         }
 
         "Image" -> {
@@ -579,7 +615,13 @@ private fun A2uiNode(
                                 }
                                 localSelected = next
                                 if (bindingPath != null) {
-                                    onDataChange(bindingPath, JsonArray(next.map(::JsonPrimitive)))
+                                    val boundRaw = A2uiPointer.resolveDynamic(comp.prop("value"), dataModel, scopePrefix)
+                                    val nextJson = if (!multiple && boundRaw !is JsonArray) {
+                                        JsonPrimitive(optValue)
+                                    } else {
+                                        JsonArray(next.map(::JsonPrimitive))
+                                    }
+                                    onDataChange(bindingPath, nextJson)
                                 }
                             },
                             label = { Text(optLabel) },
@@ -756,3 +798,20 @@ private fun a2uiIconVector(name: String): ImageVector = when (name.lowercase()) 
     "warning" -> Icons.Rounded.Warning
     else -> Icons.Rounded.AutoAwesome
 }
+
+private val INLINE_MD_RE = Regex("""(\*\*([^*]+)\*\*|`([^`]+)`|\*([^*]+)\*)""")
+
+private fun formatInlineMarkdown(text: String): AnnotatedString = buildAnnotatedString {
+    var last = 0
+    for (m in INLINE_MD_RE.findAll(text)) {
+        if (m.range.first > last) append(text.substring(last, m.range.first))
+        when {
+            m.groups[2] != null -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(m.groups[2]!!.value) }
+            m.groups[3] != null -> withStyle(SpanStyle(fontFamily = FontFamily.Monospace)) { append(m.groups[3]!!.value) }
+            m.groups[4] != null -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append(m.groups[4]!!.value) }
+        }
+        last = m.range.last + 1
+    }
+    if (last < text.length) append(text.substring(last))
+}
+

@@ -48,6 +48,8 @@ struct TranscriptRowModel {
             return TranscriptFoldHeader.minHeight + open + (images > 0 ? images + 12 : 0)
         case .system:
             return 26 + lines(message.text, characterWidth: 7.5, in: column - 50) * 18
+        case .a2ui:
+            return message.a2uiSurface?.deleted == true ? 44 : 240
         }
     }
 }
@@ -72,6 +74,7 @@ class TranscriptRowView: NSView {
         case .thought: row = TranscriptThoughtRow(model: model, list: list)
         case .tool: row = TranscriptToolRow(model: model, list: list)
         case .system: row = TranscriptSystemRow(model: model, list: list)
+        case .a2ui: row = TranscriptA2UIRow(model: model, list: list)
         }
         // Its width too, when that is known: its text is then laid out once, at that width.
         if width > 1 { row.setFrameSize(NSSize(width: width, height: 0)) }
@@ -802,3 +805,63 @@ final class TranscriptSystemRow: TranscriptRowView {
         return height
     }
 }
+
+// MARK: - Interactive A2UI surface card
+
+/// An inline interactive A2UI card rendered directly inside the conversation transcript.
+final class TranscriptA2UIRow: TranscriptRowView {
+    private var hosted: TranscriptHostedView?
+    private var shownSurface: A2UISurfaceSnapshot?
+    private var resizeScheduled = false
+
+    override func show(_ model: TranscriptRowModel) {
+        guard let surface = model.message.a2uiSurface else {
+            hosted?.removeFromSuperview()
+            hosted = nil
+            shownSurface = nil
+            return
+        }
+        guard shownSurface != surface || hosted == nil else { return }
+        shownSurface = surface
+        let card = A2UISurfaceCardView(
+            surface: surface,
+            scrollable: false,
+            onHeightChange: { [weak self] in self?.scheduleContentResize() },
+            onAction: { [weak self] sid, name, compID, ctx, dm in
+                self?.list?.onA2UIAction?(sid, name, compID, ctx, dm)
+            },
+            onDismiss: { [weak self] in
+                self?.list?.onDismissA2UI?(surface.surfaceID)
+            }
+        )
+        if let hosted {
+            hosted.show(card)
+        } else {
+            let view = TranscriptHostedView(card)
+            addSubview(view)
+            hosted = view
+        }
+    }
+
+    private func scheduleContentResize() {
+        guard !resizeScheduled else { return }
+        resizeScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.resizeScheduled = false
+            self.contentResized()
+        }
+    }
+
+    override func layoutContent(width: CGFloat, place: Bool) -> CGFloat {
+        guard let hosted else { return 0 }
+        let safeWidth = max(1, width)
+        let size = hosted.size(fitting: safeWidth)
+        let height = max(44, size.height)
+        if place {
+            hosted.frame = NSRect(x: 0, y: 0, width: safeWidth, height: height)
+        }
+        return height
+    }
+}
+

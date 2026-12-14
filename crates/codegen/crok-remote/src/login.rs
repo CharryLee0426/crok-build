@@ -171,3 +171,40 @@ pub fn platform_label() -> String {
         other => other.to_string(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn errors_say_what_to_do() {
+        assert_eq!(LoginError::Denied.to_string(), "The sign-in was denied.");
+        assert_eq!(
+            LoginError::Expired.to_string(),
+            "The code expired before it was approved. Run the sign-in again."
+        );
+        let other =
+            LoginError::from(anyhow::anyhow!("inner").context("could not start the sign-in"));
+        assert!(matches!(other, LoginError::Other(_)));
+        // The whole chain, so the relay's reason is not lost.
+        assert_eq!(other.to_string(), "could not start the sign-in: inner");
+    }
+
+    #[test]
+    fn this_computer_has_a_name_and_a_platform() {
+        let name = default_device_name();
+        assert!(!name.is_empty());
+        assert!(!name.ends_with(".local"), "{name}");
+        assert_eq!(name.trim(), name);
+        let platform = platform_label();
+        assert!(!platform.is_empty());
+        #[cfg(target_os = "linux")]
+        if let Ok(text) = std::fs::read_to_string("/etc/os-release")
+            && let Some(pretty) = text
+                .lines()
+                .find_map(|line| line.strip_prefix("PRETTY_NAME="))
+        {
+            assert_eq!(platform, pretty.trim_matches('"'));
+        }
+    }
+}

@@ -29475,4 +29475,127 @@ mod tests {
             }
         }
     }
+
+    /// Lookup returns each locale's own column for every key, so binary search and the
+    /// column mapping agree with the table.
+    #[test]
+    fn lookup_returns_each_locales_column() {
+        for e in MESSAGES {
+            let columns = [
+                (Locale::En, e.en),
+                (Locale::ZhHans, e.zh),
+                (Locale::Ja, e.ja),
+                (Locale::Es, e.es),
+                (Locale::Fr, e.fr),
+                (Locale::De, e.de),
+            ];
+            for (locale, text) in columns {
+                assert_eq!(lookup(locale, e.key), Some(text), "{} {locale:?}", e.key);
+            }
+        }
+    }
+
+    /// Near misses are misses: lookup is exact, not by prefix, case or trimmed form.
+    #[test]
+    fn lookup_is_exact() {
+        assert_eq!(lookup(Locale::En, ""), None);
+        assert_eq!(lookup(Locale::En, "common.cance"), None);
+        assert_eq!(lookup(Locale::En, "common.cancel "), None);
+        assert_eq!(lookup(Locale::En, "COMMON.CANCEL"), None);
+        assert_eq!(lookup(Locale::En, "common.cancel"), Some("Cancel"));
+    }
+
+    /// Text that is its own key (`tl`) must have that text as its English, or `tl` would show
+    /// a translation of different words. Only named ids (`common.cancel`) differ from their
+    /// English, and a named id is never itself the English.
+    #[test]
+    fn text_keys_are_their_own_english() {
+        let is_named_id = |key: &str| {
+            key.contains('.')
+                && !key.contains(' ')
+                && key
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        };
+        for e in MESSAGES {
+            if e.key != e.en {
+                assert!(is_named_id(e.key), "{:?} differs from its English", e.key);
+            }
+        }
+    }
+
+    /// Markup and framing survive translation: Markdown bold and code spans, balanced braces,
+    /// surrounding whitespace, and a leading status symbol (✓ ✗ ⚠).
+    #[test]
+    fn translations_keep_markup_and_framing() {
+        for e in MESSAGES {
+            for (lang, text) in texts(e) {
+                let label = || format!("{} ({lang})", e.key);
+                assert_eq!(
+                    text.matches("**").count(),
+                    e.en.matches("**").count(),
+                    "{}",
+                    label()
+                );
+                assert_eq!(
+                    text.matches('`').count(),
+                    e.en.matches('`').count(),
+                    "{}",
+                    label()
+                );
+                assert_eq!(
+                    text.matches('{').count(),
+                    text.matches('}').count(),
+                    "{}",
+                    label()
+                );
+                assert_eq!(
+                    text.starts_with(char::is_whitespace),
+                    e.en.starts_with(char::is_whitespace),
+                    "{}",
+                    label()
+                );
+                assert_eq!(
+                    text.ends_with(char::is_whitespace),
+                    e.en.ends_with(char::is_whitespace),
+                    "{}",
+                    label()
+                );
+                for symbol in ['✓', '✗', '⚠'] {
+                    assert_eq!(
+                        text.starts_with(symbol),
+                        e.en.starts_with(symbol),
+                        "{}",
+                        label()
+                    );
+                }
+            }
+        }
+    }
+
+    /// The language picker names each language in that language, the same in every locale, so
+    /// a user can find their own language whatever the interface is showing.
+    #[test]
+    fn language_names_are_endonyms() {
+        for code in ["en", "zh-Hans", "ja", "es", "fr", "de"] {
+            let key = format!("choice.ui_language.{code}");
+            let idx = MESSAGES
+                .binary_search_by_key(&key.as_str(), |e| e.key)
+                .unwrap_or_else(|_| panic!("{key} missing"));
+            let e = &MESSAGES[idx];
+            for (lang, text) in texts(e) {
+                assert_eq!(text, e.en, "{key} ({lang})");
+            }
+            let description = format!("{key}.description");
+            assert!(
+                lookup(Locale::En, &description).is_some(),
+                "{description} missing"
+            );
+        }
+        // "System" is translated like any other word.
+        assert_ne!(
+            lookup(Locale::ZhHans, "choice.ui_language.auto"),
+            lookup(Locale::En, "choice.ui_language.auto")
+        );
+    }
 }

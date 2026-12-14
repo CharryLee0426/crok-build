@@ -5001,6 +5001,10 @@ impl MvpAgent {
                         let cfg = self.cfg.borrow();
                         cfg.cli_agent_overrides.permission_rules.clone()
                     },
+                    {
+                        let cfg = self.cfg.borrow();
+                        cfg.cli_agent_overrides.session_permission_mode
+                    },
                     todo_gate,
                     remote_settings_for_spawn,
                     laziness_debug_log_for_spawn,

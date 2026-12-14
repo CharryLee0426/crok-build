@@ -533,14 +533,18 @@ export function MediaViewer({
   };
   const onPointerUp = (e: ReactPointerEvent) => {
     const g = gesture.current;
-    const wasPinch = pointers.current.size > 1;
     pointers.current.delete(e.pointerId);
-    if (!g || pointers.current.size > 0) return;
+    if (!g) return;
+    const [rest] = Array.from(pointers.current.values());
+    if (rest) {
+      // A finger of a pinch lifted: the zoom stays, and the other finger pans from here (no click, no swipe).
+      gesture.current = { startX: rest.x, startY: rest.y, pinch: null, base: zoom, moved: true };
+      return;
+    }
     gesture.current = null;
     setDragging(false);
     const dx = e.clientX - g.startX;
     const dy = e.clientY - g.startY;
-    if (wasPinch) return;
     if (!g.moved) {
       // A click zooms in at that point, and a second one out again.
       zoomAt((scale) => (scale > MIN_ZOOM ? MIN_ZOOM : 2.5), e.clientX, e.clientY);

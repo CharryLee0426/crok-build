@@ -339,4 +339,100 @@ mod tests {
         assert!(text.len() <= MAX_DATA_BYTES + '…'.len_utf8());
         assert!(text.ends_with('…'));
     }
+
+    /// An extension call names its session as `sessionId` or `session_id`; anything else, or
+    /// params that are not an object with a string id, names none.
+    #[test]
+    fn the_session_is_read_from_either_spelling() {
+        let raw = |text: &str| serde_json::value::RawValue::from_string(text.to_owned()).unwrap();
+        assert_eq!(
+            session_in(&raw(r#"{"sessionId":"a"}"#)).as_deref(),
+            Some("a")
+        );
+        assert_eq!(
+            session_in(&raw(r#"{"session_id":"b"}"#)).as_deref(),
+            Some("b")
+        );
+        assert_eq!(
+            session_in(&raw(r#"{"sessionId":"a","session_id":"b"}"#)).as_deref(),
+            Some("a")
+        );
+        for params in [
+            r#"{"sessionId":7}"#,
+            r#"["sessionId"]"#,
+            "null",
+            r#"{"id":"c"}"#,
+        ] {
+            assert_eq!(session_in(&raw(params)), None, "{params}");
+        }
+    }
+
+    /// String data at the limit is kept as given; longer string data is cut like any other.
+    #[test]
+    fn string_data_is_cut_only_past_the_limit() {
+        let exact = serde_json::Value::String("x".repeat(MAX_DATA_BYTES));
+        assert_eq!(bounded(&exact), exact);
+        let long = serde_json::Value::String("x".repeat(MAX_DATA_BYTES + 1));
+        let cut = bounded(&long);
+        assert_eq!(cut.as_str().unwrap().len(), MAX_DATA_BYTES + '…'.len_utf8());
+    }
+
+    /// A failed extension notification is logged too, under its own method.
+    #[tokio::test]
+    async fn a_failed_extension_notification_is_logged() {
+        unified_log::redirect_to_temp_for_tests();
+
+        struct FailingNotifications;
+
+        #[async_trait::async_trait(?Send)]
+        impl acp::Agent for FailingNotifications {
+            async fn initialize(
+                &self,
+                _: acp::InitializeRequest,
+            ) -> acp::Result<acp::InitializeResponse> {
+                Err(acp::Error::internal_error())
+            }
+
+            async fn authenticate(
+                &self,
+                _: acp::AuthenticateRequest,
+            ) -> acp::Result<acp::AuthenticateResponse> {
+                Err(acp::Error::internal_error())
+            }
+
+            async fn new_session(
+                &self,
+                _: acp::NewSessionRequest,
+            ) -> acp::Result<acp::NewSessionResponse> {
+                Err(acp::Error::internal_error())
+            }
+
+            async fn prompt(&self, _: acp::PromptRequest) -> acp::Result<acp::PromptResponse> {
+                Err(acp::Error::internal_error())
+            }
+
+            async fn cancel(&self, _: acp::CancelNotification) -> acp::Result<()> {
+                Ok(())
+            }
+
+            async fn ext_notification(&self, _: acp::ExtNotification) -> acp::Result<()> {
+                Err(acp::Error::internal_error().data("queue closed"))
+            }
+        }
+
+        let raw = serde_json::value::RawValue::from_string(
+            r#"{"session_id":"request-log-sid-4"}"#.to_owned(),
+        )
+        .unwrap();
+        let agent = RequestLog(FailingNotifications);
+        agent
+            .ext_notification(acp::ExtNotification::new("x.ai/ping", Arc::from(raw)))
+            .await
+            .unwrap_err();
+        let logged = entries("request-log-sid-4");
+        assert_eq!(logged.len(), 1, "{logged:?}");
+        assert_eq!(logged[0]["lvl"], "error");
+        assert_eq!(logged[0]["ctx"]["method"], "x.ai/ping");
+        assert_eq!(logged[0]["ctx"]["data"], "queue closed");
+    }
 }

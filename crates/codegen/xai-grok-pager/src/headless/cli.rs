@@ -168,6 +168,17 @@ pub fn parse_permission_rules_lenient(
     rules
 }
 
+/// Parse `--permission-mode` (clap has already checked it against `PermissionMode::VALID_VALUES`).
+pub fn parse_permission_mode_flag(
+    flag: Option<&str>,
+) -> anyhow::Result<Option<xai_grok_shell::agent::config::PermissionMode>> {
+    flag.map(|s| {
+        serde_json::from_value(serde_json::Value::String(s.to_string()))
+            .map_err(|e| anyhow::anyhow!("--permission-mode: invalid value: {e}"))
+    })
+    .transpose()
+}
+
 // Deny before allow is cosmetic: the policy evaluator is order-independent (deny beats ask, ask beats allow)
 pub(crate) fn parse_permission_rules_inner(
     allow: &[String],

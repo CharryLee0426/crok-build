@@ -575,4 +575,250 @@ mod tests {
             && m.supports_images == Some(true)
             && m.context_window() == 1_000_000));
     }
+
+    type Requests = std::sync::Arc<Mutex<Vec<String>>>;
+
+    /// Serve `responses` to successive connections, recording each request. Each entry is a
+    /// status and the raw bytes after the status line (headers and body).
+    async fn serve_all(
+        responses: Vec<(u16, String)>,
+    ) -> (String, Requests, tokio::task::JoinHandle<()>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/v1/models", listener.local_addr().unwrap());
+        let requests: Requests = Default::default();
+        let seen = requests.clone();
+        let server = tokio::spawn(async move {
+            for (status, rest) in responses {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut request = [0; 4096];
+                let count = socket.read(&mut request).await.unwrap();
+                let text = String::from_utf8_lossy(request.get(..count).unwrap()).into_owned();
+                seen.lock().unwrap().push(text);
+                let response = format!("HTTP/1.1 {status} Response\r\nConnection: close\r\n{rest}");
+                let _ = socket.write_all(response.as_bytes()).await;
+            }
+        });
+        (url, requests, server)
+    }
+
+    fn json_response(body: &str) -> String {
+        format!(
+            "Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+    }
+
+    fn page(ids: &[&str], has_more: bool, last_id: Option<&str>) -> String {
+        let data: Vec<_> = ids
+            .iter()
+            .map(|id| serde_json::json!({"type": "model", "id": id}))
+            .collect();
+        json_response(
+            &serde_json::json!({"data": data, "has_more": has_more, "last_id": last_id})
+                .to_string(),
+        )
+    }
+
+    async fn fetch(url: &str, path: &Path) -> Result<Vec<AnthropicModel>> {
+        refresh_models_from(&reqwest::Client::new(), path, "sk-ant-test", true, url).await
+    }
+
+    /// A list longer than one page is followed by `after_id` until it says there is no more.
+    #[tokio::test]
+    async fn pages_are_followed_by_their_last_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("models.json");
+        let (url, requests, server) = serve_all(vec![
+            (200, page(&["claude-a", "claude-b"], true, Some("claude-b"))),
+            (200, page(&["claude-c"], false, Some("claude-c"))),
+        ])
+        .await;
+        let models = fetch(&url, &path).await.unwrap();
+        server.await.unwrap();
+        let ids: Vec<_> = models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["claude-a", "claude-b", "claude-c"]);
+        let requests = requests.lock().unwrap().clone();
+        assert_eq!(requests.len(), 2);
+        assert!(!requests.first().unwrap().contains("after_id"));
+        let second = requests.get(1).unwrap();
+        assert!(second.contains("after_id=claude-b"), "{second}");
+        assert!(second.contains("limit=1000"));
+    }
+
+    /// A list that keeps saying there is more is cut off after a fixed number of pages, and
+    /// `has_more` without a `last_id` ends it.
+    #[tokio::test]
+    async fn an_endless_list_is_cut_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("models.json");
+        let pages: Vec<_> = (0..MAX_PAGES + 2)
+            .map(|i| {
+                let id = format!("claude-{i}");
+                (200, page(&[&id], true, Some(&id)))
+            })
+            .collect();
+        let (url, requests, server) = serve_all(pages).await;
+        let models = fetch(&url, &path).await.unwrap();
+        server.abort();
+        assert_eq!(models.len(), MAX_PAGES);
+        assert_eq!(requests.lock().unwrap().len(), MAX_PAGES);
+
+        let path = dir.path().join("other.json");
+        let (url, requests, server) = serve_all(vec![
+            (200, page(&["claude-x"], true, None)),
+            (200, page(&["claude-y"], false, None)),
+        ])
+        .await;
+        let models = fetch(&url, &path).await.unwrap();
+        server.abort();
+        assert_eq!(models.len(), 1);
+        assert_eq!(requests.lock().unwrap().len(), 1);
+    }
+
+    /// A list over the size limit is refused, whether its length is declared up front or it
+    /// only turns out too long while streaming; nothing is cached.
+    #[tokio::test]
+    async fn an_oversized_list_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("models.json");
+        let declared = format!(
+            "Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{{}}",
+            MAX_CATALOG_BYTES + 1
+        );
+        let streamed = format!(
+            "Content-Type: application/json\r\n\r\n{{\"data\": [], \"pad\": \"{}\"}}",
+            "x".repeat(MAX_CATALOG_BYTES)
+        );
+        for rest in [declared, streamed] {
+            let (url, _requests, server) = serve_all(vec![(200, rest)]).await;
+            let error = fetch(&url, &path).await.unwrap_err();
+            server.abort();
+            assert!(format!("{error:#}").contains("size limit"), "{error:#}");
+            assert!(!path.exists());
+        }
+    }
+
+    /// A body that is not the documented list, or lists no usable model, is an error.
+    #[tokio::test]
+    async fn junk_and_empty_lists_are_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("models.json");
+        for (body, message) in [
+            ("not json", "invalid Anthropic model list"),
+            (r#"{"models": []}"#, "invalid Anthropic model list"),
+            (r#"{"data": []}"#, "returned no models"),
+            (
+                r#"{"data": [{"id": "has space"}, {"id": ""}, {"no": "id"}]}"#,
+                "returned no models",
+            ),
+        ] {
+            let (url, _requests, server) = serve_all(vec![(200, json_response(body))]).await;
+            let error = fetch(&url, &path).await.unwrap_err();
+            server.await.unwrap();
+            assert!(format!("{error:#}").contains(message), "{body}: {error:#}");
+            assert!(error.downcast_ref::<KeyRejected>().is_none());
+        }
+        assert!(!path.exists());
+    }
+
+    /// A cache from another version, an oversized one, a corrupt one and a missing one are
+    /// not read; a future-dated one is stale.
+    #[test]
+    fn unusable_caches_are_not_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let models = serde_json::to_value(builtin_models()).unwrap();
+        let other_version = dir.path().join("v2.json");
+        std::fs::write(
+            &other_version,
+            serde_json::json!({"version": 2, "fetched_at": 1, "models": models}).to_string(),
+        )
+        .unwrap();
+        let oversized = dir.path().join("big.json");
+        std::fs::write(&oversized, " ".repeat(MAX_CATALOG_BYTES + 1)).unwrap();
+        let corrupt = dir.path().join("corrupt.json");
+        std::fs::write(&corrupt, "{").unwrap();
+        let empty = dir.path().join("empty.json");
+        std::fs::write(
+            &empty,
+            serde_json::json!({"version": 1, "fetched_at": 1, "models": []}).to_string(),
+        )
+        .unwrap();
+        for path in [
+            other_version,
+            oversized,
+            corrupt,
+            empty,
+            dir.path().join("missing.json"),
+        ] {
+            assert!(read_cached_models(&path).is_err(), "{}", path.display());
+        }
+        let cache = CachedCatalog {
+            version: CACHE_VERSION,
+            fetched_at: 1_000,
+            models: builtin_models(),
+        };
+        assert!(cache.fresh_at(1_000));
+        assert!(!cache.fresh_at(1_000 + CACHE_TTL.as_secs()));
+        assert!(!cache.fresh_at(999));
+    }
+
+    /// A cache written by hand is cleaned like a fetched list: the first of a repeated id
+    /// wins, an unusable id is dropped and a missing name becomes the id.
+    #[test]
+    fn a_cache_is_normalized_when_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("models.json");
+        let entry = |id: &str, name: &str| {
+            serde_json::json!({"id": id, "name": name,
+            "context_window": null, "max_output_tokens": null, "supports_images": null})
+        };
+        std::fs::write(
+            &path,
+            serde_json::json!({"version": 1, "fetched_at": 1, "models": [
+                entry("claude-b", ""), entry("claude-a", "First"), entry("claude-a", "Second"),
+                entry("bad id", "x"), entry("", "y")
+            ]})
+            .to_string(),
+        )
+        .unwrap();
+        let models = read_cached_models(&path).unwrap();
+        let summary: Vec<_> = models
+            .iter()
+            .map(|m| (m.id.as_str(), m.name.as_str()))
+            .collect();
+        assert_eq!(summary, [("claude-b", "claude-b"), ("claude-a", "First")]);
+        assert!(
+            models
+                .iter()
+                .all(|m| m.efforts.is_empty() && !m.adaptive_thinking)
+        );
+    }
+
+    /// Capabilities are read leaf by leaf: an effort level is offered only when its own leaf
+    /// says so, and an entry without a string id is skipped.
+    #[test]
+    fn capabilities_are_read_leaf_by_leaf() {
+        let listed = |entry: serde_json::Value| AnthropicModel::from_listing(&entry);
+        let leaf = |supported: bool| serde_json::json!({"supported": supported});
+        let partial = listed(serde_json::json!({
+            "id": "claude-partial",
+            "capabilities": {"effort": {"supported": true, "low": leaf(true), "high": leaf(true),
+                                        "max": leaf(false), "ultra": leaf(true)}}
+        }))
+        .unwrap();
+        assert_eq!(partial.efforts, ["low", "high"]);
+        assert_eq!(partial.supports_images, None);
+        assert!(!partial.adaptive_thinking);
+        let no_images = listed(serde_json::json!({
+            "id": "claude-text", "capabilities": {"image_input": leaf(false)}
+        }))
+        .unwrap();
+        assert_eq!(no_images.supports_images, Some(false));
+        assert!(no_images.efforts.is_empty());
+        assert!(listed(serde_json::json!({"type": "model"})).is_none());
+        assert!(listed(serde_json::json!({"id": 7})).is_none());
+        // A listed window of zero means the default.
+        let zero = listed(serde_json::json!({"id": "claude-z", "max_input_tokens": 0})).unwrap();
+        assert_eq!(zero.context_window(), DEFAULT_CONTEXT_WINDOW);
+    }
 }

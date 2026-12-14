@@ -31,7 +31,8 @@ impl From<&crate::types::ToolInput> for AccessKind {
             | ToolInput::EnterPlanMode(_)
             | ToolInput::ExitPlanMode(_)
             | ToolInput::AskUserQuestion(_)
-            | ToolInput::UpdateGoal(_) => AccessKind::Read(None),
+            | ToolInput::UpdateGoal(_)
+            | ToolInput::RenderA2ui(_) => AccessKind::Read(None),
             ToolInput::Task(_) => AccessKind::Tool("task".to_owned()),
             ToolInput::SchedulerCreate(_) => AccessKind::Tool("scheduler_create".to_owned()),
             ToolInput::SchedulerDelete(_) => AccessKind::Tool("scheduler_delete".to_owned()),
@@ -71,7 +72,6 @@ impl From<&crate::types::ToolInput> for AccessKind {
             ToolInput::Computer(c) => c.access_kind(),
             ToolInput::Phone(p) => p.access_kind(),
             ToolInput::A2aTeam(_) => AccessKind::Tool("a2a_team".to_owned()),
-            ToolInput::RenderA2ui(_) => AccessKind::Tool("render_a2ui".to_owned()),
             ToolInput::Dynamic(value) => access_kind_from_dynamic(value),
             #[allow(unreachable_patterns)]
             _ => AccessKind::Tool("unclassified_tool".to_owned()),
@@ -403,5 +403,25 @@ mod tests {
         ]));
         assert!(allow_read.evaluate(&task).is_none());
         assert!(allow_read.evaluate(&edit).is_none());
+    }
+
+    #[test]
+    fn render_a2ui_maps_to_read_access_without_permission_prompt() {
+        use crate::implementations::grok_build::render_a2ui::RenderA2uiInput;
+        use crate::types::ToolInput;
+        let input = ToolInput::RenderA2ui(RenderA2uiInput {
+            messages: vec![serde_json::json!({
+                "version": "1.0",
+                "createSurface": {
+                    "surfaceId": "card",
+                    "components": [{ "id": "root", "component": "Text", "text": "Hello" }]
+                }
+            })],
+            title: Some("Card".into()),
+        });
+        assert!(
+            matches!(AccessKind::from(&input), AccessKind::Read(None)),
+            "render_a2ui must map to AccessKind::Read(None) so it runs zero-config in all modes"
+        );
     }
 }

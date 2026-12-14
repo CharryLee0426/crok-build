@@ -56,8 +56,17 @@ final class TranscriptListView: NSView {
     var copyReply: ((Message) -> Void)?
     /// Sets a reply's thumbs verdict: `1`, `-1`, or `nil` to take it back.
     var rateReply: ((Message, Int?) -> Void)?
+    /// Sends an A2UI surface action back to the harness.
+    var onA2UIAction: ((_ surfaceID: String, _ name: String, _ sourceComponentID: String, _ context: [String: Any], _ dataModel: Any?) -> Void)?
+    /// Dismisses an inline A2UI surface card from the transcript.
+    var onDismissA2UI: ((_ surfaceID: String) -> Void)?
     /// How much of the list's top is covered by something over it, below the window's title bar: the find bar.
     var coveredTop: CGFloat = 0
+    /// How much of the list's right side the Overview card floats over. The column moves out from
+    /// under it where the list is wide enough (see `TranscriptMetrics.column`).
+    var coveredTrailing: CGFloat = 0 {
+        didSet { if coveredTrailing != oldValue { relayout() } }
+    }
 
     /// What the list knows of a row besides its message and its height.
     private struct RowState {
@@ -339,7 +348,7 @@ final class TranscriptListView: NSView {
         guard a.kind == b.kind, a.status == b.status, a.toolID == b.toolID, a.createdAt == b.createdAt,
               a.text.utf8.count == b.text.utf8.count, (a.detail?.utf8.count ?? -1) == (b.detail?.utf8.count ?? -1),
               (a.attachments?.count ?? -1) == (b.attachments?.count ?? -1), a.remoteFrom == b.remoteFrom,
-              a.rating == b.rating else { return false }
+              a.rating == b.rating, a.a2uiSurface == b.a2uiSurface else { return false }
         guard a.text == b.text, a.detail == b.detail else { return false }
         if let left = a.attachments, let right = b.attachments {
             for index in left.indices where left[index].id != right[index].id { return false }
@@ -576,7 +585,8 @@ final class TranscriptListView: NSView {
         let anchor = requested ?? (isFollowing ? .bottom : positionAnchor(inset: lastInset))
         lastInset = inset
         if scrollView.contentInsets.top != inset { scrollView.contentInsets = NSEdgeInsets(top: inset, left: 0, bottom: 0, right: 0) }
-        let width = TranscriptMetrics.columnWidth(in: viewport.width)
+        let column = TranscriptMetrics.column(in: viewport.width, coveredTrailing: coveredTrailing)
+        let width = column.width
         let resizing = inLiveResize || (width != columnWidth && columnWidth > 0)
         columnWidth = width
         if topsDirty || tops.count != heights.count { recomputeTops() }
@@ -603,7 +613,7 @@ final class TranscriptListView: NSView {
 
         let size = NSSize(width: viewport.width, height: max(1, contentHeight))
         if document.frame.size != size { document.setFrameSize(size) }
-        let x = ((viewport.width - columnWidth) / 2).rounded(.down)
+        let x = column.x
         var shown = Set<UUID>()
         for index in rows(from: origin - beyond, to: origin + viewport.height + beyond) {
             let id = messages[index].id
@@ -790,6 +800,8 @@ struct TranscriptList: NSViewRepresentable {
     var scrollRequest: TranscriptScrollRequest?
     /// How much of the list's top the find bar covers, below the window's title bar.
     var coveredTop: CGFloat = 0
+    /// How much of the list's right side the Overview card floats over.
+    var coveredTrailing: CGFloat = 0
 
     final class Coordinator {
         var handledScroll: Int?
@@ -814,7 +826,14 @@ struct TranscriptList: NSViewRepresentable {
         view.openImage = store.openImageAction
         view.copyReply = { [weak store] message in store?.copyReplyMarkdown(message) }
         view.rateReply = { [weak store] message, rating in store?.rateReply(message, rating: rating) }
+        view.onA2UIAction = { [weak store] sid, name, compID, ctx, dm in
+            store?.sendA2UIAction(surfaceID: sid, name: name, sourceComponentID: compID, context: ctx, dataModel: dm)
+        }
+        view.onDismissA2UI = { [weak store] sid in
+            store?.dismissA2UISurface(sid)
+        }
         view.coveredTop = coveredTop
+        view.coveredTrailing = coveredTrailing
         // What the store knows to be unchanged since the list last looked is not compared again.
         let shown = context.coordinator.shown
         let unchanged = shown.flatMap { $0.conversation == display.conversation ? store.transcriptFirstChange(of: display.conversation, since: $0.revision) : nil }

@@ -261,6 +261,28 @@ impl A2aClient {
             return Err(A2aError::HttpStatus { status, body });
         }
 
+        // A server may answer with one JSON-RPC response instead of a stream (an error, such as
+        // streaming not being supported, or a single result); read it rather than finding no events.
+        let is_json = resp
+            .headers()
+            .get(CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.trim_start().starts_with("application/json"));
+        if is_json {
+            let rpc_resp: JsonRpcResponse = resp.json().await?;
+            if let Some(err) = rpc_resp.error {
+                return Err(A2aError::Rpc {
+                    code: err.code,
+                    message: err.message,
+                });
+            }
+            let events = rpc_resp
+                .result
+                .map(serde_json::from_value::<StreamEvent>)
+                .transpose()?;
+            return Ok(Box::pin(futures::stream::iter(events.into_iter().map(Ok))));
+        }
+
         let byte_stream = resp.bytes_stream().eventsource();
         let stream = async_stream::try_stream! {
             futures_util::pin_mut!(byte_stream);
@@ -414,5 +436,135 @@ impl A2aClient {
             return Err(A2aError::HttpStatus { status, body });
         }
         Ok(resp.json().await?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::a2a::types::AgentInterface;
+
+    fn card(preferred: Option<TransportProtocol>, extra: Vec<AgentInterface>) -> AgentCard {
+        serde_json::from_value::<AgentCard>(serde_json::json!({
+            "name": "n", "description": "d", "url": "http://127.0.0.1:1/a2a/v1", "version": "1"
+        }))
+        .map(|mut card| {
+            card.preferred_transport = preferred;
+            card.additional_interfaces = extra;
+            card
+        })
+        .unwrap()
+    }
+
+    fn iface(url: &str, transport: TransportProtocol) -> AgentInterface {
+        AgentInterface {
+            url: url.into(),
+            transport,
+        }
+    }
+
+    /// A bearer token is trimmed into `Authorization: Bearer`, a blank token sends nothing, and
+    /// extra headers that are not valid HTTP header names or values are skipped, not fatal.
+    #[test]
+    fn auth_headers_are_applied_and_invalid_ones_skipped() {
+        let mut map = HeaderMap::new();
+        let mut auth = A2aAuth::bearer("  tok-123  ");
+        auth.headers.insert("X-API-Key".into(), "k".into());
+        auth.headers.insert("bad header".into(), "v".into());
+        auth.headers.insert("x-ok".into(), "line\nbreak".into());
+        auth.apply_headers(&mut map);
+        assert_eq!(map.get(AUTHORIZATION).unwrap(), "Bearer tok-123");
+        assert_eq!(map.get("x-api-key").unwrap(), "k");
+        assert_eq!(map.len(), 2, "{map:?}");
+
+        let mut empty = HeaderMap::new();
+        A2aAuth::bearer("   ").apply_headers(&mut empty);
+        A2aAuth::default().apply_headers(&mut empty);
+        assert!(empty.is_empty());
+    }
+
+    /// JSON-RPC and HTTP+JSON are spoken directly; a card preferring another transport is used
+    /// through the first additional interface this client speaks, and otherwise its main URL
+    /// is tried over JSON-RPC.
+    #[test]
+    fn endpoint_selection_follows_the_card() {
+        assert_eq!(
+            A2aClient::select_endpoint(&card(None, Vec::new())),
+            (
+                "http://127.0.0.1:1/a2a/v1".to_string(),
+                TransportProtocol::JsonRpc
+            )
+        );
+        assert_eq!(
+            A2aClient::select_endpoint(&card(Some(TransportProtocol::HttpJson), Vec::new())).1,
+            TransportProtocol::HttpJson
+        );
+        let grpc_first = card(
+            Some(TransportProtocol::Grpc),
+            vec![
+                iface("http://h/grpc", TransportProtocol::Grpc),
+                iface("http://h/rest", TransportProtocol::HttpJson),
+                iface("http://h/rpc", TransportProtocol::JsonRpc),
+            ],
+        );
+        assert_eq!(
+            A2aClient::select_endpoint(&grpc_first),
+            ("http://h/rest".to_string(), TransportProtocol::HttpJson)
+        );
+        let only_grpc = card(
+            Some(TransportProtocol::Other("LOCAL-SUBAGENT".into())),
+            vec![iface("http://h/grpc", TransportProtocol::Grpc)],
+        );
+        assert_eq!(
+            A2aClient::select_endpoint(&only_grpc),
+            (
+                "http://127.0.0.1:1/a2a/v1".to_string(),
+                TransportProtocol::JsonRpc
+            )
+        );
+    }
+
+    /// Every request advertises the A2UI extension (header) unless the client opts out, and
+    /// always asks for JSON.
+    #[test]
+    fn base_headers_advertise_a2ui_only_when_configured() {
+        let client = A2aClient::with_default_config().unwrap();
+        let headers = client.base_headers(Some(&A2aAuth::bearer("t")));
+        assert_eq!(headers.get(ACCEPT).unwrap(), "application/json");
+        assert_eq!(
+            headers.get("x-a2a-extensions").unwrap(),
+            A2UI_A2A_EXTENSION_URI
+        );
+        assert_eq!(headers.get(AUTHORIZATION).unwrap(), "Bearer t");
+
+        let quiet = A2aClient::new(A2aClientConfig {
+            advertise_a2ui: false,
+            ..A2aClientConfig::default()
+        })
+        .unwrap();
+        let headers = quiet.base_headers(None);
+        assert!(headers.get("x-a2a-extensions").is_none());
+        assert!(headers.get(AUTHORIZATION).is_none());
+    }
+
+    #[test]
+    fn default_config() {
+        let config = A2aClientConfig::default();
+        assert_eq!(config.timeout, Duration::from_secs(120));
+        assert!(config.advertise_a2ui);
+    }
+
+    /// An unparseable base URL is reported as such before any request is made.
+    #[tokio::test]
+    async fn discovery_rejects_an_invalid_url() {
+        let client = A2aClient::with_default_config().unwrap();
+        let err = client
+            .discover_agent_card("not a url", None)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, A2aError::InvalidUrl(ref raw, _) if raw == "not a url"),
+            "{err}"
+        );
     }
 }

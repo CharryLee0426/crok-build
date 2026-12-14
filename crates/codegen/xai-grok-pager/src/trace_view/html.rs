@@ -77,6 +77,55 @@ mod tests {
         assert!(html.contains("id=\"detail-lock\""));
     }
 
+    /// The report opens offline: nothing in the page (outside the trace payload) loads or fetches
+    /// anything, and every template marker is filled.
+    #[test]
+    fn report_template_has_no_network_references() {
+        let data: TraceData = serde_json::from_value(serde_json::json!({
+            "schema_version": 1, "source": "local", "session_id": "offline",
+            "title": "Offline", "model": null, "cwd": null, "created_at": null, "updated_at": null,
+            "summary": {
+                "event_count": 0, "turn_count": 0, "tool_count": 0, "error_count": 0,
+                "duration_ms": null, "input_tokens": null, "output_tokens": null,
+                "cached_input_tokens": null, "total_tokens": null
+            },
+            "events": [], "turns": [], "tools": [], "artifacts": [], "warnings": []
+        }))
+        .unwrap();
+        let html = render(&data).unwrap();
+        for marker in [
+            "/* TRACE_STYLES */",
+            "/* TRACE_SCRIPT */",
+            "<!-- TRACE_DATA -->",
+        ] {
+            assert!(!html.contains(marker), "{marker} left in the page");
+        }
+        let lowered = html.to_ascii_lowercase();
+        for needle in [
+            "http://",
+            "https://",
+            "fetch(",
+            "xmlhttprequest",
+            "websocket",
+            "@import",
+            "<link",
+            "<iframe",
+            " src=",
+        ] {
+            assert!(
+                !lowered.contains(needle),
+                "the report references `{needle}`"
+            );
+        }
+        // CSS `url(...)`; the script's local `URL.createObjectURL(` download is fine.
+        assert!(!html.contains("url("), "the styles load a `url(`");
+        assert_eq!(html.matches("id=\"trace-data\"").count(), 1);
+        assert!(
+            html.contains("default-src 'none'"),
+            "the page's CSP should forbid loading anything"
+        );
+    }
+
     #[test]
     fn report_preserves_payload_and_does_not_interpret_template_markers() {
         let data: TraceData = serde_json::from_value(serde_json::json!({

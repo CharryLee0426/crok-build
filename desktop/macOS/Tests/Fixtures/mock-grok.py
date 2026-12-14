@@ -11,6 +11,8 @@ CROK_FIXTURE_LOAD_DELAY (seconds) slows session/load, as a large real session is
 CROK_FIXTURE_HISTORY names a JSON file of {sessionId: [session updates]} to replay (an
 entry with `params` is a recorded record, sent with its own method and metadata).
 `fixture:wait` waits for Stop and `fixture:error` returns a protocol error.
+`fixture:cost` bills the turn as one model response (`response_completed` with the session's totals),
+and `_x.ai/session/usage` then answers with the session's tokens and cost, as the harness's ledger does.
 `fixture:long[:N[:M]]` streams one long agentic turn for performance tests: N rounds
 (default 3000) as fast as the client reads, then M rounds at a model's streaming pace (see
 `stream_long_task`); `fixture:mixed[:N[:M]]` is the same with rows of a real task's varied heights
@@ -105,6 +107,8 @@ class MockHarness:
         self.subagents = {}
         self.replayed_turns = {}
         self.replayed_usage = {}
+        # `fixture:cost`: what each session has been billed, in `_x.ai/session/usage`'s shape.
+        self.billed = {}
         # Another computer's choices, for `relay:` sessions: its own models, apart from this Mac's.
         self.relay_model_id = "other-claude"
         self.relay_reasoning_id = "medium"
@@ -432,6 +436,37 @@ Final paragraph.
         if seconds and call["output_tokens"]:
             update["tokens_per_sec"] = round(call["output_tokens"] / seconds, 1)
         self.emit({"method": "_x.ai/session/update", "params": {"sessionId": session_id, "update": update}})
+
+    # One `fixture:cost` turn: $0.01234 (10^10 ticks to the dollar) for 1,200 prompt tokens, 800 of them cached.
+    TURN_BILL = {"inputTokens": 1_200, "cachedReadTokens": 800, "outputTokens": 300, "reasoningTokens": 20,
+                 "modelCalls": 1, "apiDurationMs": 1_500, "costUsdTicks": 123_400_000}
+
+    def bill_turn(self, session_id):
+        """`fixture:cost`: counts the turn as one model response, reported as the harness reports it."""
+        with self.state_lock:
+            usage = self.billed.setdefault(session_id, dict.fromkeys(self.TURN_BILL, 0))
+            for key, value in self.TURN_BILL.items():
+                usage[key] += value
+            usage = dict(usage)
+        call = {"input_tokens": self.TURN_BILL["inputTokens"] - self.TURN_BILL["cachedReadTokens"],
+                "output_tokens": self.TURN_BILL["outputTokens"],
+                "cache_read_input_tokens": self.TURN_BILL["cachedReadTokens"], "cache_creation_input_tokens": 0}
+        totals = {"input_tokens": usage["inputTokens"] - usage["cachedReadTokens"], "output_tokens": usage["outputTokens"],
+                  "cache_read_input_tokens": usage["cachedReadTokens"], "cache_creation_input_tokens": 0}
+        self.emit({"method": "_x.ai/session/update", "params": {"sessionId": session_id, "update": {
+            "sessionUpdate": "response_completed", "stop_reason": "end_turn", "usage": call, "session_usage": totals,
+            "tokens_per_sec": 200.0}}})
+
+    def session_usage(self, request_id, params):
+        """`_x.ai/session/usage` for a session of this computer: its totals since it began."""
+        session_id = params.get("sessionId", "")
+        with self.state_lock:
+            usage = dict(self.billed.get(session_id, {}))
+        if usage:
+            usage["totalTokens"] = usage["inputTokens"] + usage["outputTokens"]
+        else:
+            usage = {"inputTokens": 0, "outputTokens": 0, "totalTokens": 0, "modelCalls": 0}
+        self.result(request_id, {"usage": usage})
 
     def replay_session(self, session_id, stop, turn=None):
         """`fixture:replay`: plays a recorded session back as one turn. CROK_FIXTURE_REPLAY names
@@ -911,6 +946,65 @@ Final paragraph.
             detail = "Offline fixture completed. No commands were executed and no files were changed."
             if interaction is not None:
                 detail += "\nClient reply: " + json.dumps(interaction, sort_keys=True)
+            if "fixture:a2ui" in prompt:
+                a2ui_snapshot = {
+                    "version": "1.0",
+                    "surfaceId": "fixture_deploy_card",
+                    "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+                    "sendDataModel": True,
+                    "root": "root",
+                    "title": "Deploy Release",
+                    "components": [
+                        {"id": "root", "component": "Column", "children": ["hdr", "env", "go"]},
+                        {"id": "hdr", "component": "Text", "text": "Select deployment target", "variant": "h2"},
+                        {
+                            "id": "env",
+                            "component": "ChoicePicker",
+                            "label": "Environment",
+                            "variant": "mutuallyExclusive",
+                            "options": [
+                                {"label": "Staging", "value": "staging"},
+                                {"label": "Production", "value": "prod"},
+                            ],
+                            "value": {"@path": "/env"},
+                        },
+                        {
+                            "id": "go",
+                            "component": "Button",
+                            "label": "Deploy",
+                            "variant": "primary",
+                            "action": {"event": {"name": "deploy", "context": {"env": {"@path": "/env"}}}},
+                        },
+                    ],
+                    "dataModel": {"env": "staging"},
+                    "deleted": False,
+                }
+                a2ui_update = {
+                    "sessionUpdate": "a2ui_surface",
+                    "surface_id": "fixture_deploy_card",
+                    "catalog_id": a2ui_snapshot["catalogId"],
+                    "title": "Deploy Release",
+                    "messages": [],
+                    "snapshot": a2ui_snapshot,
+                    "deleted": False,
+                }
+                self.update(session_id, {
+                    "sessionUpdate": "tool_call_update",
+                    "toolCallId": tool_id,
+                    "title": "Render UI · Deploy Release",
+                    "status": "completed",
+                    "content": [{"type": "content", "content": {"type": "text", "text": "Rendered A2UI surface(s): fixture_deploy_card."}}],
+                    "rawOutput": {"type": "RenderA2ui", "ok": True, "surface_ids": ["fixture_deploy_card"], "message": "Rendered.", "snapshots": [a2ui_snapshot]},
+                })
+                with self.state_lock:
+                    self.history.setdefault(session_id, []).append({
+                        "method": "_x.ai/session/update",
+                        "params": {"params": {"sessionId": session_id, "update": a2ui_update}},
+                    })
+                self.emit({"method": "_x.ai/session_notification", "params": {"sessionId": session_id, "update": a2ui_update}})
+                self.update(session_id, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Rendered interactive Deploy Release card."}})
+                finish("end_turn")
+                return
             self.update(session_id, {"sessionUpdate": "tool_call_update", "toolCallId": tool_id, "status": "completed", "content": [{"type": "content", "content": {"type": "text", "text": detail}}]})
             answer = "## Ready to build\n\nThis is an **offline test fixture**, connected over the same ACP transport as Crok Build.\n\n- Streamed conversation and tool activity\n- Project-scoped tasks and session history\n- Native approvals, model selection, and workspace changes\n\n```swift\nlet nextStep = \"Build something useful\"\n```\n\nThe installed app uses its bundled Crok runtime automatically."
             if attachments:
@@ -926,6 +1020,8 @@ Final paragraph.
                 {"content": "Summarize the result", "priority": "medium", "status": "completed"},
             ]})
             self.finish_fixture_subagent(session_id)
+            if "fixture:cost" in prompt:
+                self.bill_turn(session_id)
             finish("end_turn")
             if "fixture:remote" in prompt:
                 threading.Thread(target=self.remote_turn, args=(session_id, "fixture:remote-wait" in prompt), daemon=True).start()
@@ -1018,6 +1114,8 @@ Final paragraph.
             self.relay_info(request_id, params)
         elif method == "_x.ai/session/usage" and str(params.get("sessionId", "")).startswith("relay:"):
             self.relay_usage(request_id, params)
+        elif method == "_x.ai/session/usage":
+            self.session_usage(request_id, params)
         elif method == "_x.ai/models/list":
             self.result(request_id, {"result": self.models()})
         elif method == "_x.ai/commands/list":
@@ -1121,6 +1219,47 @@ Final paragraph.
                 return
             question = params["question"].rsplit("New side question: ", 1)[-1]
             self.result(request_id, {"result": {"answer": "Offline fixture side answer to: " + question}})
+        elif method == "_x.ai/a2ui/action":
+            session_id = params.get("sessionId")
+            surface_id = params.get("surfaceId") or "fixture_deploy_card"
+            action_name = params.get("name") or "click"
+            data_model = params.get("dataModel") if isinstance(params.get("dataModel"), dict) else {}
+            if session_id not in self.sessions:
+                self.error(request_id, -32602, "Unknown fixture session.")
+                return
+            env = data_model.get("env") or params.get("context", {}).get("env") or "staging"
+            updated_snapshot = {
+                "version": "1.0",
+                "surfaceId": surface_id,
+                "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+                "sendDataModel": True,
+                "root": "root",
+                "title": "Deploy Release",
+                "components": [
+                    {"id": "root", "component": "Column", "children": ["hdr", "status"]},
+                    {"id": "hdr", "component": "Text", "text": "Deployment Submitted", "variant": "h2"},
+                    {"id": "status", "component": "Text", "text": f"Action `{action_name}` confirmed for **{env}**.", "variant": "body"},
+                ],
+                "dataModel": {**data_model, "env": env, "confirmed": True},
+                "deleted": False,
+            }
+            a2ui_update = {
+                "sessionUpdate": "a2ui_surface",
+                "surface_id": surface_id,
+                "catalog_id": updated_snapshot["catalogId"],
+                "title": "Deploy Release",
+                "messages": [],
+                "snapshot": updated_snapshot,
+                "deleted": False,
+            }
+            with self.state_lock:
+                self.history.setdefault(session_id, []).append({
+                    "method": "_x.ai/session/update",
+                    "params": {"params": {"sessionId": session_id, "update": a2ui_update}},
+                })
+            self.emit({"method": "_x.ai/session_notification", "params": {"sessionId": session_id, "update": a2ui_update}})
+            self.update(session_id, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"Confirmed `{action_name}` for {env}."}})
+            self.result(request_id, {"ok": True, "surfaceId": surface_id, "action": action_name, "stopReason": "end_turn"})
         elif method == "_x.ai/recap":
             session_id = params.get("sessionId")
             if session_id not in self.sessions:

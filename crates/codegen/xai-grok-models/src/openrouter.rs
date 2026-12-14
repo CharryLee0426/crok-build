@@ -624,4 +624,96 @@ mod tests {
             "provider/available-offline"
         );
     }
+
+    /// One model's prices come from the cache on disk, then from memory, without a copy of
+    /// the catalog; an unknown id or an unreadable cache has none.
+    #[test]
+    fn cached_pricing_reads_one_model() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("models.json");
+        let priced: OpenRouterModel = serde_json::from_value(serde_json::json!({
+            "id": "provider/priced",
+            "pricing": {"prompt": "0.000001", "completion": "0.000002", "input_cache_read": "0"}
+        }))
+        .unwrap();
+        write_cache(
+            &path,
+            &CachedCatalog {
+                version: CACHE_VERSION,
+                fetched_at: 1,
+                models: vec![priced.clone(), model("provider/unpriced")],
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            cached_pricing(&path, "provider/priced"),
+            Some(priced.pricing.clone())
+        );
+        // Now in memory: still found after the file is gone.
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(
+            cached_pricing(&path, "provider/priced"),
+            Some(priced.pricing)
+        );
+        assert_eq!(
+            cached_pricing(&path, "provider/unpriced"),
+            Some(OpenRouterPricing::default())
+        );
+        assert_eq!(cached_pricing(&path, "openrouter/provider/priced"), None);
+        assert_eq!(cached_pricing(&path, "provider/absent"), None);
+        assert_eq!(
+            cached_pricing(&dir.path().join("missing.json"), "provider/priced"),
+            None
+        );
+    }
+
+    /// Nulls where objects or lists are expected read as empty, and reasoning support is
+    /// either parameter name.
+    #[test]
+    fn nulls_and_parameters() {
+        let sparse: OpenRouterModel = serde_json::from_value(serde_json::json!({
+            "id": "p/m", "supported_parameters": null, "architecture": null,
+            "top_provider": null, "pricing": null, "reasoning": null, "description": null
+        }))
+        .unwrap();
+        assert!(
+            !sparse.supports_tools() && !sparse.supports_images() && !sparse.supports_reasoning()
+        );
+        assert_eq!(sparse.default_output_limit(), None);
+        assert_eq!(sparse.pricing, OpenRouterPricing::default());
+        let effort: OpenRouterModel = serde_json::from_value(serde_json::json!({
+            "id": "p/r", "supported_parameters": ["reasoning_effort", "temperature"],
+            "reasoning": {"supported_efforts": ["low", "high"], "default_effort": "high"}
+        }))
+        .unwrap();
+        assert!(effort.supports_reasoning());
+        assert!(effort.supports_parameter("temperature"));
+        assert!(!effort.supports_parameter("tools"));
+        assert_eq!(effort.reasoning.supported_efforts, ["low", "high"]);
+    }
+
+    /// The catalog is kept sorted by id; a repeated id keeps its last entry; a model whose
+    /// outputs include text is a chat model even when it also makes images.
+    #[test]
+    fn normalized_catalogs_are_sorted_chat_models() {
+        let entry = |value: serde_json::Value| -> OpenRouterModel {
+            serde_json::from_value(value).unwrap()
+        };
+        let models = normalize_models(vec![
+            entry(serde_json::json!({"id": "z/model", "name": "Z"})),
+            entry(serde_json::json!({"id": "a/model", "name": "Old"})),
+            entry(serde_json::json!({"id": "a/model", "name": "New"})),
+            entry(serde_json::json!({"id": "m/both", "architecture": {"output_modalities": ["image", "text"]}})),
+            entry(serde_json::json!({"id": "m/audio", "architecture": {"output_modalities": ["audio"]}})),
+        ])
+        .unwrap();
+        let summary: Vec<_> = models
+            .iter()
+            .map(|m| (m.id.as_str(), m.name.as_str()))
+            .collect();
+        assert_eq!(
+            summary,
+            [("a/model", "New"), ("m/both", "m/both"), ("z/model", "Z")]
+        );
+    }
 }

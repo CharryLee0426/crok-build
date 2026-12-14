@@ -320,10 +320,47 @@ extension DemoWorld {
             PromptCommand(id: "c-mockups-1", clientId: "demo-client-m1", text: "Make the Settings screen match these two mockups. The spec is in the PDF.", status: .done, error: nil, fromLabel: "Charlie's iPhone", fromDeviceId: "demo-phone", mine: true, createdAt: mockupsAt, updatedAt: mockupsAt + 121_000),
         ]
 
-        sessions = [
+        var allSessions = [
             flaky, darkMode, deps, relay, bench, pager, notes, old, pricing, changelog, releaseScript, settingsI18n, lexer,
             mockups,
         ]
+        if UserDefaults.standard.bool(forKey: "CrokDemoA2UI") {
+            let deployPayload = """
+            {"version":"1.0","surfaceId":"fixture_deploy_card","catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json","sendDataModel":true,"root":"root","title":"Deploy Release","components":[{"id":"root","component":"Column","children":["hdr","env","go"]},{"id":"hdr","component":"Text","text":"Select deployment target","variant":"h2"},{"id":"env","component":"ChoicePicker","label":"Environment","variant":"mutuallyExclusive","options":[{"label":"Staging","value":"staging"},{"label":"Production","value":"prod"}],"value":{"@path":"/env"}},{"id":"go","component":"Button","label":"Deploy","variant":"primary","action":{"event":{"name":"deploy","context":{"env":{"@path":"/env"}}}}}],"dataModel":{"env":"staging"},"deleted":false}
+            """
+            var a2uiDeploy = Session(
+                detail: detail(
+                    "s-a2ui-deploy", title: "Deploy Release (A2UI)", cwd: crokBuild, device: "mbp", app: .desktop,
+                    status: .idle, online: true, last: t - 10_000, created: t - 60_000, branch: "charlie/dev"),
+                events: [], commands: [], preview: "Rendered interactive Deploy Release card.", previewKind: .assistant,
+                projectPath: crokBuild)
+            a2uiDeploy.events = [
+                TranscriptEvent(id: "e-a2ui-d1", seq: 1, key: "a2ui-d1", kind: .user, text: "Show me an interactive deployment card to choose the release environment.", origin: "remote", fromLabel: "Charlie's iPhone", at: t - 50_000),
+                TranscriptEvent(id: "e-a2ui-d2", seq: 2, key: "a2ui-d2", kind: .tool, text: "Rendered A2UI surface(s): fixture_deploy_card.", title: "Render UI · Deploy Release", toolKind: "other", status: "completed", at: t - 40_000),
+                TranscriptEvent(id: "e-a2ui-d3", seq: 3, key: "a2ui:fixture_deploy_card", kind: .a2ui, text: deployPayload, title: "Deploy Release", at: t - 30_000),
+                TranscriptEvent(id: "e-a2ui-d4", seq: 4, key: "a2ui-d4", kind: .assistant, text: "Rendered interactive Deploy Release card.", at: t - 20_000),
+            ]
+
+            let richPayload = """
+            {"version":"1.0","surfaceId":"release_readiness_card","root":"root_col","title":"Release Readiness & Rollout","sendDataModel":true,"components":[{"id":"root_col","component":{"Column":{"children":{"explicitList":["hero","subtitle","tabs_panel","actions_row"]}}}},{"id":"hero","component":{"Text":{"text":{"literalString":"Crok iOS **v2.2.2** — Zero-Config A2UI"},"usageHint":"h2"}}},{"id":"subtitle","component":{"Text":{"text":{"literalString":"Native SwiftUI card (`v1.0` + `v0.8`/`v0.9` compat)."},"usageHint":"caption"}}},{"id":"tabs_panel","component":"Tabs","tabs":[{"title":"Rollout Settings","child":"form_card"},{"title":"Verification","child":"summary_card"}]},{"id":"form_card","component":"Card","child":"form_col"},{"id":"form_col","component":"Column","children":["channel_picker","rollout_slider","email_field","notify_check"]},{"id":"channel_picker","component":"ChoicePicker","label":"Release Channel","variant":"mutuallyExclusive","options":[{"label":"Canary","value":"canary"},{"label":"Staging","value":"staging"},{"label":"Production","value":"prod"}],"value":{"@path":"/channel"}},{"id":"rollout_slider","component":"Slider","label":"Traffic Percentage (%)","min":5,"max":100,"value":{"@path":"/percent"}},{"id":"email_field","component":"TextField","label":"On-Call Approver Email","placeholder":"oncall@x.ai","value":{"@path":"/approver"},"@checks":[{"condition":{"@call":"required","args":{"value":{"@path":"/approver"}}},"message":"Approver email is required."},{"condition":{"@call":"email","args":{"value":{"@path":"/approver"}}},"message":"Enter a valid email address before shipping."}]},{"id":"notify_check","component":"CheckBox","label":"Post release summary to #releases","value":{"@path":"/announce"}},{"id":"summary_card","component":"Card","child":"summary_text"},{"id":"summary_text","component":"Text","text":"All Rust, macOS, iOS, Android, and WebUI checks passed."},{"id":"actions_row","component":"Row","children":["docs_btn","ship_btn"]},{"id":"docs_btn","component":"Button","label":"Changelog","variant":"secondary","action":{"functionCall":{"call":"openUrl","args":{"url":"https://a2ui.org/specification/v1_0/"}}}},{"id":"ship_btn","component":"Button","label":"Approve & Ship","variant":"primary","action":{"event":{"name":"ship_release","context":{"channel":{"@path":"/channel"},"approver":{"@path":"/approver"}}}}}],"dataModel":{"channel":"prod","percent":25,"approver":"not-a-valid-email","announce":true},"deleted":false}
+            """
+            let closedPayload = """
+            {"version":"1.0","surfaceId":"old_wizard","title":"Setup Wizard","components":[],"dataModel":{},"deleted":true}
+            """
+            var a2uiRich = Session(
+                detail: detail(
+                    "s-a2ui-rich", title: "Release Readiness (A2UI)", cwd: crokBuild, device: "mbp", app: .desktop,
+                    status: .idle, online: true, last: t - 5_000, created: t - 45_000, branch: "charlie/dev"),
+                events: [], commands: [], preview: "Release Readiness & Rollout", previewKind: .a2ui,
+                projectPath: crokBuild)
+            a2uiRich.events = [
+                TranscriptEvent(id: "e-a2ui-r1", seq: 1, key: "a2ui-r1", kind: .user, text: "Build an interactive release readiness card with rollout controls and validation.", origin: "remote", fromLabel: "Charlie's iPhone", at: t - 40_000),
+                TranscriptEvent(id: "e-a2ui-r2", seq: 2, key: "a2ui:old_wizard", kind: .a2ui, text: closedPayload, title: "Setup Wizard", at: t - 30_000),
+                TranscriptEvent(id: "e-a2ui-r3", seq: 3, key: "a2ui:release_readiness_card", kind: .a2ui, text: richPayload, title: "Release Readiness & Rollout", at: t - 20_000),
+            ]
+            allSessions.insert(contentsOf: [a2uiDeploy, a2uiRich], at: 0)
+        }
+        sessions = allSessions
             .map { session in
                 var session = session
                 session.detail.eventSeq = session.events.map(\.seq).max() ?? 0

@@ -108,8 +108,13 @@ final class SidePanelSnapshotTests: XCTestCase {
                 SubagentState(id: "sub-2", title: "Check L10n parity", agentType: "reviewer", status: "completed", tokensUsed: 3_200, toolCalls: 2, turns: 1),
             ])
         }
-        store.sidePanelTab = .overview
-        try write(SidePanelView(containerWidth: 1200).desktopEnvironment(store).frame(width: 400, height: 720).foregroundStyle(Theme.ink), "side-panel-overview", size: size)
+        if let taskID = store.state.selectedConversationID {
+            store.features.overview.noteCost(SessionCost(ticks: 4_213_000_000, modelCalls: 12), conversationID: taskID)
+        }
+        // The Overview floats over the conversation's top-right corner instead of filling a tab.
+        store.overviewCard = .expanded
+        try write(OverviewCardHost(availableHeight: 720).desktopEnvironment(store).frame(width: 360, height: 720, alignment: .topTrailing)
+                    .foregroundStyle(Theme.ink), "overview-card", size: CGSize(width: 360, height: 720))
     }
 
     func testComposerWithAttachments() throws {

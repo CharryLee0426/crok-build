@@ -659,4 +659,123 @@ mod tests {
         assert_eq!(unknown.supports_images(), None);
         assert!(unknown.effort.supported_levels.is_empty());
     }
+
+    fn effort(entry: serde_json::Value) -> MetaEffort {
+        meta_effort(&entry)
+    }
+
+    /// Effort levels are read from each shape compatible catalogs use, unknown levels
+    /// (including `none`) are dropped, and an empty default is no default.
+    #[test]
+    fn effort_shapes() {
+        let strings =
+            effort(serde_json::json!({"reasoning_efforts": ["none", "low", "turbo", "max"]}));
+        assert_eq!(strings.supported_levels, ["low", "max"]);
+        assert_eq!(strings.default_level, None);
+        let objects = effort(serde_json::json!({"reasoning_efforts": [
+            {"value": "minimal"}, {"id": "medium"}, {"label": "no value"}, 3
+        ]}));
+        assert_eq!(objects.supported_levels, ["minimal", "medium"]);
+        let nested = effort(serde_json::json!({
+            "reasoning_effort": {"supported_efforts": ["high", "xhigh"], "default_effort": "xhigh"}
+        }));
+        assert_eq!(nested.supported_levels, ["high", "xhigh"]);
+        assert_eq!(nested.default_level.as_deref(), Some("xhigh"));
+        let empty_default = effort(serde_json::json!({
+            "effort": {"supported_levels": ["low"], "default_level": ""}
+        }));
+        assert_eq!(empty_default.default_level, None);
+        // A plain string where an object is expected names nothing.
+        assert_eq!(
+            effort(serde_json::json!({"reasoning_effort": "high"})),
+            MetaEffort::default()
+        );
+        assert_eq!(effort(serde_json::json!({})), MetaEffort::default());
+    }
+
+    /// Alternative field names fill a listing, zeros are not limits, and modalities may sit
+    /// under `architecture`.
+    #[test]
+    fn alternative_field_names() {
+        let listed = |entry: serde_json::Value| MetaModel::from_listing(&entry);
+        let model = listed(serde_json::json!({
+            "id": "muse-other", "display_name": "Other", "context_window": 0,
+            "context_length": 500000, "max_output_tokens": 0, "max_completion_tokens": 4096,
+            "architecture": {"input_modalities": ["text", "image"]}
+        }))
+        .unwrap();
+        assert_eq!(model.name, "Other");
+        assert_eq!(model.context_window(), 500_000);
+        assert_eq!(model.max_output_tokens, Some(4_096));
+        assert_eq!(model.supports_images(), Some(true));
+        let max_tokens =
+            listed(serde_json::json!({"id": "muse-m", "name": "", "max_tokens": 77})).unwrap();
+        assert_eq!(max_tokens.max_output_tokens, Some(77));
+        assert_eq!(max_tokens.name, "muse-m");
+        assert!(listed(serde_json::json!({"name": "no id"})).is_none());
+        assert!(listed(serde_json::json!({"id": null})).is_none());
+        // Levels the listing names for a known model replace the known ones, default and all.
+        let spark =
+            listed(serde_json::json!({"id": "muse-spark-1.3", "reasoning_efforts": ["low"]}))
+                .unwrap();
+        assert_eq!(spark.effort.supported_levels, ["low"]);
+        assert_eq!(spark.effort.default_level, None);
+        assert_eq!(spark.name, "Muse Spark 1.3");
+    }
+
+    /// A catalog that serves a bare array instead of `{"data": [...]}` is read the same way;
+    /// the first of a repeated id wins.
+    #[tokio::test]
+    async fn a_bare_array_is_a_list_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("meta-models.json");
+        let body = serde_json::json!([
+            {"id": "muse-ember-1.0"}, {"id": "muse-x", "name": "First"}, {"id": "muse-x", "name": "Second"}
+        ])
+        .to_string();
+        let (url, server) = serve_once(200, body).await;
+        let models = refresh_models_from(&reqwest::Client::new(), &path, "LLM_k", true, &url)
+            .await
+            .unwrap();
+        server.await.unwrap();
+        let summary: Vec<_> = models
+            .iter()
+            .map(|m| (m.id.as_str(), m.name.as_str()))
+            .collect();
+        assert_eq!(
+            summary,
+            [("muse-ember-1.0", "Muse Ember"), ("muse-x", "First")]
+        );
+        assert_eq!(read_cached_models(&path).unwrap(), models);
+
+        for body in ["{}", "\"text\"", "[]"] {
+            let (url, server) = serve_once(200, body.into()).await;
+            let other = dir.path().join("other.json");
+            assert!(
+                refresh_models_from(&reqwest::Client::new(), &other, "LLM_k", true, &url)
+                    .await
+                    .is_err(),
+                "{body}"
+            );
+            server.await.unwrap();
+        }
+    }
+
+    /// Caches from another version or over the size limit are not read.
+    #[test]
+    fn unusable_caches_are_not_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let other_version = dir.path().join("v9.json");
+        std::fs::write(
+            &other_version,
+            serde_json::json!({"version": 9, "fetched_at": 1, "models": builtin_models()})
+                .to_string(),
+        )
+        .unwrap();
+        let oversized = dir.path().join("big.json");
+        std::fs::write(&oversized, " ".repeat(MAX_CATALOG_BYTES + 1)).unwrap();
+        for path in [other_version, oversized, dir.path().join("missing.json")] {
+            assert!(read_cached_models(&path).is_err(), "{}", path.display());
+        }
+    }
 }

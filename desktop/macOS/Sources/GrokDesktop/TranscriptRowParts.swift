@@ -20,6 +20,24 @@ enum TranscriptMetrics {
     static func columnWidth(in viewport: CGFloat) -> CGFloat {
         max(1, min(maxColumnWidth, viewport - horizontalPadding * 2))
     }
+
+    /// Beside something floating over the list's right side, the column keeps at least this width;
+    /// with less room than that it stays in the middle and the floating thing lies over it.
+    static let minimumBesideWidth: CGFloat = 480
+
+    /// Where the column of rows goes: in the middle, unless something floats over the list's right
+    /// side (`coveredTrailing`, the Overview card), when the column moves left to keep clear of it,
+    /// and then narrows, as long as it stays `minimumBesideWidth` wide.
+    static func column(in viewport: CGFloat, coveredTrailing: CGFloat = 0) -> (x: CGFloat, width: CGFloat) {
+        let width = columnWidth(in: viewport)
+        let centered = ((viewport - width) / 2).rounded(.down)
+        let limit = viewport - coveredTrailing
+        guard coveredTrailing > 0, centered + width > limit else { return (centered, width) }
+        let room = limit - horizontalPadding
+        guard room >= minimumBesideWidth else { return (centered, width) }
+        let fitted = min(width, room.rounded(.down))
+        return ((limit - fitted).rounded(.down), fitted)
+    }
 }
 
 /// The folded reasoning block's glimpse of its newest lines while it streams.

@@ -308,4 +308,76 @@ mod tests {
         assert!(keys[2].modifiers.ctrl);
         assert!(parse_sequence("   ").is_err());
     }
+
+    /// A lone `+` is the plus key; a trailing `+` without a key, or an unknown modifier, is
+    /// refused with the part that is wrong.
+    #[test]
+    fn plus_signs_and_bad_parts_are_read_carefully() {
+        assert_eq!(parse_chord("+").unwrap().key.key, "+");
+        assert!(parse_chord("+").unwrap().key.shifted);
+        assert_eq!(
+            parse_chord("ctrl+").unwrap_err(),
+            "'ctrl+' is not a key the browser knows"
+        );
+        assert_eq!(
+            parse_chord("hyper+a").unwrap_err(),
+            "'hyper' in 'hyper+a' is not a modifier key"
+        );
+        let shift_alone = parse_chord("shift").unwrap();
+        assert_eq!(shift_alone.key.code, "ShiftLeft");
+        assert_eq!(shift_alone.key.location, 1);
+        assert_eq!(shift_alone.cdp_modifiers(), 0);
+        assert!(parse_sequence("Enter ctrl+nope").is_err());
+    }
+
+    /// Every modifier has its DevTools bit, Shift alone keeps text typing, and the other
+    /// modifiers turn a key into a shortcut.
+    #[test]
+    fn modifier_bits_and_text_insertion() {
+        let all = parse_chord("alt+ctrl+meta+shift+a").unwrap();
+        assert_eq!(all.cdp_modifiers(), 1 | 2 | 4 | 8);
+        assert!(parse_chord("shift+a").unwrap().inserts_text());
+        for chord in ["alt+a", "cmd+a", "ctrl+a"] {
+            assert!(!parse_chord(chord).unwrap().inserts_text(), "{chord}");
+        }
+        assert!(
+            !parse_chord("Tab").unwrap().inserts_text(),
+            "Tab types no text"
+        );
+        assert_eq!(
+            parse_chord("Return").unwrap().key.text.as_deref(),
+            Some("\r")
+        );
+    }
+
+    /// Only plain Cmd/Ctrl shortcuts map to macOS editing commands; Alt or an unrelated key does not.
+    #[test]
+    fn editing_commands_need_cmd_or_ctrl_alone() {
+        let command = |chord: &str| parse_chord(chord).unwrap().mac_editing_command();
+        assert_eq!(command("cmd+c"), Some("copy"));
+        assert_eq!(command("ctrl+x"), Some("cut"));
+        assert_eq!(command("cmd+v"), Some("paste"));
+        assert_eq!(command("cmd+z"), Some("undo"));
+        assert_eq!(command("ctrl+y"), Some("redo"));
+        assert_eq!(command("cmd+alt+c"), None);
+        assert_eq!(command("cmd+shift+a"), None);
+        assert_eq!(command("cmd+s"), None);
+        assert_eq!(command("c"), None);
+    }
+
+    /// Function keys stop at F12, and characters outside a US layout are typed as text instead.
+    #[test]
+    fn function_keys_and_unknown_characters() {
+        assert_eq!(key_def("F1").unwrap().key_code, 112);
+        assert_eq!(key_def("f12").unwrap().code, "F12");
+        for name in ["F0", "F13", "Fx"] {
+            assert!(key_def(name).is_none(), "{name}");
+        }
+        assert!(char_def('é').is_none());
+        assert_eq!(char_def('\n').unwrap().key, "Enter");
+        assert_eq!(char_def('~').unwrap().code, "Backquote");
+        assert!(char_def('~').unwrap().shifted);
+        assert_eq!(key_def("BracketLeft").unwrap().key, "[");
+        assert_eq!(key_def("quote").unwrap().code, "Quote");
+    }
 }

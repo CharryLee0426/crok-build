@@ -1011,7 +1011,13 @@ pub struct CliAgentOverrides {
     pub disallowed_tools: Option<Vec<String>>,
     pub permission_rules: Vec<xai_grok_workspace::permission::types::PermissionRule>,
     pub max_turns: Option<u32>,
+    /// `--permission-mode` as it rewrites agent definitions (main agent and spawned subagents).
+    /// It does not reach the session's permission rules; that is [`Self::session_permission_mode`].
     pub permission_mode: Option<xai_grok_agent::config::PermissionMode>,
+    /// `--permission-mode` as the session's mode tier in permission resolution: outranks the settings `defaultMode`, is outranked by managed `defaultMode`.
+    /// Kept apart from [`Self::permission_mode`] so the interactive TUI can set it alone: its runtime mode switches must keep governing subagents.
+    pub session_permission_mode:
+        Option<xai_grok_workspace::permission::rules::DefaultPermissionMode>,
 }
 impl CliAgentOverrides {
     /// Apply to the *main-session* agent, which the operator defines directly: the flags are authoritative, so they replace the agent's own fields.

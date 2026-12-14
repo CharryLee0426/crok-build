@@ -821,6 +821,8 @@ async fn handle_notification(
                 deleted = a2ui.deleted,
                 "A2UI surface updated"
             );
+            let mut meta = None;
+            stamp_event_id(config, &mut meta);
             let notification = crate::extensions::notification::SessionNotification {
                 session_id: config.session_id.clone(),
                 update: crate::extensions::notification::SessionUpdate::A2uiSurface {
@@ -831,7 +833,7 @@ async fn handle_notification(
                     snapshot: a2ui.snapshot,
                     deleted: a2ui.deleted,
                 },
-                meta: None,
+                meta: meta.map(serde_json::Value::Object),
             };
             let _ = config.persistence.tx.send(PersistenceMsg::Update(
                 crate::session::storage::SessionUpdate::Xai(Box::new(notification.clone())),
@@ -854,6 +856,8 @@ async fn handle_notification(
                 disbanded = team.disbanded,
                 "A2A agent team updated"
             );
+            let mut meta = None;
+            stamp_event_id(config, &mut meta);
             let notification = crate::extensions::notification::SessionNotification {
                 session_id: config.session_id.clone(),
                 update: crate::extensions::notification::SessionUpdate::A2aTeamUpdated {
@@ -863,7 +867,7 @@ async fn handle_notification(
                     snapshot: team.snapshot,
                     disbanded: team.disbanded,
                 },
-                meta: None,
+                meta: meta.map(serde_json::Value::Object),
             };
             let _ = config.persistence.tx.send(PersistenceMsg::Update(
                 crate::session::storage::SessionUpdate::Xai(Box::new(notification.clone())),

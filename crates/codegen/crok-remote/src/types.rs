@@ -470,4 +470,239 @@ mod tests {
         assert_eq!(inbox.commands[0].kind, CommandType::Prompt);
         assert_eq!(inbox.views[0].session_id, "abc");
     }
+
+    use serde_json::json;
+
+    /// A command type from a newer relay is left alone instead of failing the whole inbox.
+    #[test]
+    fn command_types_parse_including_unknown_ones() {
+        for (wire, kind) in [
+            ("prompt", CommandType::Prompt),
+            ("cancel", CommandType::Cancel),
+            ("info", CommandType::Info),
+            ("history", CommandType::History),
+            ("answer", CommandType::Answer),
+            ("create", CommandType::Create),
+            ("config", CommandType::Config),
+            ("git", CommandType::Git),
+            ("a2ui_action", CommandType::A2uiAction),
+            ("teleport", CommandType::Unknown),
+        ] {
+            assert_eq!(
+                serde_json::from_value::<CommandType>(json!(wire)).unwrap(),
+                kind
+            );
+        }
+    }
+
+    #[test]
+    fn a_minimal_command_takes_its_defaults() {
+        let command: InboxCommand = serde_json::from_value(json!({
+            "_id": "c1", "sessionDocId": "s1", "sessionId": "abc", "type": "cancel",
+            "fromLabel": "Web", "createdAt": 3.0
+        }))
+        .unwrap();
+        assert_eq!(command.kind, CommandType::Cancel);
+        assert!(!command.adopt);
+        assert!(command.attachments.is_empty());
+        assert_eq!(command.cwd, None);
+        assert_eq!(command.text, None);
+        let inbox: Inbox = serde_json::from_value(json!({
+            "commands": [], "views": [], "serverTime": 1.0
+        }))
+        .unwrap();
+        assert_eq!(inbox.hosted, None);
+        assert!(!inbox.catalog_wanted);
+        let inbox: Inbox = serde_json::from_value(json!({
+            "commands": [], "views": [], "serverTime": 1.0, "hosted": ["a"], "catalogWanted": true
+        }))
+        .unwrap();
+        assert_eq!(inbox.hosted, Some(vec!["a".to_string()]));
+        assert!(inbox.catalog_wanted);
+    }
+
+    /// Download URLs come in with the inbox and never go back to the relay (they expire, and the relay refuses
+    /// fields it does not know).
+    #[test]
+    fn attachment_urls_are_read_but_never_sent() {
+        let attachment: Attachment = serde_json::from_value(json!({
+            "storageId": "st1", "name": "photo.png", "mimeType": "image/png", "size": 10.0,
+            "kind": "image", "width": 4.0, "height": 3.0,
+            "url": "https://relay.example/st1", "thumbUrl": "https://relay.example/th1"
+        }))
+        .unwrap();
+        assert_eq!(attachment.url.as_deref(), Some("https://relay.example/st1"));
+        assert_eq!(
+            attachment.thumb_url.as_deref(),
+            Some("https://relay.example/th1")
+        );
+        assert_eq!(
+            serde_json::to_value(&attachment).unwrap(),
+            json!({
+                "storageId": "st1", "name": "photo.png", "mimeType": "image/png", "size": 10.0,
+                "kind": "image", "width": 4.0, "height": 3.0
+            })
+        );
+        let local = Attachment {
+            storage_id: None,
+            thumb_id: None,
+            name: "notes.txt".into(),
+            mime_type: "text/plain".into(),
+            size: 1.0,
+            kind: AttachmentKind::File,
+            width: None,
+            height: None,
+            url: None,
+            thumb_url: None,
+        };
+        assert_eq!(
+            serde_json::to_value(&local).unwrap(),
+            json!({"name": "notes.txt", "mimeType": "text/plain", "size": 1.0, "kind": "file"})
+        );
+    }
+
+    #[test]
+    fn transcript_items_send_only_what_is_set() {
+        let event = EventInput {
+            key: "k".into(),
+            kind: EventKind::Tool,
+            text: "ls".into(),
+            title: Some("Run".into()),
+            tool_kind: Some("execute".into()),
+            status: None,
+            origin: None,
+            command_id: Some("c1".into()),
+            from_label: None,
+            attachments: None,
+            at: 5.0,
+        };
+        assert_eq!(
+            serde_json::to_value(&event).unwrap(),
+            json!({"key": "k", "kind": "tool", "text": "ls", "title": "Run", "toolKind": "execute",
+                   "commandId": "c1", "at": 5.0})
+        );
+        let back: EventInput =
+            serde_json::from_value(serde_json::to_value(&event).unwrap()).unwrap();
+        assert_eq!(back, event);
+    }
+
+    #[test]
+    fn merging_takes_only_the_fields_that_are_set() {
+        let mut fields = SessionFields {
+            title: Some("old".into()),
+            cwd: Some("/a".into()),
+            status: Some(SessionStatus::Running),
+            ..Default::default()
+        };
+        fields.merge(SessionFields {
+            title: Some("new".into()),
+            usage: Some(SessionUsage {
+                input_tokens: Some(10.0),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        assert_eq!(fields.title.as_deref(), Some("new"));
+        assert_eq!(fields.cwd.as_deref(), Some("/a"));
+        assert_eq!(fields.status, Some(SessionStatus::Running));
+        assert_eq!(
+            serde_json::to_value(fields.usage.as_ref().unwrap()).unwrap(),
+            json!({"inputTokens": 10.0})
+        );
+        assert!(!fields.is_empty());
+        assert!(fields.changes_to(&fields.clone()).is_empty());
+        // A field left out of the next state is not a change (nothing is cleared on the relay).
+        assert!(fields.changes_to(&SessionFields::default()).is_empty());
+    }
+
+    #[test]
+    fn pending_requests_and_catalogs_keep_their_wire_names() {
+        let pending = PendingInteraction {
+            id: "p1".into(),
+            kind: "question".into(),
+            title: "Which?".into(),
+            detail: None,
+            tool_kind: None,
+            options: vec![PendingOption {
+                option_id: "allow_once".into(),
+                name: "Allow".into(),
+                kind: "allow_once".into(),
+            }],
+            questions: Some(vec![PendingQuestion {
+                question: "Pick".into(),
+                multi_select: true,
+                options: vec![PendingQuestionOption {
+                    label: "A".into(),
+                    description: None,
+                }],
+            }]),
+            at: 1.0,
+        };
+        let value = serde_json::to_value(&pending).unwrap();
+        assert_eq!(value["options"][0]["optionId"], "allow_once");
+        assert_eq!(value["questions"][0]["multiSelect"], true);
+        assert!(value.get("detail").is_none());
+        assert_eq!(
+            serde_json::from_value::<PendingInteraction>(value).unwrap(),
+            pending
+        );
+
+        let entry = CatalogEntry {
+            session_id: "s".into(),
+            title: "t".into(),
+            cwd: "/w".into(),
+            project_path: "/w".into(),
+            created_at: 1.0,
+            last_activity_at: 2.0,
+            model: None,
+            effort: None,
+            git_branch: Some("main".into()),
+            preview: None,
+        };
+        assert_eq!(
+            serde_json::to_value(&entry).unwrap(),
+            json!({"sessionId": "s", "title": "t", "cwd": "/w", "projectPath": "/w", "createdAt": 1.0,
+                   "lastActivityAt": 2.0, "gitBranch": "main"})
+        );
+        let model = ModelOption {
+            id: "m".into(),
+            name: "M".into(),
+            description: None,
+            efforts: vec![EffortOption {
+                id: "high".into(),
+                name: "High".into(),
+                value: Some("high".into()),
+                description: None,
+            }],
+            default_effort: Some("high".into()),
+        };
+        assert_eq!(
+            serde_json::to_value(&model).unwrap(),
+            json!({"id": "m", "name": "M", "efforts": [{"id": "high", "name": "High", "value": "high"}],
+                   "defaultEffort": "high"})
+        );
+        assert_eq!(
+            serde_json::to_value(SlashCommand {
+                name: "review".into(),
+                description: "Review".into(),
+                hint: None
+            })
+            .unwrap(),
+            json!({"name": "review", "description": "Review"})
+        );
+        assert_eq!(
+            serde_json::to_value(CommandOutcome::Failed).unwrap(),
+            "failed"
+        );
+        assert_eq!(serde_json::to_value(SessionStatus::Error).unwrap(), "error");
+    }
+
+    #[test]
+    fn now_is_unix_milliseconds() {
+        let system = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as f64;
+        assert!((now_ms() - system).abs() < 5_000.0);
+    }
 }

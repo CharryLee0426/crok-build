@@ -359,6 +359,25 @@ impl SessionHandle {
         }
         rx.await.unwrap_or(Err("session actor died".to_string()))
     }
+    pub(crate) async fn sync_a2ui_data_model(
+        &self,
+        surface_id: String,
+        data_model: serde_json::Value,
+    ) {
+        let (tx, rx) = oneshot::channel();
+        if self
+            .cmd_tx
+            .send(SessionCommand::SyncA2uiDataModel {
+                surface_id,
+                data_model,
+                respond_to: tx,
+            })
+            .is_err()
+        {
+            return;
+        }
+        let _ = rx.await;
+    }
     pub async fn is_busy(&self) -> bool {
         let (tx, rx) = oneshot::channel();
         if self

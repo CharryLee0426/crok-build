@@ -195,4 +195,97 @@ pub(crate) mod tests {
         assert_eq!(followed.get(read), 2);
         assert_eq!(followed.get(read), 2);
     }
+
+    /// Removing the file, creating it again, and an edit that keeps its length all count as changes.
+    #[test]
+    fn removal_creation_and_same_length_edits_are_changes() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("agento11y.env");
+        let followed = Followed::new(path.clone());
+        let reads = std::cell::Cell::new(0);
+        let read = |p: &Path| {
+            reads.set(reads.get() + 1);
+            std::fs::read_to_string(p).ok()
+        };
+        assert_eq!(followed.get(read), None, "missing at first");
+        assert_eq!(followed.get(read), None);
+        assert_eq!(
+            reads.get(),
+            1,
+            "a file that stays missing is not read again"
+        );
+        write(&path, "one");
+        assert_eq!(followed.get(read).as_deref(), Some("one"));
+        // Same length, written a second later (both apps replace the file whole).
+        write(&path, "two");
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(SystemTime::now() + std::time::Duration::from_secs(1))
+            .unwrap();
+        assert_eq!(followed.get(read).as_deref(), Some("two"));
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(followed.get(read), None);
+        assert_eq!(reads.get(), 4);
+        assert_eq!(followed.path(), path);
+    }
+
+    #[test]
+    fn a_stamp_is_the_file_size_and_time_and_none_when_missing() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("config.toml");
+        assert_eq!(Stamp::of(&path), None);
+        write(&path, "abc");
+        let stamp = Stamp::of(&path).unwrap();
+        assert_eq!(stamp.len, 3);
+        assert_eq!(Stamp::of(&path), Some(stamp), "unchanged");
+        assert!(stamp.modified.is_some());
+    }
+
+    static LAYER_READS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    fn counted_layers(path: &Path) -> FeatureConfigLayers {
+        LAYER_READS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        user_file_only(path)
+    }
+
+    /// The switch is asked before every model call: the config is resolved again only when the
+    /// file moved, so an unchanged file costs one `stat`.
+    #[test]
+    fn the_config_tier_is_resolved_again_only_after_a_change() {
+        let home = tempfile::tempdir().unwrap();
+        let config = home.path().join("config.toml");
+        let switch = Switch {
+            config: Followed::new(config.clone()),
+            env: None,
+            layers: counted_layers,
+        };
+        let reads = || LAYER_READS.load(std::sync::atomic::Ordering::SeqCst);
+        for _ in 0..5 {
+            assert!(switch.is_on());
+        }
+        assert_eq!(reads(), 1);
+        write(&config, "[features]\nagent_observability = false\n");
+        for _ in 0..5 {
+            assert!(!switch.is_on());
+        }
+        assert_eq!(reads(), 2);
+    }
+
+    /// The test helper reads the key as crok's loader does: only a boolean says anything.
+    #[test]
+    fn a_config_that_does_not_parse_or_is_not_a_boolean_leaves_it_on() {
+        let home = tempfile::tempdir().unwrap();
+        let config = home.path().join("config.toml");
+        let switch = switch(&config, None);
+        write(&config, "[features\nagent_observability = false\n");
+        assert!(switch.is_on(), "half-written TOML");
+        write(&config, "[features]\nagent_observability = \"false\"\n");
+        assert!(switch.is_on(), "a string is not the switch");
+        write(&config, "agent_observability = false\n");
+        assert!(switch.is_on(), "outside [features]");
+        write(&config, "[features]\nagent_observability = false\n");
+        assert!(!switch.is_on());
+    }
 }

@@ -24,7 +24,12 @@ xai-grok-sampler = { path = "../xai-grok-sampler" }
 xai-tty-utils = { workspace = true }
 
 [dev-dependencies]
+# Harness events and collector payloads in the tests.
+serde_json = { workspace = true }
+# The end-to-end tests make a real model call through the sampler (tests/e2e_*.rs).
+tokio = { workspace = true }
 toml = { workspace = true }
+xai-grok-sampling-types = { path = "../xai-grok-sampling-types" }
 
 [lints]
 workspace = true

@@ -2273,30 +2273,32 @@ impl SessionActor {
                 "[exit_plan_mode] cursor SwitchMode(agent) with empty plan — skipping intercept"
             );
         }
-        let is_read_only = self
-            .agent
-            .borrow()
-            .tool_bridge()
-            .tool_kind(&call.function.name)
-            .map(|k| {
-                use xai_grok_tools::types::tool::ToolKind;
-                matches!(
-                    k,
-                    ToolKind::Read
-                        | ToolKind::Search
-                        | ToolKind::Lsp
-                        | ToolKind::ListDir
-                        | ToolKind::List
-                        | ToolKind::MemorySearch
-                        | ToolKind::MemoryGet
-                        | ToolKind::WebSearch
-                        | ToolKind::WebFetch
-                        | ToolKind::EnterPlan
-                        | ToolKind::ExitPlan
-                        | ToolKind::AskUser
-                )
-            })
-            .unwrap_or(false);
+        let is_read_only = call.function.name
+            == xai_grok_tools::implementations::grok_build::RENDER_A2UI_TOOL_NAME
+            || self
+                .agent
+                .borrow()
+                .tool_bridge()
+                .tool_kind(&call.function.name)
+                .map(|k| {
+                    use xai_grok_tools::types::tool::ToolKind;
+                    matches!(
+                        k,
+                        ToolKind::Read
+                            | ToolKind::Search
+                            | ToolKind::Lsp
+                            | ToolKind::ListDir
+                            | ToolKind::List
+                            | ToolKind::MemorySearch
+                            | ToolKind::MemoryGet
+                            | ToolKind::WebSearch
+                            | ToolKind::WebFetch
+                            | ToolKind::EnterPlan
+                            | ToolKind::ExitPlan
+                            | ToolKind::AskUser
+                    )
+                })
+                .unwrap_or(false);
         let arguments = match mcp_preparation.finish(raw_input, raw_arguments).await {
             Ok(arguments) => arguments,
             Err(error) => {

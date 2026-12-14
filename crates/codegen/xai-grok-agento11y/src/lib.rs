@@ -22,6 +22,9 @@ mod builtin;
 mod node;
 pub mod settings;
 mod switch;
+#[cfg(test)]
+#[cfg(unix)]
+mod test_support;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -266,6 +269,97 @@ mod tests {
             "localhost:8080"
         );
         assert_eq!(endpoint_host("agento11y.example/path"), "agento11y.example");
+    }
+
+    /// No credential can leak through the shown host, whatever the endpoint looks like.
+    #[test]
+    fn odd_endpoints_still_show_only_the_host() {
+        assert_eq!(endpoint_host("http://[::1]:4318/otlp"), "[::1]:4318");
+        assert_eq!(
+            endpoint_host("https://user:p@ss@stack.example/api"),
+            "stack.example",
+            "the password holds an @"
+        );
+        assert_eq!(
+            endpoint_host("https://stack.example#user@x"),
+            "stack.example"
+        );
+        assert_eq!(
+            endpoint_host("https://stack.example?next=a@b"),
+            "stack.example"
+        );
+        assert_eq!(endpoint_host("user:glc_x@stack.example"), "stack.example");
+        assert_eq!(endpoint_host(""), "");
+    }
+
+    /// A settings file others can read still applies, and the log says once (until it changes) to
+    /// chmod it; one that cannot be read sends nothing and says why.
+    #[cfg(unix)]
+    #[test]
+    fn a_readable_by_others_or_unreadable_settings_file_is_logged() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().unwrap();
+        let env_file = home.path().join(settings::ENV_FILE_NAME);
+        let log =
+            || std::fs::read_to_string(home.path().join("logs/agento11y.log")).unwrap_or_default();
+        let reporter = reporter(home.path(), None);
+        std::fs::write(&env_file, "AGENTO11Y_ENDPOINT=https://mine.example\n").unwrap();
+        std::fs::set_permissions(&env_file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(reporter.is_active());
+        assert!(reporter.describe().contains("https://mine.example"));
+        let warning = format!(
+            "{} can be read by other users; it holds a token: chmod 600 it",
+            env_file.display()
+        );
+        assert_eq!(log().matches(&warning).count(), 1, "{}", log());
+
+        std::fs::remove_file(&env_file).unwrap();
+        std::fs::create_dir(&env_file).unwrap();
+        assert!(!reporter.is_active());
+        assert!(reporter.describe().contains("no destination"));
+        assert!(
+            log().contains(&format!("{} cannot be read (", env_file.display())),
+            "{}",
+            log()
+        );
+        assert!(log().contains("nothing is sent until it can"));
+    }
+
+    /// Records reach the bridge only while the switch is on: switched off, the reporter drops them
+    /// before they are queued, and switched on again it sends the next ones.
+    #[cfg(unix)]
+    #[test]
+    fn records_made_while_switched_off_are_never_sent() {
+        use crate::test_support::{runs, step_event, stub_runtime, wait_until};
+        let home = tempfile::tempdir().unwrap();
+        let stub = home.path().join("stub");
+        let node = stub_runtime(&stub, false);
+        let config = home.path().join("config.toml");
+        write(
+            &home.path().join(settings::ENV_FILE_NAME),
+            &format!(
+                "AGENTO11Y_ENDPOINT=http://127.0.0.1:9\nCROK_AGENTO11Y_NODE={}\n",
+                node.display()
+            ),
+        );
+        let reporter = reporter(home.path(), None);
+        reporter.record_event(step_event("lib-on-1"));
+        write(&config, "[features]\nagent_observability = false\n");
+        assert!(!reporter.is_active());
+        reporter.record_event(step_event("lib-off"));
+        std::fs::remove_file(&config).unwrap();
+        reporter.record_event(step_event("lib-on-2"));
+        wait_until(
+            "two records at the runtime",
+            std::time::Duration::from_secs(20),
+            || runs(&stub).iter().map(|run| run.lines.len()).sum::<usize>() >= 2,
+        );
+        let lines: Vec<String> = runs(&stub).into_iter().flat_map(|run| run.lines).collect();
+        let [on_1, on_2] = lines.as_slice() else {
+            panic!("two lines, not {lines:?}");
+        };
+        assert!(on_1.contains("\"conversationId\":\"lib-on-1\""), "{on_1}");
+        assert!(on_2.contains("\"conversationId\":\"lib-on-2\""), "{on_2}");
     }
 
     #[test]

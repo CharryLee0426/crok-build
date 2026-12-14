@@ -124,3 +124,7 @@ pub async fn start_a2a_server(options: A2aServeOptions) -> Result<A2aServerHandl
     });
     A2aServerHandle::start(cfg, executor).await
 }
+
+#[cfg(test)]
+#[path = "a2a_server_tests.rs"]
+mod tests;

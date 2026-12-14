@@ -1434,6 +1434,7 @@ fn inputs_trusted(
         managed: DEFAULT_MANAGED.get_or_init(ManagedSettings::default),
         managed_config_rules: Vec::new(),
         project_trusted,
+        cli_mode: None,
     }
 }
 
@@ -1447,6 +1448,7 @@ fn inputs_with_managed<'a>(
         managed,
         managed_config_rules: Vec::new(),
         project_trusted: true,
+        cli_mode: None,
     }
 }
 
@@ -2160,6 +2162,7 @@ fn fallback_pinned_lock_param_controls_catchall_drop() {
         tmp.path(),
         true,
         None,
+        None,
     ))
     .expect("rules resolve");
     assert!(
@@ -2172,6 +2175,7 @@ fn fallback_pinned_lock_param_controls_catchall_drop() {
         tmp.path(),
         true,
         Some(&lock),
+        None,
     ))
     .expect("skip-only resolution survives");
     assert!(
@@ -2991,4 +2995,248 @@ fn explicit_default_mode_blocks_permission_mode_hint() {
             "{label}"
         );
     }
+}
+
+// ── CLI `--permission-mode` tier ────────────────────────────────────────────────
+
+/// [`inputs`] carrying a CLI `--permission-mode`.
+fn inputs_with_cli(cli_mode: DefaultPermissionMode) -> ResolveInputs<'static> {
+    ResolveInputs {
+        cli_mode: Some(cli_mode),
+        ..inputs(None)
+    }
+}
+
+fn write_project_settings(dir: &Path, json: &str) {
+    let claude_dir = dir.join(".claude");
+    std::fs::create_dir_all(&claude_dir).unwrap();
+    std::fs::write(claude_dir.join("settings.json"), json).unwrap();
+}
+
+/// The synthetic `Allow Edit` catch-all that `acceptEdits` adds.
+fn allows_all_edits(config: &PermissionConfig) -> bool {
+    config
+        .rules
+        .iter()
+        .any(|r| r.action == RuleAction::Allow && r.tool == ToolFilter::Edit && r.pattern.is_none())
+}
+
+fn rule_shapes(
+    config: &PermissionConfig,
+) -> Vec<(RuleAction, ToolFilter, Option<String>, PatternMode)> {
+    config
+        .rules
+        .iter()
+        .map(|r| (r.action, r.tool.clone(), r.pattern.clone(), r.pattern_mode))
+        .collect()
+}
+
+/// CLI `acceptEdits` resolves as a settings `defaultMode: acceptEdits` does: the same synthetic rule and prompt policy, an explicit mode, and command-line provenance.
+#[test]
+fn cli_accept_edits_resolves_like_settings_accept_edits() {
+    let _home = isolated_home();
+    let settings_dir = tempfile::tempdir().unwrap();
+    write_project_settings(settings_dir.path(), r#"{"defaultMode": "acceptEdits"}"#);
+    let from_settings = block_on(resolve_permissions_with_provenance_inner(
+        settings_dir.path(),
+        inputs(None),
+    ))
+    .expect("settings acceptEdits resolves");
+
+    let bare_dir = tempfile::tempdir().unwrap();
+    let from_cli = block_on(resolve_permissions_with_provenance_inner(
+        bare_dir.path(),
+        inputs_with_cli(DefaultPermissionMode::AcceptEdits),
+    ))
+    .expect("CLI acceptEdits resolves with no settings file");
+
+    assert!(allows_all_edits(&from_cli.config));
+    assert_eq!(
+        rule_shapes(&from_cli.config),
+        rule_shapes(&from_settings.config)
+    );
+    assert_eq!(
+        from_cli.config.prompt_policy,
+        from_settings.config.prompt_policy
+    );
+    assert_eq!(from_cli.config.prompt_policy, PromptPolicy::Ask);
+    assert!(from_cli.config.default_mode_configured);
+    assert!(from_settings.config.default_mode_configured);
+    assert_eq!(from_cli.sources, vec![RequirementSource::CommandLine]);
+    assert!(from_cli.skipped.is_empty());
+}
+
+/// The CLI mode outranks the settings `defaultMode` in both directions; settings allow/deny rules still merge.
+#[test]
+fn cli_mode_outranks_settings_default_mode() {
+    let _home = isolated_home();
+
+    // Looser CLI over a stricter file: acceptEdits beats dontAsk.
+    let strict = tempfile::tempdir().unwrap();
+    write_project_settings(
+        strict.path(),
+        r#"{"defaultMode": "dontAsk", "permissions": {"allow": ["Bash(ls)"], "deny": ["Edit(secrets/**)"]}}"#,
+    );
+    let resolved = block_on(resolve_permissions_with_provenance_inner(
+        strict.path(),
+        inputs_with_cli(DefaultPermissionMode::AcceptEdits),
+    ))
+    .expect("resolution");
+    assert_eq!(
+        resolved.config.prompt_policy,
+        PromptPolicy::Ask,
+        "settings dontAsk must not apply under CLI acceptEdits"
+    );
+    assert!(allows_all_edits(&resolved.config));
+    assert!(
+        resolved
+            .config
+            .rules
+            .iter()
+            .any(|r| r.action == RuleAction::Allow
+                && r.tool == ToolFilter::Bash
+                && r.pattern.as_deref() == Some("ls"))
+    );
+    assert!(
+        resolved
+            .config
+            .rules
+            .iter()
+            .any(|r| r.action == RuleAction::Deny
+                && r.tool == ToolFilter::Edit
+                && r.pattern.as_deref() == Some("secrets/**"))
+    );
+
+    // Stricter CLI over a looser file: default drops the file's acceptEdits rule.
+    let loose = tempfile::tempdir().unwrap();
+    write_project_settings(loose.path(), r#"{"defaultMode": "acceptEdits"}"#);
+    let resolved = block_on(resolve_permissions_with_provenance_inner(
+        loose.path(),
+        inputs_with_cli(DefaultPermissionMode::Default),
+    ))
+    .expect("an explicit CLI mode resolves even with no rules");
+    assert!(
+        !allows_all_edits(&resolved.config),
+        "settings acceptEdits must not apply under CLI default"
+    );
+    assert_eq!(resolved.config.prompt_policy, PromptPolicy::Ask);
+    assert!(resolved.config.default_mode_configured);
+}
+
+/// CLI `dontAsk` carries the same deny prompt policy as the settings mode.
+#[test]
+fn cli_dont_ask_sets_deny_prompt_policy() {
+    let _home = isolated_home();
+    let tmp = tempfile::tempdir().unwrap();
+    let resolved = block_on(resolve_permissions_with_provenance_inner(
+        tmp.path(),
+        inputs_with_cli(DefaultPermissionMode::DontAsk),
+    ))
+    .expect("rule-less explicit mode resolves");
+    assert_eq!(resolved.config.prompt_policy, PromptPolicy::Deny);
+    assert!(resolved.config.rules.is_empty());
+    assert!(resolved.config.default_mode_configured);
+}
+
+/// Managed `defaultMode` outranks the CLI mode; the overridden flag is recorded for inspect.
+#[test]
+fn managed_default_mode_outranks_cli_mode() {
+    let _home = isolated_home();
+    let tmp = tempfile::tempdir().unwrap();
+    let managed = ManagedSettings {
+        default_mode: Some(DefaultPermissionMode::DontAsk),
+        features: ManagedSettingsFeatures {
+            source_path: Some(PathBuf::from("/etc/claude-code/managed-settings.json")),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let resolved = block_on(resolve_permissions_with_provenance_inner(
+        tmp.path(),
+        ResolveInputs {
+            cli_mode: Some(DefaultPermissionMode::AcceptEdits),
+            ..inputs_with_managed(None, &managed)
+        },
+    ))
+    .expect("resolution");
+    assert_eq!(resolved.config.prompt_policy, PromptPolicy::Deny);
+    assert!(
+        !allows_all_edits(&resolved.config),
+        "managed dontAsk must suppress the CLI acceptEdits rule"
+    );
+    assert!(
+        !resolved
+            .sources
+            .iter()
+            .any(|s| *s == RequirementSource::CommandLine)
+    );
+    assert!(
+        resolved
+            .skipped
+            .iter()
+            .any(|s| s.rule == "--permission-mode acceptEdits")
+    );
+}
+
+/// CLI `bypassPermissions` and `auto` ride the session's launch yolo / auto flags, so here they only claim the mode slot: no catch-all, no `Auto` policy, and the file's mode is dropped.
+#[test]
+fn cli_bypass_and_auto_claim_mode_slot_without_synthetics() {
+    let _home = isolated_home();
+    let tmp = tempfile::tempdir().unwrap();
+    write_project_settings(tmp.path(), r#"{"defaultMode": "acceptEdits"}"#);
+    for mode in [
+        DefaultPermissionMode::BypassPermissions,
+        DefaultPermissionMode::Auto,
+    ] {
+        let resolved = block_on(resolve_permissions_with_provenance_inner(
+            tmp.path(),
+            inputs_with_cli(mode),
+        ))
+        .expect("resolution");
+        assert!(
+            !resolved
+                .config
+                .rules
+                .iter()
+                .any(|r| r.action == RuleAction::Allow),
+            "{mode:?}: no synthetic allow from the resolver or the file"
+        );
+        assert_eq!(resolved.config.prompt_policy, PromptPolicy::Ask, "{mode:?}");
+        assert!(resolved.config.default_mode_configured, "{mode:?}");
+    }
+}
+
+/// The always-approve pin keeps the CLI `acceptEdits` rule, as it keeps the settings one: an `Edit` catch-all is not a `--yolo` substitute.
+#[test]
+fn cli_accept_edits_survives_policy_pin() {
+    let _home = isolated_home();
+    let tmp = tempfile::tempdir().unwrap();
+    let resolved = block_on(resolve_permissions_with_provenance_inner(
+        tmp.path(),
+        ResolveInputs {
+            cli_mode: Some(DefaultPermissionMode::AcceptEdits),
+            ..inputs(Some(pin_lock()))
+        },
+    ))
+    .expect("resolution");
+    assert!(allows_all_edits(&resolved.config));
+    assert!(resolved.skipped.is_empty());
+}
+
+/// Folder trust gates project settings, not the operator's flag.
+#[test]
+fn cli_accept_edits_applies_in_untrusted_folder() {
+    let _home = isolated_home();
+    let tmp = tempfile::tempdir().unwrap();
+    write_project_settings(tmp.path(), r#"{"defaultMode": "dontAsk"}"#);
+    let resolved = block_on(resolve_permissions_with_provenance_inner(
+        tmp.path(),
+        ResolveInputs {
+            cli_mode: Some(DefaultPermissionMode::AcceptEdits),
+            ..inputs_trusted(None, false)
+        },
+    ))
+    .expect("resolution");
+    assert!(allows_all_edits(&resolved.config));
+    assert_eq!(resolved.config.prompt_policy, PromptPolicy::Ask);
 }

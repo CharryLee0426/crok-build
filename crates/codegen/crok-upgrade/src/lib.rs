@@ -16,7 +16,7 @@ mod run;
 pub mod signature;
 pub mod sshsig;
 
-pub use run::{Options, run};
+pub use run::{Options, run, run_with};
 
 /// The release signing keys, one `ssh-ed25519` line per trusted key. Rotate by adding a line
 /// and shipping a release that carries both before removing the old one.

@@ -155,4 +155,89 @@ mod tests {
         let main_dirs = GitDirs::find(&main).unwrap();
         assert_eq!(main_dirs.branch().as_deref(), Some("main"));
     }
+
+    /// Remote URLs in the other shapes git accepts, and ones that name nothing.
+    #[test]
+    fn more_remote_url_shapes() {
+        assert_eq!(
+            repo_from_url("ssh://git@github.com:22/team/tool.git").as_deref(),
+            Some("team/tool")
+        );
+        assert_eq!(
+            repo_from_url("https://gitlab.com/group/sub/proj").as_deref(),
+            Some("sub/proj")
+        );
+        assert_eq!(repo_from_url("git@host:solo.git").as_deref(), Some("solo"));
+        assert_eq!(repo_from_url("https://example.com/"), None);
+        assert_eq!(repo_from_url("https://example.com"), None);
+        assert_eq!(repo_from_url("/srv/git/proj.git"), None);
+    }
+
+    fn repo(root: &Path, head: &str, config: &str) -> PathBuf {
+        let git = root.join(".git");
+        std::fs::create_dir_all(&git).unwrap();
+        std::fs::write(git.join("HEAD"), head).unwrap();
+        std::fs::write(git.join("config"), config).unwrap();
+        root.to_owned()
+    }
+
+    /// A detached HEAD has no branch; only `origin` names the repo, whatever other remotes come
+    /// first; no `origin` names nothing.
+    #[test]
+    fn branch_and_origin_come_from_the_right_entries() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = repo(
+            root.path(),
+            "3f2a9c0d1e\n",
+            "[remote \"upstream\"]\n\turl = git@github.com:up/stream.git\n[remote \"origin\"]\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n\turl=https://github.com/me/fork.git\n[branch \"main\"]\n\tremote = origin\n",
+        );
+        let dirs = GitDirs::find(&dir).unwrap();
+        assert_eq!(dirs.branch(), None);
+        assert_eq!(dirs.origin_repo().as_deref(), Some("me/fork"));
+
+        let other = tempfile::tempdir().unwrap();
+        let dir = repo(
+            other.path(),
+            "ref: refs/heads/\n",
+            "[remote \"upstream\"]\n\turl = git@github.com:up/stream.git\n",
+        );
+        let dirs = GitDirs::find(&dir).unwrap();
+        assert_eq!(dirs.branch(), None, "an empty branch name is no branch");
+        assert_eq!(dirs.origin_repo(), None);
+    }
+
+    /// The nearest `.git` wins over an outer repository, and a worktree file with a relative
+    /// `gitdir` and no `commondir` reads everything from that directory.
+    #[test]
+    fn the_nearest_checkout_wins_and_relative_gitdirs_resolve() {
+        let root = tempfile::tempdir().unwrap();
+        repo(root.path(), "ref: refs/heads/outer\n", "");
+        let inner = root.path().join("vendor/inner");
+        repo(&inner, "ref: refs/heads/inner\n", "");
+        std::fs::create_dir_all(inner.join("src/deep")).unwrap();
+        let dirs = GitDirs::find(&inner.join("src/deep")).unwrap();
+        assert_eq!(dirs.work_tree, inner);
+        assert_eq!(dirs.branch().as_deref(), Some("inner"));
+
+        let sub = root.path().join("modules/sub");
+        let module_git = root.path().join(".git/modules/sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::create_dir_all(&module_git).unwrap();
+        std::fs::write(module_git.join("HEAD"), "ref: refs/heads/pinned\n").unwrap();
+        std::fs::write(
+            module_git.join("config"),
+            "[remote \"origin\"]\n\turl = https://github.com/dep/sub\n",
+        )
+        .unwrap();
+        std::fs::write(sub.join(".git"), "gitdir: ../../.git/modules/sub\n").unwrap();
+        let dirs = GitDirs::find(&sub).unwrap();
+        assert_eq!(dirs.branch().as_deref(), Some("pinned"));
+        assert_eq!(dirs.origin_repo().as_deref(), Some("dep/sub"));
+
+        std::fs::write(sub.join(".git"), "not a gitdir line\n").unwrap();
+        assert!(
+            GitDirs::find(&sub).is_none(),
+            "an unreadable .git file names no checkout"
+        );
+    }
 }

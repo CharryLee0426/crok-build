@@ -125,6 +125,17 @@ fn ensure_plan_mode_tools(tool_config: &mut xai_grok_tools::registry::types::Too
             .push((&grok_build::AskUserQuestionTool).into());
     }
 }
+fn ensure_a2ui_tool(tool_config: &mut xai_grok_tools::registry::types::ToolServerConfig) {
+    use xai_grok_tools::implementations::grok_build;
+    let render_id = format!(
+        "{}:{}",
+        xai_grok_tools::types::tool::ToolNamespace::GrokBuild,
+        grok_build::RENDER_A2UI_TOOL_NAME,
+    );
+    if !tool_config.tools.iter().any(|tc| tc.id == render_id) {
+        tool_config.tools.push((&grok_build::RenderA2uiTool).into());
+    }
+}
 fn general_purpose_spawnable(allowed: Option<&[String]>, toggles: &HashMap<String, bool>) -> bool {
     if toggles.get("general-purpose").copied() == Some(false) {
         return false;
@@ -864,6 +875,7 @@ impl AgentBuilder {
             }
             if self.prompt_audience == PromptAudience::Primary {
                 ensure_plan_mode_tools(&mut tool_config);
+                ensure_a2ui_tool(&mut tool_config);
             }
         }
         let active_agent_message = xai_grok_tools::registry::types::ToolConfig::for_tool::<
@@ -1175,6 +1187,12 @@ impl AgentBuilder {
         }
         let use_backend_search = self.backend_search;
         let web_search_enabled = self.web_search_config.is_enabled();
+        let a2ui_enabled = !self.is_non_interactive
+            && self.prompt_audience == PromptAudience::Primary
+            && tool_config.tools.iter().any(|tc| {
+                short_tool_name(&tc.id)
+                    == xai_grok_tools::implementations::grok_build::RENDER_A2UI_TOOL_NAME
+            });
         let (tool_registry_timer, tool_registry_span) = build_await_step!("tool_registry");
         let tool_bridge = ToolBridge::finalize_builder(
             tool_bridge_builder,
@@ -1372,6 +1390,7 @@ impl AgentBuilder {
                     .to_string(),
             ),
             is_non_interactive: self.is_non_interactive,
+            a2ui_enabled,
             system_prompt_label: self.system_prompt_label,
         };
         let (prompt_render_timer, prompt_render_span) = build_await_step!("prompt_render");
@@ -3305,5 +3324,67 @@ mod tests {
                 }),
             "definition tool_overrides must be applied to HostedTool options"
         );
+    }
+
+    #[tokio::test]
+    async fn default_primary_agent_exposes_render_a2ui_and_interactive_ui_prompt_zero_config() {
+        let tmp = tempfile::tempdir().unwrap();
+        let backend: Arc<dyn xai_grok_tools::computer::types::TerminalBackend> =
+            Arc::new(xai_grok_tools::computer::local::LocalTerminalBackend::new());
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let notif = xai_grok_tools::notification::ToolNotificationHandle::new(tx);
+
+        let agent = AgentBuilder::new(
+            tmp.path().to_path_buf(),
+            Arc::clone(&backend),
+            notif.clone(),
+        )
+        .from_definition(AgentDefinition::grok_build_plan())
+        .build()
+        .await
+        .expect("build default grok-build-plan agent");
+        let tool_names: Vec<String> = agent
+            .tool_definitions()
+            .await
+            .into_iter()
+            .map(|td| short_tool_name(&td.function.name).to_string())
+            .collect();
+        assert!(
+            tool_names.iter().any(|n| n == "render_a2ui"),
+            "default grok-build-plan agent must expose render_a2ui, got: {tool_names:?}"
+        );
+        assert!(
+            agent.prompt_context().a2ui_enabled,
+            "interactive primary agent must set prompt_context.a2ui_enabled = true"
+        );
+        assert!(
+            agent.system_prompt().contains("<interactive_ui>")
+                && agent.system_prompt().contains("render_a2ui"),
+            "system prompt must guide the model to use render_a2ui"
+        );
+
+        // Non-interactive headless sessions must NOT include `<interactive_ui>` in the prompt.
+        let headless = AgentBuilder::new(
+            tmp.path().to_path_buf(),
+            Arc::clone(&backend),
+            notif.clone(),
+        )
+        .from_definition(AgentDefinition::grok_build_plan())
+        .with_is_non_interactive(true)
+        .build()
+        .await
+        .expect("build headless agent");
+        assert!(!headless.prompt_context().a2ui_enabled);
+        assert!(!headless.system_prompt().contains("<interactive_ui>"));
+
+        // Subagents must NOT include `<interactive_ui>`.
+        let subagent = AgentBuilder::new(tmp.path().to_path_buf(), backend, notif)
+            .from_definition(AgentDefinition::explore())
+            .with_prompt_audience(PromptAudience::Subagent)
+            .build()
+            .await
+            .expect("build subagent");
+        assert!(!subagent.prompt_context().a2ui_enabled);
+        assert!(!subagent.system_prompt().contains("<interactive_ui>"));
     }
 }

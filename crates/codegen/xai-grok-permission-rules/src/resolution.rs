@@ -20,6 +20,23 @@ enum UserDefaultModeLoad {
     Apply,
     /// Managed-settings already owns the mode; load allow/deny/ask only.
     SkipManagedOwns,
+    /// `--permission-mode` on the command line owns the mode; load allow/deny/ask only.
+    SkipCliOwns,
+}
+
+/// The mode whose settings effects a CLI `--permission-mode` applies in the resolver.
+/// `bypassPermissions` and `auto` reach the session as its launch yolo / auto flags instead (pin- and feature-gate-aware, and switchable at runtime).
+/// A synthetic `Allow Any` or `Auto` policy here would outlive a runtime switch back to ask and skip the auto gate, so those two only claim the mode slot.
+fn cli_mode_resolver_effects(mode: DefaultPermissionMode) -> DefaultPermissionMode {
+    match mode {
+        DefaultPermissionMode::BypassPermissions | DefaultPermissionMode::Auto => {
+            DefaultPermissionMode::Default
+        }
+        DefaultPermissionMode::Default
+        | DefaultPermissionMode::AcceptEdits
+        | DefaultPermissionMode::Plan
+        | DefaultPermissionMode::DontAsk => mode,
+    }
 }
 
 /// Synthetic rules and skip records for `acceptEdits` / `bypassPermissions`.
@@ -278,14 +295,16 @@ pub async fn resolve_permission_config_with_fallback(
 /// [`resolve_permission_config_with_fallback`] with the always-approve pin supplied by the caller.
 /// A session spawn reads the pin once and feeds that read here and to its other pin consumers (CLI catch-all drop, mode hint, manager clamp).
 /// A requirements.toml edit landing between independent reads could otherwise leave those consumers disagreeing about the lock.
+/// `cli_mode` is the session's `--permission-mode`: it outranks user/project/local `defaultMode` and is outranked by managed `defaultMode`.
 pub async fn resolve_permission_config_with_fallback_pinned(
     cwd: &Path,
     project_trusted: bool,
     yolo_lock: Option<&YoloPolicyLock>,
+    cli_mode: Option<DefaultPermissionMode>,
 ) -> Option<PermissionConfig> {
     resolve_permissions_with_provenance_inner(
         cwd,
-        ResolveInputs::live(project_trusted, yolo_lock.cloned()),
+        ResolveInputs::live(project_trusted, yolo_lock.cloned(), cli_mode),
     )
     .await
     .map(|r| r.config)
@@ -449,12 +468,18 @@ struct ResolveInputs<'a> {
     /// Folder-trust verdict for `cwd`.
     /// When false, project-tier `.claude/settings.json` / `.grok/config.toml` permission rules are dropped (global/user/admin tiers still load).
     project_trusted: bool,
+    /// `--permission-mode` from the command line, if any. Not gated on folder trust: the operator chose it for this run.
+    cli_mode: Option<DefaultPermissionMode>,
 }
 
 impl ResolveInputs<'static> {
     /// Production inputs; the caller supplies the always-approve pin so one
     /// read serves the whole flow.
-    fn live(project_trusted: bool, yolo_lock: Option<YoloPolicyLock>) -> Self {
+    fn live(
+        project_trusted: bool,
+        yolo_lock: Option<YoloPolicyLock>,
+        cli_mode: Option<DefaultPermissionMode>,
+    ) -> Self {
         Self {
             yolo_lock,
             managed: managed_settings(),
@@ -462,12 +487,13 @@ impl ResolveInputs<'static> {
                 &xai_grok_config::managed_config_layers(),
             ),
             project_trusted,
+            cli_mode,
         }
     }
 }
 
 /// Collect rules from every source with origin. Deny beats ask beats allow regardless of file; source order is display only. Read at session start.
-/// Managed `defaultMode` outranks user/project/local. Always-approve is independent and outranks `dontAsk` unless `requirements.toml` pins bypass off.
+/// Managed `defaultMode` outranks a CLI `--permission-mode` (session spawn only), which outranks user/project/local. Always-approve is independent and outranks `dontAsk` unless `requirements.toml` pins bypass off.
 /// `project_trusted` gates project-tier rules so an untrusted clone cannot disable prompts. The outcome always carries the pin used.
 pub async fn resolve_permissions_with_provenance(
     cwd: &Path,
@@ -476,7 +502,7 @@ pub async fn resolve_permissions_with_provenance(
     let yolo_lock = yolo_policy_lock();
     let resolved = resolve_permissions_with_provenance_inner(
         cwd,
-        ResolveInputs::live(project_trusted, yolo_lock.clone()),
+        ResolveInputs::live(project_trusted, yolo_lock.clone(), None),
     )
     .await;
     ProvenanceResolution {
@@ -494,14 +520,19 @@ async fn resolve_permissions_with_provenance_inner(
         managed,
         managed_config_rules,
         project_trusted,
+        cli_mode: requested_cli_mode,
     } = inputs;
     let policy_block = yolo_lock.as_ref().map(|lock| lock.reason.message());
     let config_toml_rules = load_config_toml_permissions(cwd, project_trusted);
 
-    // Managed defaultMode wins; skip user-tier defaultMode application so a project acceptEdits cannot loosen a managed dontAsk/auto/default
+    // Mode tiers, highest first: managed defaultMode, CLI `--permission-mode`, then the most specific user/project/local defaultMode.
+    // The owning tier skips user-tier defaultMode application, so a project acceptEdits cannot loosen a managed dontAsk/auto/default or override the operator's flag.
     let managed_mode = managed.default_mode;
+    let cli_mode = requested_cli_mode.filter(|_| managed_mode.is_none());
     let user_mode_load = if managed_mode.is_some() {
         UserDefaultModeLoad::SkipManagedOwns
+    } else if cli_mode.is_some() {
+        UserDefaultModeLoad::SkipCliOwns
     } else {
         UserDefaultModeLoad::Apply
     };
@@ -541,14 +572,40 @@ async fn resolve_permissions_with_provenance_inner(
                 source: source.clone(),
             });
         }
+        if let Some(cli) = requested_cli_mode {
+            warn!(
+                cli_mode = cli.as_str(),
+                managed_mode = mode.as_str(),
+                "--permission-mode ignored: managed-settings permissions.defaultMode takes precedence"
+            );
+            skipped.push(SkippedPermission {
+                rule: format!("--permission-mode {}", cli.as_str()),
+                reason: "managed-settings permissions.defaultMode takes precedence".to_string(),
+            });
+        }
+    }
+
+    // CLI `--permission-mode` (second mode tier): the same synthetics and prompt policy as that `defaultMode` in a settings file.
+    // Applied whatever the folder's trust, since the operator chose it for this run.
+    if let Some(mode) = cli_mode {
+        default_mode_configured = true;
+        let effective = cli_mode_resolver_effects(mode);
+        prompt_policy = effective.effects().prompt_policy;
+        let (syn_rules, syn_skipped, _) = synthetic_rules_for_default_mode(effective, policy_block);
+        skipped.extend(syn_skipped);
+        debug!(
+            cli_mode = mode.as_str(),
+            "--permission-mode owns the mode tier; settings defaultMode not applied"
+        );
+        tag_with_source(&mut all_rules, syn_rules, RequirementSource::CommandLine);
     }
 
     all_rules.extend(managed_config_rules);
     all_rules.extend(config_toml_rules);
     if let Some((config, skipped_rules, path)) = settings_json {
         skipped.extend(skipped_rules);
-        // User-tier prompt_policy only when managed did not set defaultMode.
-        if managed_mode.is_none() {
+        // User-tier prompt_policy only when neither managed nor the CLI set the mode.
+        if managed_mode.is_none() && cli_mode.is_none() {
             prompt_policy = config.prompt_policy;
             default_mode_configured = config.default_mode_configured;
         }

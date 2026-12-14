@@ -41,6 +41,84 @@ export type A2uiActionPayload = {
   dataModel?: unknown;
 };
 
+function normalizePropValue(val: unknown): unknown {
+  if (Array.isArray(val)) return val.map(normalizePropValue);
+  if (!val || typeof val !== "object") return val;
+  const obj = val as Record<string, unknown>;
+  const keys = Object.keys(obj);
+  if (keys.length === 1) {
+    if ("literalString" in obj) return obj.literalString;
+    if ("literalNumber" in obj) return obj.literalNumber;
+    if ("literalBoolean" in obj) return obj.literalBoolean;
+    if ("literalArray" in obj) return normalizePropValue(obj.literalArray);
+    if ("explicitList" in obj && Array.isArray(obj.explicitList)) {
+      return normalizePropValue(obj.explicitList);
+    }
+    if ("template" in obj && obj.template && typeof obj.template === "object" && !Array.isArray(obj.template)) {
+      const tpl = obj.template as Record<string, unknown>;
+      return {
+        ...(tpl.componentId !== undefined ? { componentId: tpl.componentId } : {}),
+        ...(tpl.path !== undefined
+          ? { path: tpl.path }
+          : tpl.dataBinding !== undefined
+            ? { path: tpl.dataBinding }
+            : {}),
+      };
+    }
+  }
+  if (
+    typeof obj.path === "string" &&
+    ("literalString" in obj || "literalNumber" in obj || "literalBoolean" in obj || "literalArray" in obj)
+  ) {
+    return { "@path": obj.path };
+  }
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    out[k] = normalizePropValue(v);
+  }
+  return out;
+}
+
+function normalizeComponent(raw: unknown): A2uiComponent | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.id !== "string" || !obj.id.trim()) return null;
+  let componentName: string;
+  let merged: Record<string, unknown>;
+  if (typeof obj.component === "string") {
+    componentName = obj.component;
+    merged = { ...obj };
+    delete merged.id;
+    delete merged.component;
+  } else if (
+    obj.component &&
+    typeof obj.component === "object" &&
+    !Array.isArray(obj.component) &&
+    Object.keys(obj.component as Record<string, unknown>).length === 1
+  ) {
+    const wrapped = obj.component as Record<string, unknown>;
+    const [name, inner] = Object.entries(wrapped)[0];
+    componentName = name;
+    merged = inner && typeof inner === "object" && !Array.isArray(inner) ? { ...(inner as Record<string, unknown>) } : {};
+    for (const [k, v] of Object.entries(obj)) {
+      if (k !== "id" && k !== "component" && !(k in merged)) merged[k] = v;
+    }
+  } else {
+    return null;
+  }
+  if (componentName === "Surface") return null;
+  const out: A2uiComponent = { id: obj.id, component: componentName };
+  const hasVariant = "variant" in merged;
+  for (const [k, v] of Object.entries(merged)) {
+    const target = k === "usageHint" && !hasVariant ? "variant" : k;
+    out[target] =
+      target === "@catalogId" || target === "@accessibility" || target === "@checks" || target === "@metadata"
+        ? v
+        : normalizePropValue(v);
+  }
+  return out;
+}
+
 /** Parse a materialized A2UI surface snapshot stored in a transcript event's `text`. */
 export function parseA2uiSnapshot(raw: string): A2uiSurfaceSnapshot | null {
   try {
@@ -50,7 +128,7 @@ export function parseA2uiSnapshot(raw: string): A2uiSurfaceSnapshot | null {
     const surfaceId = typeof obj.surfaceId === "string" ? obj.surfaceId : null;
     if (!surfaceId) return null;
     const components = Array.isArray(obj.components)
-      ? (obj.components.filter((c) => c && typeof c === "object" && typeof (c as Record<string, unknown>).id === "string") as A2uiComponent[])
+      ? obj.components.map(normalizeComponent).filter((c): c is A2uiComponent => c !== null)
       : [];
     const dataModel =
       obj.dataModel && typeof obj.dataModel === "object" && !Array.isArray(obj.dataModel)
@@ -61,7 +139,7 @@ export function parseA2uiSnapshot(raw: string): A2uiSurfaceSnapshot | null {
       surfaceId,
       catalogId: typeof obj.catalogId === "string" ? obj.catalogId : undefined,
       sendDataModel: typeof obj.sendDataModel === "boolean" ? obj.sendDataModel : true,
-      root: typeof obj.root === "string" ? obj.root : "root",
+      root: typeof obj.root === "string" && obj.root ? obj.root : "root",
       components,
       dataModel,
       title: typeof obj.title === "string" ? obj.title : null,
@@ -151,6 +229,16 @@ function evalCall(fnName: string, args: Record<string, unknown>, dataModel: Reco
       const max = typeof args.max === "number" ? args.max : undefined;
       if (min !== undefined && len < min) return false;
       if (max !== undefined && len > max) return false;
+      return true;
+    }
+    case "numeric": {
+      const v = resolveArg("value");
+      const num = typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN;
+      if (!Number.isFinite(num)) return false;
+      const min = typeof args.min === "number" ? args.min : undefined;
+      const max = typeof args.max === "number" ? args.max : undefined;
+      if (min !== undefined && num < min) return false;
+      if (max !== undefined && num > max) return false;
       return true;
     }
     case "formatString": {

@@ -104,6 +104,14 @@ ${%- if not is_non_interactive %}
 Documentation about the Crok Build TUI — including getting started, provider authentication (OpenRouter, OpenAI Codex, Claude API, DeepSeek, Meta Model API, GLM Coding Plan), keyboard shortcuts, slash commands (`/help`, `/docs`, `/tutorial`, `/btw`, `/remote`, `/trace`, `/git-graph`, `/browser-use`, `/computer-use`, `/phone-use`, etc.), configuration, theming, MCP servers, skills, plugins, hooks, custom models, project rules, memory, sessions, sandbox, plan mode, background tasks, dashboard, status line, agent traces, device use, remote control, and upgrading (`crok upgrade`) — is stored as `.md` files in `~/.crok/docs/user-guide/`. When users ask about features or how to use Crok Build, read the relevant file from that directory.
 </user_guide>
 ${%- endif %}
+${%- if a2ui_enabled %}
+
+<interactive_ui>
+You have the `render_a2ui` tool to render native interactive UI cards inline in the conversation (Crok Desktop, WebUI, iOS, and Android render them automatically with zero user setup).
+Use `render_a2ui` whenever the user asks for an interactive UI, card, widget, dashboard, form, picker, comparison view, preview, or structured visual summary — or when an interactive card communicates structured choices or results much more clearly than plain text.
+Always call `render_a2ui` directly with valid A2UI v1.0 `messages` (including a `"root"` component) instead of only printing raw A2UI JSON in markdown. After rendering a card, add a brief plain-text summary alongside it so users in text-only terminals still get the key information.
+</interactive_ui>
+${%- endif %}
 ${%- if include_browser_verification %}
 
 <browser_verification>

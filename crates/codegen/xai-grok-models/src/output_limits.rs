@@ -301,4 +301,89 @@ mod tests {
         assert!(limits.learn_at(M4, 262_144, NOW));
         assert_eq!(limits.get_at(M4, NOW), Some(262_144));
     }
+
+    /// The file holds one entry per model with the limit and when it was learned, and limits
+    /// no longer believed are left out of it.
+    #[test]
+    fn the_file_keeps_only_believed_limits() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("limits.json");
+        let mut limits = OutputLimits::default();
+        limits.keep_in(&path, NOW);
+        assert!(limits.learn_at("old/model", 1_000, NOW));
+        let later = NOW + LEARNED_LIMIT_TTL.as_secs();
+        assert!(limits.learn_at(M4, 262_144, later));
+        let saved: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(
+            saved,
+            serde_json::json!({"version": 1, "limits": {
+                M4: {"max_output_tokens": 262_144, "learned_at": later}
+            }})
+        );
+    }
+
+    /// Opening a file takes in its lower limits and ignores ones that are zero, expired,
+    /// from the future or higher than what is already known.
+    #[test]
+    fn opening_takes_in_only_lower_believed_limits() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("limits.json");
+        let entry =
+            |limit: u64, at: u64| serde_json::json!({"max_output_tokens": limit, "learned_at": at});
+        std::fs::write(
+            &path,
+            serde_json::json!({"version": 1, "limits": {
+                "lower": entry(100, NOW),
+                "higher": entry(9_000, NOW),
+                "zero": entry(0, NOW),
+                "expired": entry(5, NOW - LEARNED_LIMIT_TTL.as_secs()),
+                "future": entry(5, NOW + 10),
+            }})
+            .to_string(),
+        )
+        .unwrap();
+        let mut limits = OutputLimits::in_memory();
+        for model in ["lower", "higher", "zero", "expired", "future"] {
+            assert!(limits.learn_at(model, 1_000, NOW));
+        }
+        limits.keep_in(&path, NOW);
+        assert_eq!(limits.get_at("lower", NOW), Some(100));
+        assert_eq!(limits.get_at("higher", NOW), Some(1_000));
+        assert_eq!(limits.get_at("zero", NOW), Some(1_000));
+        assert_eq!(limits.get_at("expired", NOW), Some(1_000));
+        assert_eq!(limits.get_at("future", NOW), Some(1_000));
+    }
+
+    /// A file over the size limit is read as no limits, and is replaced by the next limit
+    /// learned.
+    #[test]
+    fn an_oversized_file_is_ignored_and_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("limits.json");
+        let padding = " ".repeat(usize::try_from(MAX_FILE_BYTES).unwrap());
+        std::fs::write(
+            &path,
+            format!(r#"{{"version": 1, "limits": {{"{M4}": {{"max_output_tokens": 5, "learned_at": {NOW}}}}}}}{padding}"#),
+        )
+        .unwrap();
+        let mut limits = OutputLimits::default();
+        limits.keep_in(&path, NOW);
+        assert_eq!(limits.get_at(M4, NOW), None);
+        assert!(limits.learn_at(M4, 262_144, NOW));
+        assert!(std::fs::metadata(&path).unwrap().len() < MAX_FILE_BYTES);
+        let mut reread = OutputLimits::default();
+        reread.keep_in(&path, NOW);
+        assert_eq!(reread.get_at(M4, NOW), Some(262_144));
+    }
+
+    /// Limits kept only in memory write no file.
+    #[test]
+    fn in_memory_limits_write_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut limits = OutputLimits::in_memory();
+        assert!(limits.learn_at(M4, 10, NOW));
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+        assert!(limits.path.is_none());
+    }
 }

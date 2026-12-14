@@ -529,6 +529,281 @@ mod tests {
         assert_eq!(build.fetch_into(dir.path()).unwrap(), node);
     }
 
+    #[test]
+    fn versions_parse_only_as_node_prints_them() {
+        assert_eq!(parse_version("v22.22.0"), Some((22, 22, 0)));
+        assert_eq!(parse_version("v20.0.1"), Some((20, 0, 1)));
+        for bad in [
+            "22.22.0",
+            "v22.22",
+            "v22",
+            "vx.1.2",
+            "",
+            "v",
+            "v22.1.2-rc.1",
+            "node v22.1.2",
+        ] {
+            assert_eq!(parse_version(bad), None, "{bad}");
+        }
+        // Compared as numbers, not text.
+        assert!(parse_version("v20.10.0") > parse_version("v20.9.9"));
+    }
+
+    #[test]
+    fn a_runtime_is_usable_only_if_it_runs_and_is_new_enough_or_is_bun() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path();
+        let at = |name: &str, script: &str, mode: u32| {
+            let path = dir.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, script).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+            path
+        };
+        assert!(is_usable(&at(
+            "ok/node",
+            "#!/bin/sh\necho v20.0.0\n",
+            0o755
+        )));
+        assert!(!is_usable(&at(
+            "old/node",
+            "#!/bin/sh\necho v19.9.0\n",
+            0o755
+        )));
+        assert!(
+            !is_usable(&at("noexec/node", "#!/bin/sh\necho v22.0.0\n", 0o644)),
+            "not executable"
+        );
+        assert!(
+            !is_usable(&at(
+                "fails/node",
+                "#!/bin/sh\necho v22.0.0\nexit 1\n",
+                0o755
+            )),
+            "exits non-zero"
+        );
+        assert!(
+            !is_usable(&at("odd/node", "#!/bin/sh\necho hello\n", 0o755)),
+            "prints no version"
+        );
+        assert!(
+            !is_usable(&at("stderr/node", "#!/bin/sh\necho v22.0.0 >&2\n", 0o755)),
+            "version on stderr"
+        );
+        // Bun is taken on its name; its `--version` prints its own numbering.
+        assert!(is_usable(&at("bun/bun", "#!/bin/sh\necho 1.1.0\n", 0o755)));
+        assert!(is_usable(&at(
+            "bun/bun-canary",
+            "#!/bin/sh\nexit 1\n",
+            0o755
+        )));
+        assert!(!is_usable(&at("bun/bun-noexec", "", 0o644)));
+        std::fs::create_dir_all(dir.join("adir/node")).unwrap();
+        assert!(!is_usable(&dir.join("adir/node")), "a directory");
+        assert!(!is_usable(&dir.join("missing/node")));
+    }
+
+    #[test]
+    fn the_first_usable_node_on_path_wins_and_an_explicit_one_is_trimmed() {
+        let home = tempfile::tempdir().unwrap();
+        let first = home.path().join("a");
+        let second = home.path().join("b");
+        let third = home.path().join("c");
+        fake_runtime(&first.join("node"), "v18.0.0");
+        fake_runtime(&second.join("node"), "v21.1.0");
+        fake_runtime(&third.join("node"), "v24.0.0");
+        let path =
+            std::env::join_paths([&first, &home.path().join("empty"), &second, &third]).unwrap();
+        assert_eq!(
+            find_runtime(None, Some(&path), Some(home.path())),
+            Some(second.join("node")),
+            "PATH order, skipping the old one, not the newest"
+        );
+        let padded = format!("  {}  ", third.join("node").display());
+        assert_eq!(
+            find_runtime(Some(&padded), Some(&path), None),
+            Some(third.join("node"))
+        );
+        assert_eq!(
+            find_runtime(Some("   "), Some(&path), None),
+            Some(second.join("node")),
+            "a blank CROK_AGENTO11Y_NODE is no setting"
+        );
+        let dir = home.path().join("agento11y");
+        assert_eq!(
+            ensure_runtime(Some(" "), Some(&path), None, &dir),
+            Ok(second.join("node")),
+            "found on PATH: nothing to download"
+        );
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn nvm_folders_that_are_not_node_versions_are_passed_over() {
+        let home = tempfile::tempdir().unwrap();
+        let versions = home.path().join(".nvm/versions/node");
+        fake_runtime(&versions.join("v20.11.1/bin/node"), "v20.11.1");
+        // A higher version without an executable node, and folders nvm does not name this way.
+        std::fs::create_dir_all(versions.join("v23.0.0/bin")).unwrap();
+        std::fs::write(versions.join("v23.0.0/bin/node"), "").unwrap();
+        fake_runtime(&versions.join("system/bin/node"), "v99.0.0");
+        fake_runtime(&versions.join("v99/bin/node"), "v99.0.0");
+        std::fs::write(versions.join("v98.0.0"), "a file").unwrap();
+        assert_eq!(
+            newest_nvm_node(home.path()),
+            Some(versions.join("v20.11.1/bin/node"))
+        );
+        assert_eq!(newest_nvm_node(&home.path().join("nobody")), None);
+    }
+
+    /// Homebrew's and /usr/local's Node come before the per-user installs (Volta, asdf, Bun).
+    #[test]
+    fn the_user_install_places_are_searched_after_the_system_ones() {
+        let home = tempfile::tempdir().unwrap();
+        let nothing = std::ffi::OsString::from("/nonexistent");
+        let system = ["/opt/homebrew/bin/node", "/usr/local/bin/node"]
+            .into_iter()
+            .map(PathBuf::from)
+            .find(|node| is_usable(node));
+        let bun = home.path().join(".bun/bin/bun");
+        fake_runtime(&bun, "1.2.0");
+        let volta = home.path().join(".volta/bin/node");
+        fake_runtime(&volta, "v22.3.0");
+        let found = find_runtime(None, Some(&nothing), Some(home.path()));
+        match &system {
+            Some(system) => {
+                assert_eq!(found.as_ref(), Some(system), "a system Node outranks Volta")
+            }
+            None => assert_eq!(found, Some(volta.clone()), "Volta before Bun"),
+        }
+        std::fs::remove_file(&volta).unwrap();
+        let found = find_runtime(None, Some(&nothing), Some(home.path()));
+        if system.is_none() {
+            assert_eq!(found, Some(bun), "Bun as the last resort");
+        }
+    }
+
+    #[test]
+    fn the_pinned_build_names_this_platform_and_a_sha256() {
+        for (platform, sha256) in NODE_SHA256 {
+            assert_eq!(sha256.len(), 64, "{platform}");
+            assert!(
+                sha256
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+                "{platform}: lowercase hex"
+            );
+        }
+        let Some(build) = NodeBuild::pinned("https://mirror.example/dist") else {
+            // No pinned build for this platform: ensure_runtime explains instead.
+            return;
+        };
+        assert!(build.name.starts_with(&format!("node-{NODE_VERSION}-")));
+        assert_eq!(
+            build.url,
+            format!(
+                "https://mirror.example/dist/{NODE_VERSION}/{}.tar.gz",
+                build.name
+            )
+        );
+        let platform = build
+            .name
+            .strip_prefix(&format!("node-{NODE_VERSION}-"))
+            .unwrap();
+        assert!(NODE_SHA256.contains(&(platform, build.sha256.as_str())));
+        assert_eq!(
+            build.node_in(Path::new("/x")),
+            Path::new("/x").join(&build.name).join("bin/node")
+        );
+    }
+
+    /// Answers one request with `status` and `body`; returns the base URL.
+    fn serve_status(status: &'static str, body: Vec<u8>) -> String {
+        use std::io::{BufRead, BufReader};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            while reader.read_line(&mut line).unwrap() > 2 {
+                line.clear();
+            }
+            let head = format!(
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            stream.write_all(head.as_bytes()).unwrap();
+            stream.write_all(&body).unwrap();
+        });
+        url
+    }
+
+    #[test]
+    fn a_failed_download_says_what_could_not_be_fetched_and_leaves_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = "node-v99.0.0-test-arch".to_owned();
+        let not_found = NodeBuild {
+            name: name.clone(),
+            url: format!(
+                "{}/{name}.tar.gz",
+                serve_status("404 Not Found", b"no".to_vec())
+            ),
+            sha256: "0".repeat(64),
+        };
+        let err = not_found.fetch_into(dir.path()).unwrap_err();
+        assert!(
+            err.starts_with("no Node.js 20+ on this machine, and crok could not download http://"),
+            "{err}"
+        );
+        assert!(err.contains("404"), "{err}");
+
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = closed.local_addr().unwrap().port();
+        drop(closed);
+        let unreachable = NodeBuild {
+            name: name.clone(),
+            url: format!("http://127.0.0.1:{port}/{name}.tar.gz"),
+            sha256: "0".repeat(64),
+        };
+        assert!(unreachable.fetch_into(dir.path()).is_err());
+
+        // The right hash, but the archive holds no node binary.
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        {
+            let mut tar = tar::Builder::new(&mut gz);
+            let mut header = tar::Header::new_gnu();
+            header.set_size(2);
+            header.set_mode(0o644);
+            header.set_cksum();
+            tar.append_data(&mut header, format!("{name}/README.md"), b"hi".as_slice())
+                .unwrap();
+            tar.finish().unwrap();
+        }
+        let archive = gz.finish().unwrap();
+        let sha256 = format!("{:x}", Sha256::digest(&archive));
+        let empty = NodeBuild {
+            name: name.clone(),
+            url: format!("{}/{name}.tar.gz", serve_status("200 OK", archive)),
+            sha256,
+        };
+        let err = empty.fetch_into(dir.path()).unwrap_err();
+        assert!(
+            err.ends_with(&format!("the archive has no {name}/bin/node")),
+            "{err}"
+        );
+
+        let left: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .filter(|n| n != ".node-download.lock")
+            .collect();
+        assert!(
+            left.is_empty(),
+            "no partial build or staging folder: {left:?}"
+        );
+    }
+
     /// Downloads the real pinned build. Run with `--ignored` when NODE_VERSION or a hash changes.
     #[test]
     #[ignore = "downloads about 50 MB from nodejs.org"]

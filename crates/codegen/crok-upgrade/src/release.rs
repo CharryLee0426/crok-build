@@ -469,4 +469,154 @@ mod tests {
         assert_eq!(percent_decode("v1.5.0%2Brc"), "v1.5.0+rc");
         assert_eq!(percent_decode("bad%zz"), "bad%zz");
     }
+
+    /// `shasum -a 256 -b` marks binary files with `*`; comments and blank lines are skipped; hashes are compared
+    /// in lowercase; CRLF line ends (a manifest edited on Windows) do not leave `\r` in names.
+    #[test]
+    fn manifest_tolerates_what_checksum_tools_write() {
+        let upper = "AB".repeat(32);
+        let lower = "0f".repeat(32);
+        let text =
+            format!("# crok 9.9.9\r\n\r\n{upper} *crok-9.9.9.tar.gz\r\n{lower}  notes.txt\r\n");
+        let manifest = Manifest::parse(text.clone().into_bytes()).unwrap();
+        assert_eq!(
+            manifest.names().collect::<Vec<_>>(),
+            ["crok-9.9.9.tar.gz", "notes.txt"]
+        );
+        let (_, hash) = manifest.find("crok-9.9.9.tar.gz").unwrap();
+        assert_eq!(hash, "ab".repeat(32));
+        // The text kept is the bytes that were signed, unchanged.
+        assert_eq!(manifest.text, text.into_bytes());
+    }
+
+    #[test]
+    fn manifest_errors_name_the_line() {
+        let hash = "0".repeat(64);
+        let error = Manifest::parse(format!("{hash}  a\nnot-a-line\n").into_bytes()).unwrap_err();
+        assert!(error.to_string().contains("SHA256SUMS.txt:2"), "{error}");
+        let error = Manifest::parse(format!("{}  a\n", "g".repeat(64)).into_bytes()).unwrap_err();
+        assert!(error.to_string().contains("not a SHA-256 hash"), "{error}");
+        let error = Manifest::parse(b"# only a comment\n".to_vec()).unwrap_err();
+        assert!(error.to_string().contains("lists no files"), "{error}");
+        let error = Manifest::parse(format!("{hash}  *\n").into_bytes()).unwrap_err();
+        assert!(
+            error.to_string().contains("not a plain file name"),
+            "{error}"
+        );
+    }
+
+    /// The manifest is believed only once its exact bytes carry a trusted signature in the release namespace.
+    #[test]
+    fn manifest_verification_covers_its_exact_bytes() {
+        use crate::sshsig::test_keys;
+        let key = test_keys::generate();
+        let keys = TrustedKeys::parse(&test_keys::public_line(&key)).unwrap();
+        let text = format!("{}  crok.tar.gz\n", "a".repeat(64)).into_bytes();
+        let manifest = Manifest::parse(text.clone()).unwrap();
+        manifest
+            .verify(
+                &test_keys::sign(&key, &text, crate::SIGNATURE_NAMESPACE),
+                &keys,
+            )
+            .unwrap();
+
+        // Signed for another purpose (`ssh-keygen -Y sign -n file`).
+        let error = manifest
+            .verify(&test_keys::sign(&key, &text, "file"), &keys)
+            .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("is not signed by a crok release key"),
+            "{error:#}"
+        );
+        assert!(format!("{error:#}").contains("namespace"), "{error:#}");
+
+        // A manifest that says the same thing with one more space is not what was signed.
+        let mut spaced = text.clone();
+        spaced.insert(64, b' ');
+        let respaced = Manifest::parse(spaced).unwrap();
+        assert_eq!(respaced.find("crok.tar.gz"), manifest.find("crok.tar.gz"));
+        assert!(
+            respaced
+                .verify(
+                    &test_keys::sign(&key, &text, crate::SIGNATURE_NAMESPACE),
+                    &keys
+                )
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn tags_with_prerelease_and_build_metadata() {
+        let rc = version_from_tag("v2.0.0-rc.1").unwrap();
+        assert!(rc.pre.as_str() == "rc.1");
+        assert!(rc < semver::Version::new(2, 0, 0));
+        assert!(rc > semver::Version::new(1, 9, 9));
+        assert_eq!(
+            version_from_tag("desktop-v1.4.0+build.7").map(|v| v.build.to_string()),
+            Some("build.7".to_string())
+        );
+        assert_eq!(version_from_tag("v1.5"), None);
+        assert_eq!(version_from_tag(""), None);
+        assert_eq!(version_from_tag("vv1.0.0"), None);
+    }
+
+    #[test]
+    fn percent_decoding_leaves_broken_escapes_and_decodes_utf8() {
+        assert_eq!(percent_decode("a%"), "a%");
+        assert_eq!(percent_decode("a%4"), "a%4");
+        assert_eq!(percent_decode("%41%42c"), "ABc");
+        assert_eq!(percent_decode("caf%C3%A9"), "café");
+        assert_eq!(percent_decode(""), "");
+    }
+
+    #[test]
+    fn every_url_is_built_on_the_repository() {
+        let source = Source {
+            repo_url: "http://127.0.0.1:9/owner/repo".into(),
+            api_url: None,
+        };
+        assert_eq!(
+            source.tag_url("v1.0.0"),
+            "http://127.0.0.1:9/owner/repo/releases/tag/v1.0.0"
+        );
+        assert_eq!(
+            source.latest_url(),
+            "http://127.0.0.1:9/owner/repo/releases/latest"
+        );
+        assert_eq!(
+            source.asset_url("v1.0.0", crate::SIGNATURE_NAME),
+            "http://127.0.0.1:9/owner/repo/releases/download/v1.0.0/SHA256SUMS.txt.sig"
+        );
+    }
+
+    #[test]
+    fn sha256_of_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let empty = dir.path().join("empty");
+        std::fs::write(&empty, b"").unwrap();
+        assert_eq!(
+            sha256_file(&empty).unwrap(),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        let abc = dir.path().join("abc");
+        std::fs::write(&abc, b"abc").unwrap();
+        assert_eq!(
+            sha256_file(&abc).unwrap(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        let error = sha256_file(&dir.path().join("missing")).unwrap_err();
+        assert!(error.to_string().contains("opening"), "{error}");
+    }
+
+    /// A server that never existed: the manifest fetch fails with the URL in the message.
+    #[tokio::test]
+    async fn an_unreachable_server_is_named() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        drop(listener);
+        let client = client(std::time::Duration::from_secs(5), true).unwrap();
+        let url = format!("http://{address}/SHA256SUMS.txt");
+        let error = fetch_small(&client, &url).await.unwrap_err();
+        assert!(error.to_string().contains(&url), "{error}");
+    }
 }

@@ -95,6 +95,35 @@ enum A2UIValue: Equatable, Sendable {
         if dict.count == 1, case .string(let p) = dict["path"] { return p }
         return nil
     }
+
+    static func normalizeProp(_ value: A2UIValue) -> A2UIValue {
+        switch value {
+        case .array(let items):
+            return .array(items.map(normalizeProp))
+        case .object(let map):
+            if map.count == 1 {
+                if let s = map["literalString"] { return s }
+                if let n = map["literalNumber"] { return n }
+                if let b = map["literalBoolean"] { return b }
+                if let a = map["literalArray"] { return normalizeProp(a) }
+                if let list = map["explicitList"], case .array = list { return normalizeProp(list) }
+                if case .object(let tpl) = map["template"] {
+                    var out: [String: A2UIValue] = [:]
+                    if let cid = tpl["componentId"] { out["componentId"] = cid }
+                    if let path = tpl["path"] ?? tpl["dataBinding"] { out["path"] = path }
+                    return .object(out)
+                }
+            }
+            if case .string(let p) = map["path"],
+               map["literalString"] != nil || map["literalNumber"] != nil
+                || map["literalBoolean"] != nil || map["literalArray"] != nil {
+                return .object(["@path": .string(p)])
+            }
+            return .object(map.mapValues(normalizeProp))
+        default:
+            return value
+        }
+    }
 }
 
 struct A2UIComponent: Identifiable, Equatable, Sendable {
@@ -104,19 +133,41 @@ struct A2UIComponent: Identifiable, Equatable, Sendable {
     var checks: [A2UIValue]
 
     init?(dict: [String: Any]) {
-        guard let id = dict["id"] as? String,
-              let component = dict["component"] as? String else { return nil }
+        guard let id = dict["id"] as? String, !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        let componentName: String
+        var merged: [String: Any]
+        if let name = dict["component"] as? String {
+            componentName = name
+            merged = dict
+            merged.removeValue(forKey: "id")
+            merged.removeValue(forKey: "component")
+        } else if let wrapped = dict["component"] as? [String: Any], wrapped.count == 1, let first = wrapped.first {
+            componentName = first.key
+            var inner = (first.value as? [String: Any]) ?? [:]
+            for (k, v) in dict where k != "id" && k != "component" && inner[k] == nil {
+                inner[k] = v
+            }
+            merged = inner
+        } else {
+            return nil
+        }
+        guard componentName != "Surface" else { return nil }
         self.id = id
-        self.component = component
+        self.component = componentName
+        let hasVariant = merged["variant"] != nil
         var props: [String: A2UIValue] = [:]
         var checks: [A2UIValue] = []
-        for (k, v) in dict {
-            if k == "id" || k == "component" { continue }
+        for (k, v) in merged {
             if k == "@checks", let arr = v as? [Any] {
                 checks = arr.map { A2UIValue(any: $0) }
                 continue
             }
-            props[k] = A2UIValue(any: v)
+            let targetKey = (k == "usageHint" && !hasVariant) ? "variant" : k
+            if ["@catalogId", "@accessibility", "@metadata"].contains(targetKey) {
+                props[targetKey] = A2UIValue(any: v)
+            } else {
+                props[targetKey] = A2UIValue.normalizeProp(A2UIValue(any: v))
+            }
         }
         self.props = props
         self.checks = checks
@@ -137,9 +188,12 @@ struct A2UISurfaceSnapshot: Equatable, Sendable {
               let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let surfaceId = dict["surfaceId"] as? String else { return nil }
         let rawComps = (dict["components"] as? [[String: Any]]) ?? []
+        let parsedRoot = (dict["root"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            ?? (dict["rootId"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            ?? "root"
         return A2UISurfaceSnapshot(
             surfaceId: surfaceId,
-            root: (dict["root"] as? String) ?? "root",
+            root: parsedRoot,
             sendDataModel: (dict["sendDataModel"] as? Bool) ?? true,
             title: dict["title"] as? String,
             components: rawComps.compactMap { A2UIComponent(dict: $0) },
@@ -241,8 +295,32 @@ enum A2UIPointer {
             let pat = arg("pattern").stringValue
             if pat.isEmpty { return .bool(true) }
             return .bool(s.range(of: pat, options: .regularExpression) != nil)
+        case "length":
+            let v = arg("value")
+            let len: Int
+            switch v {
+            case .string(let s): len = s.count
+            case .array(let a): len = a.count
+            default: len = 0
+            }
+            if let minV = arg("min").doubleValue, Double(len) < minV { return .bool(false) }
+            if let maxV = arg("max").doubleValue, Double(len) > maxV { return .bool(false) }
+            return .bool(true)
+        case "numeric":
+            guard let num = arg("value").doubleValue else { return .bool(false) }
+            if let minV = arg("min").doubleValue, num < minV { return .bool(false) }
+            if let maxV = arg("max").doubleValue, num > maxV { return .bool(false) }
+            return .bool(true)
         case "not":
             return .bool(!arg("value").boolValue)
+        case "and":
+            let vals = args["values"]?.arrayValue ?? []
+            return .bool(vals.allSatisfy { resolveDynamic($0, dataModel: dataModel, scope: scope).boolValue })
+        case "or":
+            let vals = args["values"]?.arrayValue ?? []
+            return .bool(vals.contains { resolveDynamic($0, dataModel: dataModel, scope: scope).boolValue })
+        case "equal":
+            return .bool(arg("a") == arg("b"))
         case "formatString":
             let tpl = arg("value").stringValue
             var result = ""
@@ -292,6 +370,7 @@ struct A2UISurfaceView: View {
     let fallbackTitle: String?
     let onAction: (A2UIActionPayload) -> Void
 
+    @Environment(\.openURL) private var openURL
     @State private var dataModel: A2UIValue = .object([:])
     @State private var showValidation = false
     @State private var sentAction: String?
@@ -357,6 +436,7 @@ struct A2UISurfaceView: View {
                     .background(Theme.agentBubble, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                     Spacer(minLength: 16)
                 }
+                .accessibilityIdentifier("a2ui-surface-\(snapshot.surfaceId)")
                 .onAppear { dataModel = snapshot.dataModel }
                 .onChange(of: raw) { _, newRaw in
                     if let updated = A2UISurfaceSnapshot.parse(newRaw) {
@@ -373,6 +453,18 @@ struct A2UISurfaceView: View {
         actionVal: A2UIValue?,
         scope: A2UIValue?
     ) {
+        if case .object(let dict) = actionVal {
+            let fnObj = dict["functionCall"]?.objectValue ?? (dict["call"] != nil || dict["@call"] != nil ? dict : nil)
+            if let fnObj, let callName = fnObj["call"]?.stringValue ?? fnObj["@call"]?.stringValue, callName == "openUrl" {
+                let args = fnObj["args"]?.objectValue ?? [:]
+                let rawURL = A2UIPointer.resolveDynamic(args["url"], dataModel: dataModel, scope: scope).stringValue
+                if A2UIPointer.isSafeURL(rawURL), let url = URL(string: rawURL) {
+                    openURL(url)
+                    sentAction = "openUrl"
+                }
+                return
+            }
+        }
         showValidation = true
         for comp in snapshot.components {
             if !A2UIPointer.evaluateChecks(comp, dataModel: dataModel, scope: scope).isEmpty {
@@ -454,15 +546,21 @@ private struct A2UIIOSNodeView: View {
         case "Divider":
             Divider()
         case "Text":
-            let text = A2UIPointer.resolveDynamic(comp.props["text"], dataModel: dataModel, scope: scope).stringValue
+            let rawText = A2UIPointer.resolveDynamic(comp.props["text"], dataModel: dataModel, scope: scope).stringValue
             let variant = comp.props["variant"]?.stringValue ?? "body"
+            let display: Text = {
+                if let attr = try? AttributedString(markdown: rawText, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
+                    return Text(attr)
+                }
+                return Text(rawText)
+            }()
             switch variant {
-            case "h1": Text(text).font(.title2.bold())
-            case "h2": Text(text).font(.title3.weight(.semibold))
-            case "h3": Text(text).font(.headline)
-            case "h4", "h5": Text(text).font(.subheadline.weight(.semibold))
-            case "caption": Text(text).font(.caption).foregroundStyle(.secondary)
-            default: Text(text).font(.body)
+            case "h1": display.font(.title2.bold())
+            case "h2": display.font(.title3.weight(.semibold))
+            case "h3": display.font(.headline)
+            case "h4", "h5": display.font(.subheadline.weight(.semibold))
+            case "caption": display.font(.caption).foregroundStyle(.secondary)
+            default: display.font(.body)
             }
         case "Icon":
             let name = A2UIPointer.resolveDynamic(comp.props["name"], dataModel: dataModel, scope: scope).stringValue
@@ -479,17 +577,31 @@ private struct A2UIIOSNodeView: View {
         case "Button":
             let variant = comp.props["variant"]?.stringValue ?? "secondary"
             let labelText = A2UIPointer.resolveDynamic(comp.props["label"], dataModel: dataModel, scope: scope).stringValue
-            Button {
-                dispatchAction(comp.id, comp.props["action"], scope)
-            } label: {
-                if let cid = comp.props["child"]?.stringValue {
-                    childView(cid)
-                } else {
-                    Text(labelText.isEmpty ? "Action" : labelText)
+            if variant == "primary" {
+                Button {
+                    dispatchAction(comp.id, comp.props["action"], scope)
+                } label: {
+                    if let cid = comp.props["child"]?.stringValue {
+                        childView(cid)
+                    } else {
+                        Text(labelText.isEmpty ? "Action" : labelText)
+                    }
                 }
+                .buttonStyle(.borderedProminent)
+                .tint(Theme.accent)
+            } else {
+                Button {
+                    dispatchAction(comp.id, comp.props["action"], scope)
+                } label: {
+                    if let cid = comp.props["child"]?.stringValue {
+                        childView(cid)
+                    } else {
+                        Text(labelText.isEmpty ? "Action" : labelText)
+                    }
+                }
+                .buttonStyle(.bordered)
+                .tint(.secondary)
             }
-            .buttonStyle(.borderedProminent)
-            .tint(variant == "primary" ? Theme.accent : Color(.tertiarySystemFill))
         case "TextField":
             let label = A2UIPointer.resolveDynamic(comp.props["label"], dataModel: dataModel, scope: scope).stringValue
             let placeholder = A2UIPointer.resolveDynamic(comp.props["placeholder"], dataModel: dataModel, scope: scope).stringValue
@@ -674,7 +786,9 @@ private struct A2UIIOSNodeView: View {
             }
         } else if let tpl = prop?.objectValue,
                   let tplID = tpl["componentId"]?.stringValue,
-                  let listPath = tpl["path"]?.stringValue ?? tpl["path"]?.bindingPath,
+                  !tplID.isEmpty,
+                  let listPath = tpl["path"]?.bindingPath ?? tpl["path"]?.stringValue,
+                  !listPath.isEmpty,
                   let list = A2UIPointer.resolve(dataModel, pointer: listPath, scope: scope).arrayValue {
             ForEach(Array(list.enumerated()), id: \.offset) { _, item in
                 childView(tplID, childScope: item)

@@ -49,6 +49,79 @@ data class A2uiActionPayload(
 )
 
 object A2uiParser {
+    private fun normalizePropValue(element: JsonElement): JsonElement = when (element) {
+        is JsonArray -> JsonArray(element.map(::normalizePropValue))
+        is JsonObject -> {
+            if (element.size == 1) {
+                element["literalString"]?.let { return it }
+                element["literalNumber"]?.let { return it }
+                element["literalBoolean"]?.let { return it }
+                element["literalArray"]?.let { return normalizePropValue(it) }
+                (element["explicitList"] as? JsonArray)?.let { return normalizePropValue(it) }
+                (element["template"] as? JsonObject)?.let { tpl ->
+                    return buildJsonObject {
+                        tpl["componentId"]?.let { put("componentId", it) }
+                        (tpl["path"] ?: tpl["dataBinding"])?.let { put("path", it) }
+                    }
+                }
+            }
+            val boundPath = element["path"]?.jsonPrimitive?.contentOrNull
+            if (boundPath != null && (
+                    element.containsKey("literalString") ||
+                        element.containsKey("literalNumber") ||
+                        element.containsKey("literalBoolean") ||
+                        element.containsKey("literalArray")
+                    )
+            ) {
+                return buildJsonObject { put("@path", JsonPrimitive(boundPath)) }
+            }
+            buildJsonObject {
+                for ((k, v) in element) put(k, normalizePropValue(v))
+            }
+        }
+        else -> element
+    }
+
+    private fun parseComponent(obj: JsonObject, fallbackId: String? = null): A2uiComponent? {
+        val id = obj["id"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: fallbackId ?: return null
+        val compElem = obj["component"] ?: return null
+        val type: String
+        val rawProps: Map<String, JsonElement>
+        when (compElem) {
+            is JsonPrimitive -> {
+                type = compElem.contentOrNull?.takeIf { it.isNotBlank() } ?: return null
+                rawProps = obj.filterKeys { it != "id" && it != "component" }
+            }
+            is JsonObject -> {
+                if (compElem.size != 1) return null
+                val (wrappedName, inner) = compElem.entries.first()
+                type = wrappedName
+                val merged = LinkedHashMap<String, JsonElement>()
+                if (inner is JsonObject) merged.putAll(inner)
+                for ((k, v) in obj) {
+                    if (k != "id" && k != "component" && !merged.containsKey(k)) merged[k] = v
+                }
+                rawProps = merged
+            }
+            else -> return null
+        }
+        if (type == "Surface") return null
+        val hasVariant = rawProps.containsKey("variant")
+        val normalized = buildJsonObject {
+            put("id", JsonPrimitive(id))
+            put("component", JsonPrimitive(type))
+            for ((k, v) in rawProps) {
+                val target = if (k == "usageHint" && !hasVariant) "variant" else k
+                if (target == "@checks" || target == "@catalogId" || target == "@accessibility" || target == "@metadata") {
+                    put(target, v)
+                } else {
+                    put(target, normalizePropValue(v))
+                }
+            }
+        }
+        return A2uiComponent(id = id, component = type, props = normalized)
+    }
+
     fun parseSnapshot(raw: String): A2uiSurfaceSnapshot? {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return null
@@ -67,17 +140,15 @@ object A2uiParser {
             is JsonObject -> {
                 for ((key, value) in rawComponents) {
                     val obj = value as? JsonObject ?: continue
-                    val id = obj["id"]?.jsonPrimitive?.contentOrNull ?: key
-                    val type = obj["component"]?.jsonPrimitive?.contentOrNull ?: continue
-                    components[id] = A2uiComponent(id = id, component = type, props = obj)
+                    val parsed = parseComponent(obj, fallbackId = key) ?: continue
+                    components[parsed.id] = parsed
                 }
             }
             is JsonArray -> {
                 for (entry in rawComponents) {
                     val obj = entry as? JsonObject ?: continue
-                    val id = obj["id"]?.jsonPrimitive?.contentOrNull ?: continue
-                    val type = obj["component"]?.jsonPrimitive?.contentOrNull ?: continue
-                    components[id] = A2uiComponent(id = id, component = type, props = obj)
+                    val parsed = parseComponent(obj) ?: continue
+                    components[parsed.id] = parsed
                 }
             }
             else -> Unit
@@ -307,8 +378,8 @@ object A2uiPointer {
                 JsonPrimitive(ok)
             }
             "email" -> {
-                val s = str("value")
-                JsonPrimitive(Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$").matches(s))
+                val s = str("value").trim()
+                JsonPrimitive(s.isEmpty() || Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$").matches(s))
             }
             "regex" -> {
                 val s = str("value")
@@ -338,6 +409,7 @@ object A2uiPointer {
                 val items = (args["values"] as? JsonArray) ?: JsonArray(emptyList())
                 JsonPrimitive(items.any { resolveBool(it, dataModel, scopePrefix) })
             }
+            "equal" -> JsonPrimitive(args["a"] == args["b"])
             "formatString" -> {
                 val template = str("value")
                 val regex = Regex("\\$\\{([^}]+)}")

@@ -356,112 +356,117 @@ impl AgentTeamManager {
             (member, ctx_id)
         };
 
-        let result: Result<Task, A2aError> = match &member.member_kind {
-            TeamMemberKind::RemoteA2a {
-                auth_token,
-                headers,
-                ..
-            } => {
-                let (endpoint, transport) = A2aClient::select_endpoint(&member.agent_card);
-                let mut msg = Message::user_text(prompt);
-                msg.context_id = Some(team_context_id.clone());
-                msg.task_id = existing_task_id.clone();
-                let params = MessageSendParams {
-                    message: msg,
-                    configuration: Some(MessageSendConfiguration {
-                        accepted_output_modes: vec![
-                            "text/plain".to_string(),
-                            "application/json".to_string(),
-                            crate::a2ui::A2UI_MIME_TYPE.to_string(),
-                        ],
-                        history_length: Some(10),
-                        blocking: Some(true),
-                    }),
-                    metadata,
-                };
-                let auth = A2aAuth {
-                    bearer_token: auth_token.clone(),
-                    headers: headers.clone(),
-                };
-                match self
-                    .client
-                    .send_message(&endpoint, &transport, params, Some(&auth))
-                    .await?
-                {
-                    SendMessageResult::Task(task) => Ok(task),
-                    SendMessageResult::Message(msg) => {
-                        let task_id = msg
-                            .task_id
-                            .clone()
-                            .unwrap_or_else(|| uuid::Uuid::now_v7().to_string());
-                        let text = msg.text_content();
-                        let artifact = Artifact {
-                            artifact_id: uuid::Uuid::now_v7().to_string(),
-                            name: Some("response".to_string()),
-                            description: None,
-                            parts: msg.parts.clone(),
-                            metadata: BTreeMap::new(),
-                            extensions: Vec::new(),
-                        };
-                        Ok(Task {
-                            id: task_id,
-                            context_id: msg.context_id.unwrap_or(team_context_id.clone()),
-                            status: TaskStatus::now(
-                                TaskState::Completed,
-                                Some(Message::agent_text(text)),
-                            ),
-                            history: Vec::new(),
-                            artifacts: vec![artifact],
-                            metadata: BTreeMap::new(),
-                            kind: "task".to_string(),
-                        })
+        // Evaluated in its own block so a failure (`?`) lands in `result` and is recorded below
+        // instead of returning early with the member still marked working.
+        let result: Result<Task, A2aError> = async {
+            match &member.member_kind {
+                TeamMemberKind::RemoteA2a {
+                    auth_token,
+                    headers,
+                    ..
+                } => {
+                    let (endpoint, transport) = A2aClient::select_endpoint(&member.agent_card);
+                    let mut msg = Message::user_text(prompt);
+                    msg.context_id = Some(team_context_id.clone());
+                    msg.task_id = existing_task_id.clone();
+                    let params = MessageSendParams {
+                        message: msg,
+                        configuration: Some(MessageSendConfiguration {
+                            accepted_output_modes: vec![
+                                "text/plain".to_string(),
+                                "application/json".to_string(),
+                                crate::a2ui::A2UI_MIME_TYPE.to_string(),
+                            ],
+                            history_length: Some(10),
+                            blocking: Some(true),
+                        }),
+                        metadata,
+                    };
+                    let auth = A2aAuth {
+                        bearer_token: auth_token.clone(),
+                        headers: headers.clone(),
+                    };
+                    match self
+                        .client
+                        .send_message(&endpoint, &transport, params, Some(&auth))
+                        .await?
+                    {
+                        SendMessageResult::Task(task) => Ok(task),
+                        SendMessageResult::Message(msg) => {
+                            let task_id = msg
+                                .task_id
+                                .clone()
+                                .unwrap_or_else(|| uuid::Uuid::now_v7().to_string());
+                            let text = msg.text_content();
+                            let artifact = Artifact {
+                                artifact_id: uuid::Uuid::now_v7().to_string(),
+                                name: Some("response".to_string()),
+                                description: None,
+                                parts: msg.parts.clone(),
+                                metadata: BTreeMap::new(),
+                                extensions: Vec::new(),
+                            };
+                            Ok(Task {
+                                id: task_id,
+                                context_id: msg.context_id.unwrap_or(team_context_id.clone()),
+                                status: TaskStatus::now(
+                                    TaskState::Completed,
+                                    Some(Message::agent_text(text)),
+                                ),
+                                history: Vec::new(),
+                                artifacts: vec![artifact],
+                                metadata: BTreeMap::new(),
+                                kind: "task".to_string(),
+                            })
+                        }
                     }
                 }
-            }
-            TeamMemberKind::LocalSubagent {
-                subagent_type,
-                model,
-            } => {
-                let runner = self.local_runner.as_ref().ok_or_else(|| {
-                    A2aError::Team(
-                        "Local subagent runner is not wired in this runtime; use a remote A2A agent URL"
-                            .to_string(),
-                    )
-                })?;
-                let output = runner
-                    .run_local_member(
-                        &member.name,
-                        &member.role,
-                        subagent_type.as_deref(),
-                        model.as_deref(),
-                        prompt,
-                        &team_context_id,
-                    )
-                    .await?;
-                let task_id = existing_task_id
-                    .clone()
-                    .unwrap_or_else(|| uuid::Uuid::now_v7().to_string());
-                Ok(Task {
-                    id: task_id,
-                    context_id: team_context_id.clone(),
-                    status: TaskStatus::now(
-                        TaskState::Completed,
-                        Some(Message::agent_text(output.clone())),
-                    ),
-                    history: Vec::new(),
-                    artifacts: vec![Artifact {
-                        artifact_id: uuid::Uuid::now_v7().to_string(),
-                        name: Some(format!("{}_result", member.name)),
-                        description: Some(format!("Output from {}", member.role)),
-                        parts: vec![Part::text(output)],
+                TeamMemberKind::LocalSubagent {
+                    subagent_type,
+                    model,
+                } => {
+                    let runner = self.local_runner.as_ref().ok_or_else(|| {
+                        A2aError::Team(
+                            "Local subagent runner is not wired in this runtime; use a remote A2A agent URL"
+                                .to_string(),
+                        )
+                    })?;
+                    let output = runner
+                        .run_local_member(
+                            &member.name,
+                            &member.role,
+                            subagent_type.as_deref(),
+                            model.as_deref(),
+                            prompt,
+                            &team_context_id,
+                        )
+                        .await?;
+                    let task_id = existing_task_id
+                        .clone()
+                        .unwrap_or_else(|| uuid::Uuid::now_v7().to_string());
+                    Ok(Task {
+                        id: task_id,
+                        context_id: team_context_id.clone(),
+                        status: TaskStatus::now(
+                            TaskState::Completed,
+                            Some(Message::agent_text(output.clone())),
+                        ),
+                        history: Vec::new(),
+                        artifacts: vec![Artifact {
+                            artifact_id: uuid::Uuid::now_v7().to_string(),
+                            name: Some(format!("{}_result", member.name)),
+                            description: Some(format!("Output from {}", member.role)),
+                            parts: vec![Part::text(output)],
+                            metadata: BTreeMap::new(),
+                            extensions: Vec::new(),
+                        }],
                         metadata: BTreeMap::new(),
-                        extensions: Vec::new(),
-                    }],
-                    metadata: BTreeMap::new(),
-                    kind: "task".to_string(),
-                })
+                        kind: "task".to_string(),
+                    })
+                }
             }
-        };
+        }
+        .await;
 
         // Forward any A2UI DataParts emitted by remote A2A teammates to the observer!
         if let Ok(task) = &result {
@@ -656,7 +661,8 @@ impl AgentTeamManager {
     }
 
     async fn build_member(&self, mut spec: TeamMemberSpec) -> Result<TeamMember, A2aError> {
-        // Resolve pre-configured remote agent by id or name if no explicit URL was passed.
+        // Resolve pre-configured remote agent by id or name if no explicit URL was passed. The
+        // registry is keyed by id, so a display name is matched against each entry's `name`.
         if spec.url.is_none()
             && let Some(cfg) = self
                 .configured_agents
@@ -667,6 +673,13 @@ impl AgentTeamManager {
                         .and_then(|id| self.configured_agents.get(id))
                 })
                 .map(|e| e.value().clone())
+                .or_else(|| {
+                    let wanted = spec.name.trim();
+                    self.configured_agents
+                        .iter()
+                        .find(|e| e.value().name.trim().eq_ignore_ascii_case(wanted))
+                        .map(|e| e.value().clone())
+                })
         {
             spec.url = Some(cfg.url);
             if spec.auth_token.is_none() {
@@ -788,6 +801,8 @@ mod tests {
                 surface_id: "review_card".to_string(),
                 catalog_id: None,
                 send_data_model: Some(true),
+                root: None,
+                title: None,
                 components: vec![A2uiComponent {
                     id: "root".to_string(),
                     component: "Text".to_string(),
@@ -908,5 +923,421 @@ mod tests {
         );
 
         assert!(manager.disband_team(&team.team_id).is_some());
+    }
+
+    /// One runner call: member name, role, subagent type, model, prompt and context id.
+    type RunnerCall = (
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+        String,
+        String,
+    );
+
+    /// Records each call and answers with a canned output, or fails when told to.
+    struct ScriptedRunner {
+        calls: Mutex<Vec<RunnerCall>>,
+        fail: bool,
+    }
+
+    impl ScriptedRunner {
+        fn new(fail: bool) -> Arc<Self> {
+            Arc::new(Self {
+                calls: Mutex::new(Vec::new()),
+                fail,
+            })
+        }
+    }
+
+    #[async_trait]
+    impl LocalAgentRunner for ScriptedRunner {
+        async fn run_local_member(
+            &self,
+            member_name: &str,
+            role: &str,
+            subagent_type: Option<&str>,
+            model: Option<&str>,
+            prompt: &str,
+            context_id: &str,
+        ) -> Result<String, A2aError> {
+            self.calls.lock().unwrap().push((
+                member_name.to_string(),
+                role.to_string(),
+                subagent_type.map(str::to_owned),
+                model.map(str::to_owned),
+                prompt.to_string(),
+                context_id.to_string(),
+            ));
+            if self.fail {
+                Err(A2aError::Team("subagent crashed".into()))
+            } else {
+                Ok(format!("{member_name} did: {prompt}"))
+            }
+        }
+    }
+
+    fn observer() -> Arc<RecordingObserver> {
+        Arc::new(RecordingObserver {
+            updates: Mutex::new(Vec::new()),
+            a2ui: Mutex::new(Vec::new()),
+        })
+    }
+
+    fn local_spec(name: &str, role: &str) -> TeamMemberSpec {
+        TeamMemberSpec {
+            member_id: None,
+            name: name.to_string(),
+            role: role.to_string(),
+            url: None,
+            auth_token: None,
+            headers: BTreeMap::new(),
+            subagent_type: Some("general".to_string()),
+            model: Some("grok-4.6".to_string()),
+        }
+    }
+
+    fn manager(
+        runner: Option<Arc<ScriptedRunner>>,
+        observer: Option<Arc<RecordingObserver>>,
+    ) -> AgentTeamManager {
+        AgentTeamManager::new(
+            A2aClient::with_default_config().unwrap(),
+            runner.map(|r| r as Arc<dyn LocalAgentRunner>),
+            observer.map(|o| o as Arc<dyn TeamObserver>),
+        )
+    }
+
+    /// Wire names: member kinds are tagged by `kind` in snake_case, statuses are snake_case,
+    /// and specs/config entries need only their required fields.
+    #[test]
+    fn team_types_wire_shape() {
+        let remote = TeamMemberKind::RemoteA2a {
+            url: "http://127.0.0.1:1".into(),
+            auth_token: None,
+            headers: BTreeMap::new(),
+        };
+        assert_eq!(
+            serde_json::to_value(&remote).unwrap(),
+            json!({"kind": "remote_a2a", "url": "http://127.0.0.1:1"})
+        );
+        let local: TeamMemberKind =
+            serde_json::from_value(json!({"kind": "local_subagent", "model": "m"})).unwrap();
+        assert_eq!(
+            local,
+            TeamMemberKind::LocalSubagent {
+                subagent_type: None,
+                model: Some("m".into())
+            }
+        );
+        assert_eq!(
+            serde_json::to_value(TeamMemberStatus::InputRequired).unwrap(),
+            json!("input_required")
+        );
+
+        let spec: TeamMemberSpec = serde_json::from_value(
+            json!({"name": "A", "role": "r", "authToken": "t", "memberId": "m1"}),
+        )
+        .unwrap();
+        assert_eq!(spec.auth_token.as_deref(), Some("t"));
+        assert_eq!(spec.member_id.as_deref(), Some("m1"));
+        assert!(spec.url.is_none() && spec.headers.is_empty());
+        assert!(serde_json::from_value::<TeamMemberSpec>(json!({"name": "A"})).is_err());
+
+        let cfg: ConfiguredA2aAgent = serde_json::from_value(
+            json!({"id": "rev", "name": "Reviewer", "url": "http://127.0.0.1:1", "headers": {"X-K": "v"}}),
+        )
+        .unwrap();
+        assert_eq!(cfg.headers["X-K"], "v");
+        assert!(cfg.role.is_none());
+    }
+
+    /// Local members get a synthetic A2A card (local URL, LOCAL-SUBAGENT transport, one skill,
+    /// A2UI extension) and show up as `a2a-local` in snapshots.
+    #[tokio::test]
+    async fn local_members_get_a_synthetic_card_and_snapshot() {
+        let obs = observer();
+        let manager = manager(None, Some(obs.clone()));
+        let mut spec = local_spec("Writer", "Docs writer");
+        spec.member_id = Some("w-1".into());
+        let team = manager
+            .create_team("Docs".into(), "Write docs".into(), vec![spec])
+            .await
+            .unwrap();
+        assert!(team.team_id.starts_with("team-"));
+        assert!(team.context_id.starts_with("ctx-"));
+        let member = &team.members[0];
+        assert_eq!(member.member_id, "w-1");
+        assert_eq!(member.status, TeamMemberStatus::Idle);
+        assert_eq!(member.agent_card.url, "a2a://local/w-1");
+        assert_eq!(
+            member.agent_card.preferred_transport,
+            Some(TransportProtocol::Other("LOCAL-SUBAGENT".into()))
+        );
+        assert_eq!(member.agent_card.description, "Docs writer");
+        assert_eq!(member.agent_card.skills[0].tags, ["local", "subagent"]);
+        assert_eq!(
+            member.agent_card.capabilities.extensions[0].uri,
+            crate::a2ui::A2UI_A2A_EXTENSION_URI
+        );
+        assert_eq!(
+            member.member_kind,
+            TeamMemberKind::LocalSubagent {
+                subagent_type: Some("general".into()),
+                model: Some("grok-4.6".into())
+            }
+        );
+
+        let snap = team.to_snapshot(false);
+        assert_eq!(snap.members[0].transport, "a2a-local");
+        assert!(snap.members[0].url.is_none());
+        assert_eq!(snap.members[0].skills, ["Writer"]);
+        assert!(!snap.disbanded);
+        assert_eq!(obs.updates.lock().unwrap().len(), 1);
+
+        let added = manager
+            .add_member(&team.team_id, local_spec("Tester", "QA"))
+            .await
+            .unwrap();
+        assert!(added.member_id.starts_with("member-"));
+        assert_eq!(manager.get_team(&team.team_id).unwrap().members.len(), 2);
+        assert_eq!(obs.updates.lock().unwrap().last().unwrap().members.len(), 2);
+        assert!(matches!(
+            manager
+                .add_member("team-missing", local_spec("X", "x"))
+                .await,
+            Err(A2aError::Team(_))
+        ));
+    }
+
+    /// Delegating to a local member runs it with the team's context, records a completed task
+    /// with the output as an artifact, and moves the member Working → Completed.
+    #[tokio::test]
+    async fn delegating_to_a_local_member() {
+        let runner = ScriptedRunner::new(false);
+        let obs = observer();
+        let manager = manager(Some(runner.clone()), Some(obs.clone()));
+        let team = manager
+            .create_team(
+                "T".into(),
+                "G".into(),
+                vec![local_spec("Writer", "Docs writer")],
+            )
+            .await
+            .unwrap();
+        let member_id = team.members[0].member_id.clone();
+
+        // Members are found by id or by case-insensitive name.
+        let task = manager
+            .delegate_task(
+                &team.team_id,
+                "writer",
+                "Draft the README",
+                None,
+                BTreeMap::new(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(task.state, TaskState::Completed);
+        assert_eq!(
+            task.summary.as_deref(),
+            Some("Writer did: Draft the README")
+        );
+        assert_eq!(task.member_id, member_id);
+        assert_eq!(task.context_id, team.context_id);
+        assert_eq!(task.artifacts[0].name.as_deref(), Some("Writer_result"));
+        assert_eq!(
+            task.artifacts[0].description.as_deref(),
+            Some("Output from Docs writer")
+        );
+        assert_eq!(
+            runner.calls.lock().unwrap()[0],
+            (
+                "Writer".into(),
+                "Docs writer".into(),
+                Some("general".into()),
+                Some("grok-4.6".into()),
+                "Draft the README".into(),
+                team.context_id.clone()
+            )
+        );
+
+        let statuses: Vec<_> = obs
+            .updates
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|s| s.members[0].status)
+            .collect();
+        assert_eq!(
+            statuses,
+            [
+                TeamMemberStatus::Idle,
+                TeamMemberStatus::Working,
+                TeamMemberStatus::Completed
+            ]
+        );
+
+        // A follow-up on the same task id replaces the record instead of adding one.
+        let again = manager
+            .delegate_task(
+                &team.team_id,
+                &member_id,
+                "Revise",
+                Some(task.task_id.clone()),
+                BTreeMap::new(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(again.task_id, task.task_id);
+        let stored = manager.get_team(&team.team_id).unwrap();
+        assert_eq!(stored.tasks.len(), 1);
+        assert_eq!(stored.tasks[0].prompt, "Revise");
+        assert!(stored.members[0].active_task_id.is_none());
+        assert!(obs.a2ui.lock().unwrap().is_empty());
+    }
+
+    /// A delegation that fails (no runner wired, or the runner errors) is returned as an error
+    /// and also recorded: the member is marked failed and a failed task with the reason is kept,
+    /// so the team view does not show the member working forever.
+    #[tokio::test]
+    async fn failed_delegations_are_recorded() {
+        for runner in [None, Some(ScriptedRunner::new(true))] {
+            let obs = observer();
+            let manager = manager(runner.clone(), Some(obs.clone()));
+            let team = manager
+                .create_team("T".into(), "G".into(), vec![local_spec("Writer", "w")])
+                .await
+                .unwrap();
+            let err = manager
+                .delegate_task(
+                    &team.team_id,
+                    "Writer",
+                    "do it",
+                    Some("task-x".into()),
+                    BTreeMap::new(),
+                )
+                .await
+                .unwrap_err();
+            assert!(matches!(err, A2aError::Team(_)), "{err}");
+
+            let stored = manager.get_team(&team.team_id).unwrap();
+            assert_eq!(stored.members[0].status, TeamMemberStatus::Failed);
+            assert_eq!(stored.tasks.len(), 1, "runner wired: {}", runner.is_some());
+            assert_eq!(stored.tasks[0].task_id, "task-x");
+            assert_eq!(stored.tasks[0].state, TaskState::Failed);
+            assert_eq!(
+                stored.tasks[0].summary.as_deref(),
+                Some(err.to_string().as_str())
+            );
+            assert_eq!(
+                obs.updates.lock().unwrap().last().unwrap().members[0].status,
+                TeamMemberStatus::Failed
+            );
+        }
+    }
+
+    /// Unknown teams, members and tasks are errors that name what was missing.
+    #[tokio::test]
+    async fn unknown_team_member_and_task() {
+        let manager = manager(Some(ScriptedRunner::new(false)), None);
+        let team = manager
+            .create_team("T".into(), "G".into(), vec![local_spec("Writer", "w")])
+            .await
+            .unwrap();
+        let err = manager
+            .delegate_task("team-nope", "Writer", "x", None, BTreeMap::new())
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("team-nope"), "{err}");
+        let err = manager
+            .delegate_task(&team.team_id, "Nobody", "x", None, BTreeMap::new())
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("Nobody"), "{err}");
+        assert!(matches!(
+            manager.cancel_task("team-nope", "t").await,
+            Err(A2aError::Team(_))
+        ));
+        assert!(matches!(
+            manager.cancel_task(&team.team_id, "t-missing").await,
+            Err(A2aError::TaskNotFound(ref id)) if id == "t-missing"
+        ));
+    }
+
+    /// Canceling a local member's task marks it canceled and frees the member without any
+    /// network call.
+    #[tokio::test]
+    async fn canceling_a_local_task() {
+        let obs = observer();
+        let manager = manager(Some(ScriptedRunner::new(false)), Some(obs.clone()));
+        let team = manager
+            .create_team("T".into(), "G".into(), vec![local_spec("Writer", "w")])
+            .await
+            .unwrap();
+        let task = manager
+            .delegate_task(&team.team_id, "Writer", "x", None, BTreeMap::new())
+            .await
+            .unwrap();
+        let canceled = manager
+            .cancel_task(&team.team_id, &task.task_id)
+            .await
+            .unwrap();
+        assert_eq!(canceled.state, TaskState::Canceled);
+        let stored = manager.get_team(&team.team_id).unwrap();
+        assert_eq!(stored.tasks[0].state, TaskState::Canceled);
+        assert_eq!(stored.members[0].status, TeamMemberStatus::Idle);
+        assert_eq!(
+            obs.updates.lock().unwrap().last().unwrap().tasks[0].state,
+            TaskState::Canceled
+        );
+    }
+
+    /// Teams are listed until disbanded; disbanding tells the observer with `disbanded: true`.
+    #[tokio::test]
+    async fn listing_and_disbanding_teams() {
+        let obs = observer();
+        let manager = manager(None, Some(obs.clone()));
+        let a = manager
+            .create_team("A".into(), "g".into(), Vec::new())
+            .await
+            .unwrap();
+        let b = manager
+            .create_team("B".into(), "g".into(), Vec::new())
+            .await
+            .unwrap();
+        assert_ne!(a.team_id, b.team_id);
+        assert_eq!(manager.list_teams().len(), 2);
+        let gone = manager.disband_team(&a.team_id).unwrap();
+        assert_eq!(gone.name, "A");
+        assert!(manager.get_team(&a.team_id).is_none());
+        assert!(manager.disband_team(&a.team_id).is_none());
+        assert_eq!(manager.list_teams().len(), 1);
+        let last = obs.updates.lock().unwrap().last().unwrap().clone();
+        assert!(last.disbanded);
+        assert_eq!(last.team_id, a.team_id);
+    }
+
+    /// Configured agents are kept by id; registering the same id again replaces the entry.
+    #[test]
+    fn configured_agents_registry() {
+        let manager = manager(None, None);
+        let agent = |id: &str, url: &str| ConfiguredA2aAgent {
+            id: id.into(),
+            name: id.to_uppercase(),
+            url: url.into(),
+            role: None,
+            auth_token: None,
+            headers: BTreeMap::new(),
+        };
+        manager.register_configured_agents(vec![
+            agent("a", "http://127.0.0.1:1"),
+            agent("b", "http://127.0.0.1:2"),
+        ]);
+        manager.register_configured_agents(vec![agent("a", "http://127.0.0.1:3")]);
+        let mut listed = manager.list_configured_agents();
+        listed.sort_by(|x, y| x.id.cmp(&y.id));
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0].url, "http://127.0.0.1:3");
     }
 }

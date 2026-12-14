@@ -169,6 +169,10 @@ pub struct ConnectFlags {
     /// CLI permission rules from the --allow and --deny flags.
     /// Not supported in leader mode (agent config is set at leader startup).
     pub permission_rules: Vec<xai_grok_workspace::permission::types::PermissionRule>,
+    /// `--permission-mode` as the session's mode tier in permission resolution (outranks the settings `defaultMode`).
+    /// Not supported in leader mode, except `bypassPermissions` and `auto`, which reach the leader as `default_yolo_mode` / `default_auto_mode`.
+    pub session_permission_mode:
+        Option<xai_grok_workspace::permission::rules::DefaultPermissionMode>,
     /// Seed agent sessions with always-approve (YOLO) permission mode.
     pub default_yolo_mode: bool,
     /// Seed agent sessions with auto (classifier) permission mode.
@@ -214,6 +218,8 @@ pub async fn connect(cancel: &CancellationToken, flags: ConnectFlags) -> Result<
     if !flags.permission_rules.is_empty() {
         agent_config.cli_agent_overrides.permission_rules = flags.permission_rules.clone();
     }
+    // Session tier only: the definition-level `permission_mode` stays unset so runtime mode switches keep governing subagents.
+    agent_config.cli_agent_overrides.session_permission_mode = flags.session_permission_mode;
     apply_config_writes(&flags);
     set_identity(ProcessIdentity {
         entrypoint: Entrypoint::Embedded,
@@ -391,7 +397,20 @@ fn unsupported_leader_flags(flags: &ConnectFlags) -> Vec<&'static str> {
     if !flags.permission_rules.is_empty() {
         out.push("--allow/--deny permission rules");
     }
+    if leader_drops_permission_mode(flags.session_permission_mode) {
+        out.push("--permission-mode");
+    }
     out
+}
+/// Whether a `--permission-mode` is lost in leader mode. `bypassPermissions` and `auto` travel as the leader's yolo / auto capabilities; the others act only through session permission resolution, which the leader does at its own startup.
+fn leader_drops_permission_mode(
+    mode: Option<xai_grok_workspace::permission::rules::DefaultPermissionMode>,
+) -> bool {
+    use xai_grok_workspace::permission::rules::DefaultPermissionMode as Mode;
+    match mode {
+        None | Some(Mode::BypassPermissions | Mode::Auto) => false,
+        Some(Mode::Default | Mode::AcceptEdits | Mode::Plan | Mode::DontAsk) => true,
+    }
 }
 /// Write config.toml fields based on CLI flags.
 pub(super) fn apply_config_writes(flags: &ConnectFlags) {
@@ -987,6 +1006,29 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(unsupported_leader_flags(&flags), vec!["--no-memory"]);
+    }
+    #[test]
+    fn unsupported_leader_flags_reports_resolver_only_permission_modes() {
+        use xai_grok_workspace::permission::rules::DefaultPermissionMode as Mode;
+        for mode in [Mode::Default, Mode::AcceptEdits, Mode::Plan, Mode::DontAsk] {
+            let flags = ConnectFlags {
+                session_permission_mode: Some(mode),
+                ..Default::default()
+            };
+            assert_eq!(
+                unsupported_leader_flags(&flags),
+                vec!["--permission-mode"],
+                "{mode:?}"
+            );
+        }
+        // These reach the leader through its yolo / auto capabilities.
+        for mode in [Mode::BypassPermissions, Mode::Auto] {
+            let flags = ConnectFlags {
+                session_permission_mode: Some(mode),
+                ..Default::default()
+            };
+            assert!(unsupported_leader_flags(&flags).is_empty(), "{mode:?}");
+        }
     }
     #[test]
     fn unsupported_leader_flags_ignores_supported() {
