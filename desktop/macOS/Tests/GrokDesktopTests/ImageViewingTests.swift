@@ -230,6 +230,95 @@ final class ImageViewingTests: XCTestCase {
         }
     }
 
+    /// An A2UI card's image has an address the model wrote, so it waits to be asked for as a
+    /// reply's does: showing the card fetches nothing, and a click on the image's placeholder
+    /// fetches it, once.
+    func testAnA2UICardFetchesAWebImageOnlyWhenItsPlaceholderIsClicked() async throws {
+        let address = WebImageRecorder.begin()
+        defer { WebImageRecorder.end() }
+        let inline = try XCTUnwrap(URL(string: "data:image/png;base64," + SidePanelAndAttachmentTests.png(width: 7, height: 5).base64EncodedString()))
+        let surface = A2UISurfaceSnapshot(surfaceID: "chart", title: "Chart", components: [
+            A2UIComponent(id: "root", component: "Column", props: ["children": .array([.string("web"), .string("inline")])]),
+            A2UIComponent(id: "web", component: "Image", props: ["url": .string(address.absoluteString), "alt": .string("Weekly totals")]),
+            A2UIComponent(id: "inline", component: "Image", props: ["url": .string(inline.absoluteString)]),
+        ])
+        let card = A2UISurfaceCardView(surface: surface, onAction: { _, _, _, _, _ in }).padding(20)
+        let first = show(card, size: CGSize(width: 480, height: 360))
+        defer { close(first) }
+        try await eventually { MarkdownImageCache.shared.image(for: inline) != nil }
+        try await Task.sleep(nanoseconds: 800_000_000)
+        XCTAssertEqual(WebImageRecorder.requests, [], "showing the card asks no server for anything")
+        XCTAssertNil(MarkdownImageCache.shared.image(for: address))
+
+        // The image by itself, so its placeholder is in the middle of the window.
+        let size = CGSize(width: 480, height: 160)
+        let alone = show(A2UIImageView(url: address, alt: "Weekly totals", cover: false), size: size)
+        defer { close(alone) }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(WebImageRecorder.requests, [])
+        try await click(alone, at: CGPoint(x: size.width / 2, y: size.height / 2)) { MarkdownImageCache.shared.image(for: address) != nil }
+        XCTAssertEqual(Set(WebImageRecorder.requests), [address])
+        XCTAssertEqual(MarkdownImageCache.shared.image(for: address).flatMap(ImageViewerOverlay.pixelSize), CGSize(width: 12, height: 8))
+
+        // It is kept for the session: a card that shows it again asks no one.
+        let asked = WebImageRecorder.requests.count
+        let second = show(card, size: CGSize(width: 480, height: 360))
+        defer { close(second) }
+        try await Task.sleep(nanoseconds: 500_000_000)
+        XCTAssertEqual(WebImageRecorder.requests.count, asked)
+    }
+
+    /// Shows a view in a window a test can click in.
+    private func show<V: View>(_ view: V, size: CGSize) -> NSWindow {
+        let host = NSHostingView(rootView: view.frame(width: size.width, height: size.height).background(Theme.canvas))
+        host.frame = CGRect(origin: .zero, size: size)
+        let window = ClickableWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderFrontRegardless()
+        window.makeKey()
+        host.layoutSubtreeIfNeeded()
+        return window
+    }
+
+    private func close(_ window: NSWindow) {
+        window.orderOut(nil)
+        window.contentView = nil
+    }
+
+    /// Clicks at a point in window coordinates, as the mouse would, and waits for `done`.
+    private func click(_ window: NSWindow, at point: CGPoint, file: StaticString = #filePath, line: UInt = #line,
+                       until done: () -> Bool) async throws {
+        let content = try XCTUnwrap(window.contentView, file: file, line: line)
+        func event(_ type: NSEvent.EventType) -> NSEvent? {
+            NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                               windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                               pressure: type == .leftMouseDown ? 1 : 0)
+        }
+        // Through the window, as AppKit delivers a click…
+        if let down = event(.leftMouseDown) { window.sendEvent(down) }
+        try await Task.sleep(nanoseconds: 30_000_000)
+        if let up = event(.leftMouseUp) { window.sendEvent(up) }
+        if try await wait(content, timeout: 2, done) { return }
+        // …or straight to the view under the pointer, should the window keep a click for itself.
+        let target = content.hitTest(content.superview?.convert(point, from: nil) ?? point) ?? content
+        if let down = event(.leftMouseDown) { target.mouseDown(with: down) }
+        try await Task.sleep(nanoseconds: 30_000_000)
+        if let up = event(.leftMouseUp) { target.mouseUp(with: up) }
+        let reached = try await wait(content, timeout: 8, done)
+        XCTAssertTrue(reached, "The click at \(point) did not do what was expected", file: file, line: line)
+    }
+
+    /// Waits for `condition`, letting the view update meanwhile; false if it never held.
+    private func wait(_ view: NSView, timeout: TimeInterval, _ condition: () -> Bool) async throws -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition() && Date() < deadline {
+            try await Task.sleep(nanoseconds: 50_000_000)
+            view.layoutSubtreeIfNeeded()
+        }
+        return condition()
+    }
+
     /// A click on a web image's placeholder, or opening the viewer on one, is the reader asking.
     func testAWebImageIsFetchedOnceWhenTheReaderAsks() async throws {
         let address = WebImageRecorder.begin()
@@ -495,6 +584,11 @@ final class ImageViewingTests: XCTestCase {
         try Data("not an image".utf8).write(to: notImage)
         XCTAssertNil(ImageLinkPreview.read(notImage, maxPixels: 640))
     }
+}
+
+/// A borderless window that can take the keyboard, so a test can click in it as in the app's own.
+private final class ClickableWindow: NSWindow {
+    override var canBecomeKey: Bool { true }
 }
 
 /// Records the requests made for images on a host that does not exist, and answers each with a picture.

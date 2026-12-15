@@ -1125,29 +1125,8 @@ private struct A2UINodeView: View {
         let fit = comp.props["fit"]?.stringValue ?? "contain"
         return Group {
             if A2UIPointer.isSafeURL(urlStr), let url = URL(string: urlStr) {
-                AsyncImage(url: url) { phase in
-                    switch phase {
-                    case .success(let image):
-                        if fit == "cover" {
-                            image.resizable().scaledToFill()
-                                .frame(maxWidth: .infinity, maxHeight: 240)
-                                .clipShape(RoundedRectangle(cornerRadius: 10))
-                        } else {
-                            image.resizable().scaledToFit()
-                                .frame(maxHeight: 240)
-                                .clipShape(RoundedRectangle(cornerRadius: 10))
-                        }
-                    case .failure:
-                        Label(alt.isEmpty ? "Image unavailable" : alt, systemImage: "photo")
-                            .font(.system(size: 12))
-                            .foregroundStyle(Theme.muted)
-                            .padding(10)
-                            .background(Theme.sidebar.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
-                    default:
-                        ProgressView().controlSize(.small).frame(height: 48)
-                    }
-                }
-                .accessibilityLabel(alt.isEmpty ? "Image" : alt)
+                // A new address is a new image: what the reader asked of the last one does not carry over.
+                A2UIImageView(url: url, alt: alt, cover: fit == "cover").id(url)
             }
         }
     }
@@ -1550,5 +1529,104 @@ private struct A2UINodeView: View {
         case "bolt", "flash", "deploy": return "bolt.fill"
         default: return "sparkles"
         }
+    }
+}
+
+/// An A2UI `Image`. The model writes its address, and a page the agent read can have the model
+/// write one, so the image is loaded as a reply's is (see `MarkdownImageCache.showsUnasked`): a
+/// file on this Mac or bytes written in the card show at once, and an image at a web address
+/// waits for the reader to click it, because the request tells its server that the card was read,
+/// when, and from which address.
+struct A2UIImageView: View {
+    let url: URL
+    let alt: String
+    /// Fills the card's width, cropped, instead of fitting inside it.
+    let cover: Bool
+    @State private var shown: NSImage? = nil
+    @State private var failed = false
+    @State private var fetching = false
+    /// How many times the reader asked for a web image: a click after a failure tries again.
+    @State private var clicks = 0
+    @ObservedObject private var language = L10n.state
+
+    private var showsUnasked: Bool { MarkdownImageCache.showsUnasked(url) }
+
+    var body: some View {
+        Group {
+            if let shown {
+                picture(shown)
+            } else if fetching || (showsUnasked && !failed) {
+                ProgressView().controlSize(.small).frame(height: 48)
+            } else if showsUnasked {
+                Label(alt.isEmpty ? "Image unavailable" : alt, systemImage: "photo")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.muted)
+                    .padding(10)
+                    .background(Theme.sidebar.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
+            } else {
+                loadButton
+            }
+        }
+        .accessibilityLabel(alt.isEmpty ? "Image" : alt)
+        .task(id: clicks) { await load() }
+    }
+
+    @ViewBuilder
+    private func picture(_ image: NSImage) -> some View {
+        if cover {
+            Image(nsImage: image).resizable().scaledToFill()
+                .frame(maxWidth: .infinity, maxHeight: 240)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+        } else {
+            Image(nsImage: image).resizable().scaledToFit()
+                .frame(maxHeight: 240)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+        }
+    }
+
+    /// Stands in for a web image that is not showing, and says where a click would load it from.
+    private var loadButton: some View {
+        let hint = L10n.t("image_load_hint", "Click to load this image from {host}", ["host": url.host ?? url.absoluteString])
+        return Button { clicks += 1 } label: {
+            HStack(spacing: 10) {
+                Image(systemName: failed ? "photo.badge.exclamationmark" : "photo.badge.arrow.down")
+                    .font(.system(size: 16))
+                    .foregroundStyle(Theme.accent)
+                VStack(alignment: .leading, spacing: 2) {
+                    if !alt.isEmpty {
+                        Text(alt)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(Theme.ink)
+                    }
+                    Text(hint)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Theme.muted)
+                }
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+            }
+            .padding(10)
+            .background(Theme.sidebar.opacity(0.6), in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.line.opacity(0.5), lineWidth: 0.75))
+            .contentShape(RoundedRectangle(cornerRadius: 10))
+        }
+        .buttonStyle(.plain)
+        .help(hint)
+        .accessibilityHint(hint)
+    }
+
+    private func load() async {
+        // An image the reader asked for earlier is kept, and shows again without a request.
+        if let kept = MarkdownImageCache.shared.image(for: url) {
+            shown = kept
+            return
+        }
+        guard showsUnasked || clicks > 0 else { return }
+        fetching = !showsUnasked
+        let image = await MarkdownImageCache.shared.fetch(url)
+        fetching = false
+        guard !Task.isCancelled else { return }
+        shown = image
+        failed = image == nil
     }
 }
