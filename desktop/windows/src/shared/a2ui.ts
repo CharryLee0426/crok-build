@@ -338,6 +338,34 @@ export function isSafeUrl(url: string): boolean {
   return true;
 }
 
+/** How an A2UI `Image` is shown (macOS A2UIImageView). The model writes its address, and a page the
+ * agent read can have the model write one: bytes written in the card and a file on this computer show
+ * at once, and an image at a web address waits for the reader to click it, because the request tells
+ * its server that the card was read, when, and from which address. Any other address (a relative
+ * path, another scheme) cannot be shown. */
+export type ImageSource =
+  | { kind: "inline"; url: string }
+  | { kind: "file"; path: string }
+  | { kind: "web"; url: string; host: string }
+  | { kind: "unavailable" };
+
+export function imageSource(raw: string, platform: string): ImageSource {
+  const text = raw.trim();
+  let url: URL;
+  try { url = new URL(text); } catch { return { kind: "unavailable" }; }
+  const scheme = url.protocol.replace(/:$/, "").toLowerCase();
+  if (scheme === "http" || scheme === "https") return { kind: "web", url: text, host: url.host || text };
+  if (scheme === "data") return /^data:image\//i.test(text) ? { kind: "inline", url: text } : { kind: "unavailable" };
+  if (scheme === "file") {
+    let pathname: string;
+    try { pathname = decodeURIComponent(url.pathname); } catch { return { kind: "unavailable" }; }
+    if (platform !== "win32") return url.host && url.host !== "localhost" ? { kind: "unavailable" } : { kind: "file", path: pathname };
+    const local = pathname.replace(/^\/([A-Za-z]:)/, "$1").replace(/\//g, "\\");
+    return { kind: "file", path: url.host && url.host !== "localhost" ? `\\\\${url.host}${local}` : local };
+  }
+  return { kind: "unavailable" };
+}
+
 // ---- The macOS app's materializer and transcript helpers (A2UI.swift) ----
 
 export const DEFAULT_CATALOG_ID = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";

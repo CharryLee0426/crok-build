@@ -113,6 +113,9 @@ export interface DesktopBridge {
     readImage(path: string): Promise<ImageData | null>;
     prepareImage(data: string, mimeType: string): Promise<ImageData | null>;
     sessionUsage(cwd: string, sessionID: string): Promise<string | null>;
+    /** The harness's record of a finished subagent (`subagents/<id>/output.json` in the session's
+     * folder), as text; null when there is none or the id is not one path component. */
+    subagentRecord(cwd: string, sessionID: string, subagentID: string): Promise<string | null>;
     /** The harness's saved Markdown plan (`plan.md` in the session's folder); null when there is none. */
     savedPlan(home: string | null, cwd: string, sessionID: string): Promise<string | null>;
     configText(): Promise<string>;
@@ -162,6 +165,9 @@ export interface DesktopBridge {
     /** What's new in the runtime's version: x.ai's notes, else the copy saved in the Crok folder. */
     releaseNotes(): Promise<{ version: string | null; markdown: string | null; source: "remote" | "cache" | null }>;
     pullRequests(cwd: string, branch: string | null): Promise<PullRequestSnapshot>;
+    /** An image at a web address, fetched by the main process when the reader asks for it (the
+     * renderer's CSP allows no remote hosts); null when it cannot be read or is no image. */
+    image(url: string): Promise<{ data: string; mimeType: string } | null>;
   };
 }
 
@@ -175,7 +181,7 @@ export const CHANNELS = {
   transcriptDelete: "state:transcript-delete", preferences: "state:preferences", setPreferences: "state:set-preferences",
   openFolder: "dialog:open-folder", openFiles: "dialog:open-files", saveDialog: "dialog:save", confirm: "dialog:confirm",
   fsStat: "fs:stat", fsList: "fs:list", fsReadText: "fs:read-text", fsWriteText: "fs:write-text", fsReadImage: "fs:read-image",
-  fsPrepareImage: "fs:prepare-image", fsSessionUsage: "fs:session-usage", fsConfig: "fs:config", fsWriteConfig: "fs:write-config",
+  fsPrepareImage: "fs:prepare-image", fsSessionUsage: "fs:session-usage", fsSubagentRecord: "fs:subagent-record", fsConfig: "fs:config", fsWriteConfig: "fs:write-config",
   fsExists: "fs:exists", fsSearch: "fs:search",
   openPath: "shell:open-path", openExternal: "shell:open-external", showInFolder: "shell:show-in-folder",
   gitStatus: "git:status", gitDiff: "git:diff", gitBranches: "git:branches", gitCheckout: "git:checkout", gitLog: "git:log",
@@ -183,5 +189,5 @@ export const CHANNELS = {
   termCreate: "term:create", termWrite: "term:write", termResize: "term:resize", termKill: "term:kill", termData: "term:data", termExit: "term:exit",
   cliToolStatus: "cli-tool:status", cliToolInstall: "cli-tool:install",
   openPathEvent: "app:open-path", accountsStatus: "accounts:status", browserTab: "browser:open-tab",
-  releaseNotes: "web:release-notes", pullRequests: "web:pull-requests", memoryMode: "memory:mode", memorySave: "memory:save", fsSavedPlan: "fs:saved-plan",
+  releaseNotes: "web:release-notes", pullRequests: "web:pull-requests", webImage: "web:image", memoryMode: "memory:mode", memorySave: "memory:save", fsSavedPlan: "fs:saved-plan",
 } as const;

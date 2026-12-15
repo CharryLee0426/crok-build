@@ -15,7 +15,7 @@ import * as cliTool from "./cli-tool";
 import * as files from "./files";
 import * as git from "./git";
 import { HarnessHost } from "./harness-host";
-import { crokHome, locateHarness, sessionDirectory, stateLocation, transcriptFile, writeFileAtomic } from "./paths";
+import { crokHome, locateHarness, sessionDirectory, stateLocation, subagentRecordFile, transcriptFile, writeFileAtomic } from "./paths";
 import { TerminalHost } from "./terminal";
 import * as web from "./web";
 import * as memory from "./memory";
@@ -275,6 +275,11 @@ function registerIpc(): void {
     if (!dir) return null;
     try { return fs.readFileSync(path.join(dir, "usage.json"), "utf8"); } catch { return null; }
   });
+  handle(CHANNELS.fsSubagentRecord, (cwd: string, sessionID: string, subagentID: string) => {
+    const file = subagentRecordFile(cwd, sessionID, subagentID, crokHome());
+    if (!file) return null;
+    try { return fs.readFileSync(file, "utf8"); } catch { return null; }
+  });
   handle(CHANNELS.fsConfig, () => { try { return fs.readFileSync(path.join(crokHome(), "config.toml"), "utf8"); } catch { return ""; } });
   handle(CHANNELS.fsWriteConfig, (text: string) => writeFileAtomic(path.join(crokHome(), "config.toml"), text));
   handle(CHANNELS.fsExists, (file: string) => fs.existsSync(file));
@@ -332,6 +337,7 @@ function registerIpc(): void {
   });
   handle(CHANNELS.memorySave, (text: string, mode: "legacy" | "v2") => memory.saveNote(text, mode === "v2" ? "v2" : "legacy", crokHome()));
   handle(CHANNELS.pullRequests, (cwd: string, branch: string | null) => web.pullRequests(cwd, branch));
+  handle(CHANNELS.webImage, (url: string) => web.webImage(url));
 }
 
 function menuItem(label: string, action: MenuAction, accelerators: Partial<Record<MenuAction, string>>): MenuItemConstructorOptions {

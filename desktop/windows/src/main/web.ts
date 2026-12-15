@@ -10,6 +10,32 @@ import {
 import type { CliResult } from "../shared/ipc";
 import { runGit } from "./git";
 
+/** The most a web image may weigh. */
+export const MAX_WEB_IMAGE_BYTES = 15_000_000;
+
+export type FetchImage = (url: string, timeoutMs: number) => Promise<{ ok: boolean; type: string; bytes: Buffer } | null>;
+
+const defaultFetchImage: FetchImage = async (url, timeoutMs) => {
+  try {
+    const response = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+    const length = Number(response.headers.get("content-length") ?? 0);
+    if (length > MAX_WEB_IMAGE_BYTES) return { ok: false, type: "", bytes: Buffer.alloc(0) };
+    return { ok: response.ok, type: response.headers.get("content-type") ?? "", bytes: Buffer.from(await response.arrayBuffer()) };
+  } catch { return null; }
+};
+
+/** An image at a web address, read when the reader asks for it: an A2UI card's image waits for a click,
+ * because the request tells its server the card was read, when, and from where. Only http and https,
+ * only what says it is an image, and nothing heavier than MAX_WEB_IMAGE_BYTES. */
+export async function webImage(url: string, fetchImage: FetchImage = defaultFetchImage): Promise<{ data: string; mimeType: string } | null> {
+  if (!/^https?:\/\//i.test(url.trim())) return null;
+  const response = await fetchImage(url.trim(), 20_000);
+  if (!response?.ok) return null;
+  const mimeType = response.type.split(";")[0].trim().toLowerCase();
+  if (!mimeType.startsWith("image/") || !response.bytes.length || response.bytes.length > MAX_WEB_IMAGE_BYTES) return null;
+  return { data: response.bytes.toString("base64"), mimeType };
+}
+
 export type Download = (url: string, timeoutMs: number, headers?: Record<string, string>) => Promise<{ status: number; text: string } | null>;
 
 export const defaultDownload: Download = async (url, timeoutMs, headers = {}) => {

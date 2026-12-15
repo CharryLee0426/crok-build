@@ -129,6 +129,14 @@ export function launchCommand(executable: string, args: string[], platform: Node
   return { command: executable, args, env: {} };
 }
 
+/** Where the harness records a finished subagent's final answer: `subagents/<id>/output.json` in the
+ * session's folder, once the session has one. An id is one path component: anything else names no record. */
+export function subagentRecordFile(cwd: string, sessionID: string, subagentID: string, home: string): string | null {
+  if (!subagentID || subagentID === "." || subagentID === ".." || /[\\/]/.test(subagentID)) return null;
+  const directory = sessionDirectory(cwd, sessionID, home);
+  return directory ? path.join(directory, "subagents", subagentID, "output.json") : null;
+}
+
 /** The folder the state file lives in: CROK_DESKTOP_STATE_FILE's, else Electron's userData. */
 export function stateLocation(env: NodeJS.ProcessEnv, userData: string): { file: string; directory: string } {
   const override = env.CROK_DESKTOP_STATE_FILE;

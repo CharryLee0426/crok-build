@@ -39,7 +39,7 @@ export function fakeBridge(): DesktopBridge {
     },
     fs: {
       stat: vi.fn(async () => []), list: vi.fn(async () => []), readText: vi.fn(async () => null), writeText: vi.fn(async () => undefined),
-      readImage: vi.fn(async () => null), prepareImage: vi.fn(async () => null), sessionUsage: vi.fn(async () => null),
+      readImage: vi.fn(async () => null), prepareImage: vi.fn(async () => null), sessionUsage: vi.fn(async () => null), subagentRecord: vi.fn(async () => null),
       savedPlan: vi.fn(async () => null), configText: vi.fn(async () => ""), writeConfig: vi.fn(async () => undefined),
       exists: vi.fn(async () => false), pathForFile: vi.fn(() => ""), searchFiles: vi.fn(async () => []),
     },
@@ -64,6 +64,7 @@ export function fakeBridge(): DesktopBridge {
     web: {
       releaseNotes: vi.fn(async () => ({ version: null, markdown: null, source: null })),
       pullRequests: vi.fn(async () => ({ repository: null, pullRequests: [], source: "unavailable" as const, note: null, fetchedAt: 0 })),
+      image: vi.fn(async () => null),
     },
   } as unknown as DesktopBridge;
 }

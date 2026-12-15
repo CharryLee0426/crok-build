@@ -6,7 +6,7 @@ import { panelTitle, type FeaturePanel, type FeatureRow } from "@shared/features
 import { t } from "@shared/l10n";
 import { renderMarkdown } from "../markdown/markdown";
 import { executeCommand, invokeFeature, loadSavedPlan, refreshFeatures, toggleFeature } from "../store/actions";
-import { EMPTY, errorText, openPanel, useStore } from "../store/store";
+import { EMPTY, errorText, openPanel, openSheet, useStore } from "../store/store";
 import { PlanCard } from "./Cards";
 import { RefreshIcon } from "./icons";
 import { Empty, Sheet, Spinner, Toggle } from "./ui";
@@ -83,7 +83,10 @@ function RowsPanel({ panel }: { panel: FeaturePanel }) {
                   <div className="truncate text-[13px] font-medium">{row.title}</div>
                   {row.subtitle ? <div className="truncate text-[12px] text-muted">{row.subtitle}</div> : null}
                 </button>
-                {row.actions.map((action) => (
+                {row.actions.map((action) => panel === "agents" && action === "Inspect" && row.detailIsMarkdown ? (
+                  // An answer that is here opens at once; only one that is missing is asked for.
+                  <button key={action} className="btn shrink-0" onClick={() => { setExpanded(row.id); openSheet({ kind: "subagentAnswer", id: row.id }); }} data-testid="feature-action">{t("overview_subagent_open_answer", "Read in full")}</button>
+                ) : (
                   <button key={action} className="btn shrink-0" disabled={loading} onClick={() => act(row, action)} data-testid="feature-action">{action}</button>
                 ))}
                 {row.enabled !== null ? <Toggle checked={row.enabled} onChange={() => void toggleFeature(panel, row)} testID="feature-toggle" /> : null}
@@ -95,8 +98,14 @@ function RowsPanel({ panel }: { panel: FeaturePanel }) {
                   <button className="btn btn-primary" onClick={submitArgument} disabled={asking.action.toLowerCase() === "message" && !argument.trim()}>{asking.action}</button>
                 </div>
               ) : null}
-              {expanded === row.id && row.detail ? (
-                /^\s*[{[]/.test(row.detail) || panel === "hooks" ? <pre className="mono mt-2 max-h-72 select-text overflow-auto whitespace-pre-wrap rounded-md bg-hover p-2 text-[11.5px]">{row.detail}</pre>
+              {expanded === row.id && row.detail && row.detailIsMarkdown ? (
+                // A subagent's final answer, drawn as the conversation draws a reply.
+                <div className="mt-2">
+                  <div className="text-[12px] text-muted">{t("final_answer", "Final answer")}</div>
+                  <div className="md mt-1 max-h-[420px] select-text overflow-auto text-[12.5px]" data-testid="subagent-answer">{renderMarkdown(row.detail)}</div>
+                </div>
+              ) : expanded === row.id && row.detail ? (
+                /^\s*[{[]/.test(row.detail) || panel === "hooks" || panel === "agents" ? <pre className="mono mt-2 max-h-72 select-text overflow-auto whitespace-pre-wrap rounded-md bg-hover p-2 text-[11.5px]">{row.detail}</pre>
                   : <div className="md mt-2 max-h-72 select-text overflow-auto text-[12.5px]">{renderMarkdown(row.detail)}</div>
               ) : null}
             </div>

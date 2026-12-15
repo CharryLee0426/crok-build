@@ -85,7 +85,9 @@ export type Sheet =
   | { kind: "text"; title: string; text: string; markdown?: boolean } | { kind: "tasks" } | { kind: "doctor"; args?: string }
   | { kind: "feedback"; text?: string } | { kind: "releaseNotes" } | { kind: "about" } | { kind: "update" } | { kind: "theme" }
   | { kind: "history" } | { kind: "find"; query?: string } | { kind: "jump" } | { kind: "editPrompt" } | { kind: "queue" }
-  | { kind: "tutorial" } | { kind: "gitGraph" } | { kind: "dashboard" } | { kind: "remember"; text?: string };
+  | { kind: "tutorial" } | { kind: "gitGraph" } | { kind: "dashboard" } | { kind: "remember"; text?: string }
+  /** One subagent's final answer, at the conversation's size. */
+  | { kind: "subagentAnswer"; id: string };
 
 export interface Banner { text: string; tone: "info" | "error" | "success" }
 
@@ -100,6 +102,8 @@ export interface StoreState {
   /** The models and commands of the selected project when no task is selected. */
   catalog: RunState;
   meters: Record<string, MeterEvent>;
+  /** Moves when a task's subagents have spent something worth reading the session's cost again for. */
+  subagentSpend: Record<string, number>;
   harness: HarnessInfo | null;
   draft: string;
   drafts: Record<string, string>;
@@ -130,7 +134,7 @@ const initialPrefs: Preferences = { ...DEFAULT_PREFERENCES };
 
 export const useStore = create<StoreState>(() => ({
   ready: false, info: null, prefs: initialPrefs, systemIsDark: false, state: emptyState(), transcripts: {}, runs: {}, catalog: emptyRun(),
-  meters: {}, harness: null, draft: "", drafts: {}, attachments: {}, banner: null, sheet: null, featurePanel: null, featureRows: [],
+  meters: {}, subagentSpend: {}, harness: null, draft: "", drafts: {}, attachments: {}, banner: null, sheet: null, featurePanel: null, featureRows: [],
   featureLoading: false, featureError: null, featureNotice: null, showSidebar: true, sidePanel: null, palette: null, settingsOpen: false,
   settingsTab: "general", unread: [], minimalMode: false, sidebarSearch: "", workspaceRevision: 0, browserAddress: null, sideChats: {},
   showOverview: false,
@@ -1082,7 +1086,7 @@ function receiveFeature(method: string, params: JsonObject, id: string): boolean
       return true;
     case "subagent_spawned": case "subagent_progress": case "subagent_finished":
       updateRun(id, (r) => ({ subagents: applySubagentUpdate(r.subagents, update) }));
-      if (get().featurePanel === "agents") void import("./actions").then(({ refreshFeatures }) => refreshFeatures("agents"));
+      void import("./subagents").then(({ subagentUpdated }) => subagentUpdated(id, update));
       return true;
     case "a2ui_surface":
       if (method === "session/update") return false;

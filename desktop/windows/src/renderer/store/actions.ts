@@ -15,12 +15,13 @@ import { nextTheme, parseTheme, themeName, unknownThemeMessage } from "@shared/t
 import { parseDoctorRequest } from "@shared/doctor";
 import { modeForListedPaths, rememberContext, type MemoryNoteMode } from "@shared/memory-notes";
 import { parseSessionInfo, parseSessionUsage, type SessionInfo, type SessionUsageSummary } from "@shared/usage";
-import { newSubagent, updateSubagent } from "@shared/session";
+import { applySubagentSnapshot, lacksAnswer, newSubagent, subagentIsRunning, updateSubagent } from "@shared/session";
 import { message, newId } from "@shared/transcript";
 import { parseRewindPoints, parseRewindPreview, rewindFailure, rewindModeTitle, samePreview, type RewindMode, type RewindPoint, type RewindPreview } from "@shared/rewind";
 import { installArguments, nextPhase, parseUpdateEvent, phaseFromCheck, type UpdatePhase } from "@shared/update";
 import { create } from "zustand";
 import { alwaysApproveCommand, toggleAutoPermission } from "./composer";
+import { adoptRecordedAnswer, inspectSubagent, loadMissingAnswers } from "./subagents";
 import {
   addProject, appendMessage, bridge, cancel, currentRun, ensureConversation, errorText, featureSession, newTask, noteContext, openPanel,
   openProjectPath, openSheet, queueMode, selectedProject, selectedTask, send, sessionFor, setBanner, setDraft, setPreferences,
@@ -417,9 +418,10 @@ async function sessionState(): Promise<void> {
 
 /** `_x.ai/session/usage`: token and cost totals since the session started, resumes included. */
 export async function loadUsage(): Promise<SessionUsageSummary> {
-  const { client, session } = await featureSession();
+  const { client, id, session } = await featureSession();
   const result = unwrapExtension(await client.request("_x.ai/session/usage", { sessionId: session }, { timeout: 30 }));
-  return parseSessionUsage((result.usage ?? result) as JsonObject);
+  const atLeast = typeof result.costUsdTicksAtLeast === "number" ? result.costUsdTicksAtLeast : null;
+  return parseSessionUsage((result.usage ?? result) as JsonObject, atLeast, get().runs[id]?.subagents ?? []);
 }
 
 // ---- Sessions: resume, fork, history ----
@@ -687,9 +689,14 @@ export async function refreshFeatures(panel: FeaturePanel): Promise<void> {
       const result = unwrapExtension(await client.request(`_x.ai/${method}`, params, { timeout: method === "marketplace/list" ? 180 : 60 }));
       if (!current()) return;
       if (panel === "agents" && selectedID) {
-        for (const item of (Array.isArray(result.subagents) ? result.subagents : []) as JsonObject[]) {
+        // Finished subagents that came without their answer have it read now, before one is opened.
+        loadMissingAnswers(selectedID);
+        const running = (Array.isArray(result.subagents) ? result.subagents : []) as JsonObject[];
+        const listed = new Set<string>();
+        for (const item of running) {
           const agentID = (item.subagentId ?? item.subagent_id ?? item.id) as string | undefined;
           if (!agentID) continue;
+          listed.add(agentID);
           updateRun(selectedID, (r) => {
             const index = r.subagents.findIndex((a) => a.id === agentID);
             const base = index >= 0 ? r.subagents[index] : newSubagent(agentID);
@@ -697,7 +704,12 @@ export async function refreshFeatures(panel: FeaturePanel): Promise<void> {
             return { subagents: index >= 0 ? r.subagents.map((a, i) => (i === index ? next : a)) : [...r.subagents, next] };
           });
         }
-        set({ featureRows: subagentRows(get().runs[selectedID]?.subagents ?? []) });
+        // One still shown as running that the harness no longer lists has finished unseen (its
+        // notification was missed): its outcome, and its answer, are asked for.
+        const unseen = (get().runs[selectedID]?.subagents ?? []).filter((a) => subagentIsRunning(a) && !listed.has(a.id));
+        await Promise.all(unseen.map((a) => inspectSubagent(selectedID, a.id)));
+        loadMissingAnswers(selectedID);
+        if (current()) set({ featureRows: subagentRows(get().runs[selectedID]?.subagents ?? []) });
         return;
       }
       set({ featureRows: featureRows(panel, result, currentRun().commands) });
@@ -734,12 +746,22 @@ export async function invokeFeature(panel: FeaturePanel, row: FeatureRow, action
     return;
   }
   if (lower === "open" && typeof row.payload.path === "string") { void bridge().shell.openPath(row.payload.path); return; }
+  // A finished subagent's answer on disk needs no round trip to the harness.
+  const taskID = get().state.selectedConversationID;
+  const agent = panel === "agents" && taskID ? get().runs[taskID]?.subagents.find((a) => a.id === row.id) : undefined;
+  if (lower === "inspect" && taskID && agent && lacksAnswer(agent) && (await adoptRecordedAnswer(taskID, row.id))) return;
   await performFeature(panel, async (client, session) => {
     const requests = actionRequests(panel, row, action, session, args);
     if (!requests.length) throw new Error(lower === "message" ? "Enter a message for an active subagent." : `This action is not available for ${panel}.`);
     let result: JsonObject = {};
     for (const request of requests) result = unwrapExtension(await client.request(request.method, request.params, request.timeout ? { timeout: request.timeout } : {}));
-    if (lower === "inspect") {
+    if (lower === "inspect" && panel === "agents" && taskID) {
+      const snapshot = result.snapshot;
+      if (snapshot && typeof snapshot === "object" && !Array.isArray(snapshot)) {
+        updateRun(taskID, (r) => ({ subagents: applySubagentSnapshot(r.subagents, snapshot as JsonObject, row.id) }));
+        set({ featureRows: subagentRows(get().runs[taskID]?.subagents ?? []) });
+      }
+    } else if (lower === "inspect") {
       const content = typeof result.content === "string" ? result.content : JSON.stringify(result.snapshot ?? result, null, 2);
       set((s) => ({ featureRows: s.featureRows.map((r) => (r.id === row.id ? { ...r, detail: content } : r)) }));
     }

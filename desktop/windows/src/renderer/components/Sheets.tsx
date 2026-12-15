@@ -12,6 +12,8 @@ import type { GitCommit } from "@shared/ipc";
 import { t } from "@shared/l10n";
 import type { MemoryNoteMode } from "@shared/memory-notes";
 import { REWIND_MODES, previewSummary, rewindModeTitle, type RewindMode, type RewindPoint, type RewindPreview } from "@shared/rewind";
+import { failureReason, finalAnswer, orderSubagents, subagentIsRunning, subagentMetrics, type SubagentState } from "@shared/session";
+import { subagentRows } from "@shared/features";
 import { SHORTCUT_GROUPS } from "@shared/shortcuts";
 import { projectName } from "@shared/state";
 import { THEME_IDS, themeName, themeSummary, parseTheme, type ThemeID } from "@shared/themes";
@@ -23,7 +25,7 @@ import {
 } from "@shared/usage";
 import { renderMarkdown } from "../markdown/markdown";
 import {
-  applyTheme, canEnhanceMemoryNote, checkForUpdates, executeCommand, installUpdate, killBackgroundTask, listBackgroundTasks, listSessions, loadRewindPoints,
+  applyTheme, canEnhanceMemoryNote, checkForUpdates, executeCommand, installUpdate, invokeFeature, killBackgroundTask, listBackgroundTasks, listSessions, loadRewindPoints,
   loadSessionInfo, loadUsage, memoryNoteMode, previewRewind, promptHistory, quitForUpdate, refreshAccounts, resumeSession, rewind, rewriteMemoryNote,
   saveMemoryNote, sendFeedback, syncHistory, useAccounts, type BackgroundTask, type HarnessSessionRow,
 } from "../store/actions";
@@ -67,6 +69,7 @@ function SheetView({ sheet }: { sheet: Sheet }) {
     case "gitGraph": return <GitGraphSheet />;
     case "dashboard": return <DashboardSheet />;
     case "remember": return <RememberSheet initial={sheet.text ?? ""} />;
+    case "subagentAnswer": return <SubagentAnswerSheet subagentID={sheet.id} />;
   }
 }
 
@@ -408,6 +411,57 @@ function TextSheet({ title, text, markdown }: { title: string; text: string; mar
 
 // ---- Background tasks ----
 
+// ---- A subagent's answer ----
+
+/** A subagent's final answer at the conversation's own size, for reading in full (macOS SubagentAnswerSheet). */
+function SubagentAnswerSheet({ subagentID }: { subagentID: string }) {
+  const id = useStore((s) => s.state.selectedConversationID);
+  const agent = useStore((s) => (id ? s.runs[id]?.subagents.find((a) => a.id === subagentID) : undefined));
+  const [copied, copy] = useCopy();
+  const answer = agent ? finalAnswer(agent) : null;
+  const reason = agent ? failureReason(agent) : null;
+  const subtitle = agent ? `${agent.agentType || "Subagent"} · ${agent.status.replace(/_/g, " ")}` : "The subagent is no longer in this task.";
+  return (
+    <SheetFrame title={<span>{agent?.title ?? "Subagent"} <span className="text-[12.5px] font-normal text-muted" data-testid="subagent-answer-subtitle">{subtitle}</span></span>}
+      onClose={close} width={820} testID="subagent-answer-sheet"
+      footer={<>
+        {agent ? <span className="mr-auto text-[12px] text-muted">{subagentMetrics(agent)}</span> : null}
+        <button className="btn" disabled={answer === null} onClick={() => answer !== null && copy(answer)} data-testid="subagent-answer-copy">{copied ? t("copied", "Copied") : "Copy answer"}</button>
+        <button className="btn btn-primary" onClick={close}>{t("done", "Done")}</button>
+      </>}>
+      <div className="px-2 py-2">
+        {answer !== null ? <div className="md select-text text-[14px]" data-testid="subagent-answer">{renderMarkdown(answer)}</div>
+          : reason !== null ? <div className="select-text whitespace-pre-wrap text-[14px]" data-testid="subagent-failure">{reason}</div>
+          : <div className="text-[14px] text-muted">This subagent has no final answer yet.</div>}
+      </div>
+    </SheetFrame>
+  );
+}
+
+/** The selected task's subagents in the Tasks sheet: a finished one's answer opens from here. */
+function TasksSubagents() {
+  const id = useStore((s) => s.state.selectedConversationID);
+  const subagents = useStore((s) => (id ? s.runs[id]?.subagents : undefined)) ?? EMPTY;
+  const ordered = useMemo(() => orderSubagents(subagents as SubagentState[]), [subagents]);
+  if (!ordered.length) return null;
+  return (
+    <Section title={t("overview_subagents", "Subagents")}>
+      <div className="card divide-y divide-line">
+        {ordered.map((agent) => (
+          <div key={agent.id} className="flex items-start gap-3 px-3 py-2" data-testid="tasks-subagent">
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-[12.5px]"><span className="text-muted">{agent.agentType || "Subagent"} · </span>{agent.title}</div>
+              <div className="text-[12px] text-muted">{agent.status.replace(/_/g, " ")}{failureReason(agent) ? ` · ${failureReason(agent)!.split("\n")[0]}` : ""}</div>
+            </div>
+            {finalAnswer(agent) !== null ? <button className="btn" onClick={() => openSheet({ kind: "subagentAnswer", id: agent.id })} data-testid="tasks-subagent-answer">Answer</button> : null}
+            {subagentIsRunning(agent) ? <button className="btn btn-danger" onClick={() => void invokeFeature("agents", subagentRows([agent])[0], "Stop")}>{t("stop", "Stop")}</button> : null}
+          </div>
+        ))}
+      </div>
+    </Section>
+  );
+}
+
 function TasksSheet() {
   const tasks = useLoad<BackgroundTask[]>(listBackgroundTasks);
   const [busy, setBusy] = useState<string | null>(null);
@@ -419,6 +473,7 @@ function TasksSheet() {
   return (
     <SheetFrame title={t("tasks_title", "Background tasks")} onClose={close} width={640} testID="tasks-sheet"
       footer={<><button className="btn" onClick={tasks.reload}><RefreshIcon size={14} />{t("refresh", "Refresh")}</button><button className="btn btn-primary" onClick={close}>{t("done", "Done")}</button></>}>
+      <TasksSubagents />
       {tasks.loading ? <Loading /> : tasks.error ? <ErrorBox text={tasks.error} retry={tasks.reload} /> : !tasks.value?.length ? <Empty title={t("tasks_empty", "No background tasks")} /> : (
         <div className="card divide-y divide-line">
           {tasks.value.map((task) => (

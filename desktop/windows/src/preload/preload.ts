@@ -67,6 +67,7 @@ const bridge: DesktopBridge = {
     readImage: (path) => invoke(CHANNELS.fsReadImage, path),
     prepareImage: (data, mimeType) => invoke(CHANNELS.fsPrepareImage, data, mimeType),
     sessionUsage: (cwd, sessionID) => invoke(CHANNELS.fsSessionUsage, cwd, sessionID),
+    subagentRecord: (cwd, sessionID, subagentID) => invoke(CHANNELS.fsSubagentRecord, cwd, sessionID, subagentID),
     savedPlan: (home, cwd, sessionID) => invoke(CHANNELS.fsSavedPlan, home, cwd, sessionID),
     configText: () => invoke(CHANNELS.fsConfig),
     writeConfig: (text) => invoke(CHANNELS.fsWriteConfig, text),
@@ -113,6 +114,7 @@ const bridge: DesktopBridge = {
   web: {
     releaseNotes: () => invoke(CHANNELS.releaseNotes),
     pullRequests: (cwd, branch) => invoke(CHANNELS.pullRequests, cwd, branch),
+    image: (url) => invoke(CHANNELS.webImage, url),
   },
 };
 

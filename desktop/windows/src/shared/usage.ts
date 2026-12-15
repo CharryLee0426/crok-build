@@ -102,7 +102,10 @@ export const copyText = (rows: readonly { label: string; value: string }[]) => r
 
 export interface SessionUsageSummary { emptyMessage: string | null; rows: { label: string; value: string }[]; models: { label: string; value: string }[]; incomplete: boolean }
 
-export function parseSessionUsage(usage: Obj): SessionUsageSummary {
+/** `usage` is the response's `usage`; `costAtLeast` its `costUsdTicksAtLeast`, what is known to have
+ * been spent when the bill itself is left out as partial or incomplete. `subagents` are the task's,
+ * whose spend the totals count: finished ones in full, running ones so far. */
+export function parseSessionUsage(usage: Obj, costAtLeast: number | null = null, subagents: readonly { status: string }[] = []): SessionUsageSummary {
   const incomplete = usage.usageIsIncomplete === true;
   const modelUsage = (usage.modelUsage && typeof usage.modelUsage === "object" ? usage.modelUsage : {}) as Record<string, Obj>;
   const calls = uint(usage.modelCalls);
@@ -118,8 +121,13 @@ export function parseSessionUsage(usage: Obj): SessionUsageSummary {
     { label: "Output tokens", value: `${g(uint(usage.outputTokens))} (${g(uint(usage.reasoningTokens))} reasoning)` },
     { label: "Total tokens", value: g(uint(usage.totalTokens)) },
     { label: "Model calls", value: `${g(calls)} · API time: ${duration(uint(usage.apiDurationMs))}` },
-    { label: "Cost", value: cost(usage, true) },
+    { label: "Cost", value: cost(usage, true, costAtLeast) },
   ];
+  if (subagents.length) {
+    const running = subagents.filter((a) => a.status === "running" || a.status === "initializing").length;
+    const counted = `${subagents.length} subagent${subagents.length === 1 ? "" : "s"}`;
+    rows.push({ label: "Includes", value: running > 0 ? `${counted} (${running} still running, counted so far)` : counted });
+  }
   const names = Object.keys(modelUsage).sort();
   const models = names.length > 1
     ? names.map((name) => ({ label: name, value: `${g(uint(modelUsage[name]?.inputTokens))} in / ${g(uint(modelUsage[name]?.outputTokens))} out · ${cost(modelUsage[name] ?? {})}` }))
@@ -164,11 +172,14 @@ export function duration(milliseconds: number): string {
 }
 
 /** USD from `costUsdTicks` (10^10 ticks per dollar). An absent cost is unknown, never free. */
-export function cost(usage: Obj, notesEstimate = false): string {
+/** `atLeast` is what the harness knows was spent when it leaves the cost itself out of a bill that may
+ * under-count: shown as a floor, never as the cost. */
+export function cost(usage: Obj, notesEstimate = false, atLeast: number | null = null): string {
   const ticks = typeof usage.costUsdTicks === "number" ? usage.costUsdTicks : typeof usage.costUsdTicks === "string" && /^-?\d+$/.test(usage.costUsdTicks) ? Number(usage.costUsdTicks) : null;
   if (ticks !== null) {
     const text = `$${(ticks / 10_000_000_000).toFixed(4)}`;
     return notesEstimate && usage.costIsEstimated === true ? `${text} (estimated at standard API prices)` : text;
   }
+  if (atLeast !== null && atLeast > 0) return `at least $${(atLeast / 10_000_000_000).toFixed(4)} (the bill may under-count)`;
   return usage.costIsPartial === true ? "not available (not reported for some calls)" : "not available (not reported)";
 }

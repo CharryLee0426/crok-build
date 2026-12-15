@@ -16,6 +16,23 @@ export function countsFrom(value: unknown): TokenCounts | null {
 }
 
 export const promptTokens = (c: TokenCounts) => c.input + c.cacheRead + c.cacheCreation;
+
+/** The `usage` of `_x.ai/session/usage`, whose `inputTokens` is the whole prompt: cache reads and writes
+ * are part of it there, and apart from it here (macOS TokenCounts.sessionUsage). */
+export function sessionUsageCounts(usage: JsonObject): TokenCounts {
+  const prompt = Math.max(0, int(usage.inputTokens));
+  const read = Math.max(0, int(usage.cachedReadTokens));
+  const creation = Math.max(0, int(usage.cacheCreationTokens));
+  return { input: Math.max(0, prompt - read - creation), output: Math.max(0, int(usage.outputTokens)), cacheRead: read, cacheCreation: creation };
+}
+
+/** Whichever of two readings of one session's totals has counted more. The session's usage is read
+ * again as subagents work; the conversation's own meter only moves with the main agent. */
+export function latestCounts(first: TokenCounts | null, second: TokenCounts | null): TokenCounts | null {
+  if (!first) return second;
+  if (!second) return first;
+  return promptTokens(second) + second.output > promptTokens(first) + first.output ? second : first;
+}
 export const cacheHitRate = (c: TokenCounts): number | null => (promptTokens(c) > 0 ? c.cacheRead / promptTokens(c) : null);
 export const addCounts = (a: TokenCounts, b: TokenCounts): TokenCounts => ({
   input: a.input + b.input, output: a.output + b.output, cacheRead: a.cacheRead + b.cacheRead, cacheCreation: a.cacheCreation + b.cacheCreation,

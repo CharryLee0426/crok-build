@@ -203,7 +203,11 @@ export interface SubagentState {
   tokensUsed: number;
   toolCalls: number;
   turns: number;
+  /** The final answer once the subagent has given one; otherwise why it failed or was stopped. */
   detail: string;
+  /** `detail` is the subagent's final answer: Markdown, drawn as a reply is. An error or a cancel
+   * reason is plain text. */
+  detailIsAnswer?: boolean;
   address?: string;
   attemptID?: string;
   childSessionID?: string;
@@ -212,6 +216,46 @@ export interface SubagentState {
 
 export function newSubagent(id: string): SubagentState {
   return { id, title: "Subagent", agentType: "", status: "running", tokensUsed: 0, toolCalls: 0, turns: 0, detail: "" };
+}
+
+/** What the harness returns in place of a completed subagent's answer it no longer holds. */
+export const SUBAGENT_ANSWER_UNAVAILABLE = "[subagent output no longer available]";
+
+/** The final answer a notification or a snapshot carries, if it carries one. */
+export function subagentAnswerIn(value: Raw): string | undefined {
+  const output = str(value.output);
+  if (output === undefined || output === SUBAGENT_ANSWER_UNAVAILABLE || !output.trim()) return undefined;
+  return output;
+}
+
+export const subagentIsRunning = (agent: SubagentState): boolean => agent.status === "running" || agent.status === "initializing";
+
+/** The subagent's final answer, when it is here to show. */
+export const finalAnswer = (agent: SubagentState): string | null => (agent.detailIsAnswer && agent.detail ? agent.detail : null);
+
+/** Why a subagent that gave no answer ended: its error, or the reason it was stopped. */
+export const failureReason = (agent: SubagentState): string | null => (!agent.detailIsAnswer && agent.detail ? agent.detail : null);
+
+/** It finished, and its answer has not reached the app: worth reading before anyone asks to see it. */
+export const lacksAnswer = (agent: SubagentState): boolean =>
+  !subagentIsRunning(agent) && finalAnswer(agent) === null && (agent.status === "completed" || agent.status === "done");
+
+export const subagentMetrics = (agent: SubagentState): string => `${agent.turns} turns · ${agent.toolCalls} tool calls · ${agent.tokensUsed} tokens`;
+
+/** Takes a final answer found elsewhere (the harness's record of the subagent on disk). */
+export function adoptSubagentAnswer(agent: SubagentState, answer: string): SubagentState {
+  return answer.trim() ? { ...agent, detail: answer, detailIsAnswer: true } : agent;
+}
+
+/** The answer in the harness's record of a finished subagent (`subagents/<id>/output.json` in the
+ * session's folder): null for another schema, or a record with nothing in it. */
+export function subagentRecordAnswer(text: string): string | null {
+  try {
+    const file = JSON.parse(text) as Raw;
+    if (!file || typeof file !== "object" || file.schema_version !== 1) return null;
+    const output = str(file.output);
+    return output && output.trim() ? output : null;
+  } catch { return null; }
 }
 
 export function updateSubagent(current: SubagentState, value: Raw): SubagentState {
@@ -223,12 +267,25 @@ export function updateSubagent(current: SubagentState, value: Raw): SubagentStat
     tokensUsed: num(value.tokens_used) ?? num(value.tokensUsed) ?? current.tokensUsed,
     toolCalls: num(value.tool_call_count) ?? num(value.toolCallCount) ?? num(value.tool_calls) ?? num(value.toolCalls) ?? current.toolCalls,
     turns: num(value.turn_count) ?? num(value.turnCount) ?? num(value.turns) ?? current.turns,
-    detail: str(value.output) ?? str(value.error) ?? str(value.failureError) ?? str(value.cancelReason) ?? current.detail,
+    ...outcome(current, value),
     address: str(value.agentAddress) ?? str(value.agent_address) ?? current.address,
     attemptID: str(value.attempt_id) ?? str(value.attemptId) ?? current.attemptID,
     childSessionID: str(value.child_session_id) ?? str(value.childSessionId) ?? current.childSessionID,
     startedAt: num(value.startedAtEpochMs) ?? current.startedAt,
   };
+}
+
+/** The answer a report carries; else, while no answer is here, its error or stop reason. An answer
+ * already here outlasts a later report that carries none: a replayed finish, or a snapshot from a
+ * harness that has dropped the output. */
+function outcome(current: SubagentState, value: Raw): Pick<SubagentState, "detail" | "detailIsAnswer"> {
+  const answer = subagentAnswerIn(value);
+  if (answer !== undefined) return { detail: answer, detailIsAnswer: true };
+  if (!current.detailIsAnswer) {
+    const reason = [value.error, value.failureError, value.cancelReason].find((v): v is string => typeof v === "string" && v !== "");
+    if (reason !== undefined) return { detail: reason, detailIsAnswer: false };
+  }
+  return { detail: current.detail, detailIsAnswer: current.detailIsAnswer };
 }
 
 /** Applies a subagent session update (`subagent_spawned`, `_progress`, `_finished`) to the list. */
@@ -244,6 +301,8 @@ export function applySubagentUpdate(list: SubagentState[], update: Raw): Subagen
     const attempt = str(update.attempt_id) ?? str(update.attemptId);
     if (kind === "subagent_spawned") {
       if (attempt !== base.attemptID) base = newSubagent(id);
+      // Running again, it has no final answer yet: the last run's is not this one's.
+      else base = { ...base, detail: "", detailIsAnswer: false };
     } else if (attempt !== undefined && base.attemptID !== undefined && attempt !== base.attemptID) {
       return list;
     }
@@ -257,10 +316,26 @@ export function applySubagentUpdate(list: SubagentState[], update: Raw): Subagen
   return out;
 }
 
+/** Applies the harness's snapshot of one subagent (`_x.ai/subagent/get`, `subagent/list_running`), as
+ * AppStore.updateSubagent does with a report that is no session update: a snapshot of an earlier
+ * attempt is dropped. `fallbackID` names the subagent when the snapshot does not. */
+export function applySubagentSnapshot(list: SubagentState[], snapshot: Raw, fallbackID?: string): SubagentState[] {
+  const id = str(snapshot.subagent_id) ?? str(snapshot.subagentId) ?? fallbackID;
+  if (!id) return list;
+  const index = list.findIndex((s) => s.id === id);
+  const base = index >= 0 ? list[index] : newSubagent(id);
+  const attempt = str(snapshot.attempt_id) ?? str(snapshot.attemptId);
+  if (index >= 0 && attempt !== undefined && base.attemptID !== undefined && attempt !== base.attemptID) return list;
+  const next = updateSubagent(base, snapshot);
+  const out = [...list];
+  if (index >= 0) out[index] = next;
+  else out.push(next);
+  return out;
+}
+
 /** Running (or starting) subagents first, then the rest, newest last within each group. */
 export function orderSubagents(list: readonly SubagentState[]): SubagentState[] {
-  const running = (s: SubagentState) => Number(s.status === "running" || s.status === "initializing");
-  return [...list].sort((a, b) => running(b) - running(a));
+  return [...list.filter(subagentIsRunning), ...list.filter((s) => !subagentIsRunning(s))];
 }
 
 // ---- A2A teams ----

@@ -2,15 +2,17 @@
 // the task has cost, the project's changes, its pull requests and the task's subagents.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { t } from "@shared/l10n";
-import { changeSummary, costFromUsage, costFromUsageFile, costHeadline, costPrecise, mayUndercount, mergeCost, type ChangeSummary, type SessionCost } from "@shared/overview";
+import { changeSummary, costFromUsageFile, costFromUsageResponse, costHeadline, costPrecise, mayUndercount, mergeCost, type ChangeSummary, type SessionCost } from "@shared/overview";
 import { repoWebURL, type PullRequestInfo, type PullRequestSnapshot } from "@shared/pull-requests";
-import { orderSubagents, type SubagentState } from "@shared/session";
-import { cacheHitRate, formatCount } from "@shared/tokens";
+import { failureReason, finalAnswer, orderSubagents, subagentIsRunning, type SubagentState } from "@shared/session";
+import { cacheHitRate, formatCount, latestCounts, sessionUsageCounts, type TokenCounts } from "@shared/tokens";
 import { invokeFeature } from "../store/actions";
+import { adoptRecordedAnswer, inspectSubagent } from "../store/subagents";
+import { renderMarkdown } from "../markdown/markdown";
 import { EMPTY,
   bridge, connectionInfo, featureSession, openPanel, openSheet, selectedProject, selectedTask, setDraft, showSidePanel, storeSet, useStore,
 } from "../store/store";
-import { unwrapExtension } from "@shared/acp-client";
+import { unwrapExtension, type JsonObject } from "@shared/acp-client";
 import { subagentRows } from "@shared/features";
 import { BranchIcon, ChevronDownIcon, ChevronRightIcon, CopyIcon, ExternalIcon, GlobeIcon, MoreIcon, RefreshIcon, StopIcon, XIcon } from "./icons";
 import { Popover, MenuList, Spinner, useCopy } from "./ui";
@@ -58,33 +60,47 @@ function CostSection() {
   const project = useStore(selectedProject);
   const running = useStore((s) => (task ? s.runs[task.id]?.isRunning ?? false : false));
   const meter = useStore((s) => (task ? s.meters[task.id] : undefined));
+  // Subagents move the cost between turns: their spend is in the session's usage, read again as they work.
+  const spend = useStore((s) => (task ? s.subagentSpend[task.id] ?? 0 : 0));
+  const hasSubagents = useStore((s) => (task ? (s.runs[task.id]?.subagents.length ?? 0) > 0 : false));
   const [cost, setCost] = useState<SessionCost | null>(null);
+  const [sessionTokens, setSessionTokens] = useState<TokenCounts | null>(null);
+  const read = useCallback(async (isLive: () => boolean) => {
+    if (!task?.sessionID || !project) return;
+    const text = await bridge().fs.sessionUsage(project.path, task.sessionID).catch(() => null);
+    let next = text ? costFromUsageFile(text) : null;
+    if (connectionInfo().loaded.has(task.id)) {
+      try {
+        const { client, session } = await featureSession();
+        const result = unwrapExtension(await client.request("_x.ai/session/usage", { sessionId: session }, { timeout: 15 }));
+        const open = costFromUsageResponse(result as Record<string, unknown>);
+        if (open) next = mergeCost(open, next);
+        const usage = result.usage;
+        if (usage && typeof usage === "object" && !Array.isArray(usage) && isLive()) setSessionTokens(sessionUsageCounts(usage as JsonObject));
+      } catch { /* the file's figure stands */ }
+    }
+    if (isLive()) setCost(next);
+  }, [task?.id, task?.sessionID, project?.path]);
   useEffect(() => {
-    if (!task?.sessionID || !project || running) return;
+    if (running) return;
     let live = true;
-    (async () => {
-      const text = await bridge().fs.sessionUsage(project.path, task.sessionID!).catch(() => null);
-      let next = text ? costFromUsageFile(text) : null;
-      if (connectionInfo().loaded.has(task.id)) {
-        try {
-          const { client, session } = await featureSession();
-          const result = unwrapExtension(await client.request("_x.ai/session/usage", { sessionId: session }, { timeout: 15 }));
-          const open = costFromUsage((result.usage ?? result) as Record<string, unknown>);
-          if (open) next = mergeCost(open, next);
-        } catch { /* the file's figure stands */ }
-      }
-      if (live) setCost(next);
-    })();
+    void read(() => live);
     return () => { live = false; };
-  }, [task?.id, task?.sessionID, project?.path, running]);
-  const counts = meter?.meter?.totals ?? null;
+  }, [read, running]);
+  useEffect(() => {
+    if (!spend) return;
+    let live = true;
+    void read(() => live);
+    return () => { live = false; };
+  }, [read, spend]);
+  const counts = latestCounts(meter?.meter?.totals ?? null, sessionTokens);
   const caption = !task ? t("overview_cost_no_task", "Start a task to track its cost.")
     : !cost ? t("overview_cost_no_usage", "No usage recorded yet.")
     : cost.ticks === null ? t("overview_cost_unreported", "The provider reports no cost.")
     : counts ? `↑ ${formatCount(counts.input + counts.cacheRead + counts.cacheCreation)} · ↓ ${formatCount(counts.output)}${cacheHitRate(counts) !== null ? ` · ${Math.round((cacheHitRate(counts) ?? 0) * 100)}% cached` : ""}` : "";
   return (
     <SectionCard testID="overview-cost">
-      <button className="row-hover flex w-full items-center gap-2 rounded-md p-1 text-left" disabled={!task} onClick={() => openSheet({ kind: "usage", tab: "usage" })} title={[cost ? costPrecise(cost) : null, t("overview_cost_open_usage", "Show session usage")].filter(Boolean).join(" · ")}>
+      <button className="row-hover flex w-full items-center gap-2 rounded-md p-1 text-left" disabled={!task} onClick={() => openSheet({ kind: "usage", tab: "usage" })} title={[cost ? costPrecise(cost) : null, hasSubagents ? t("overview_cost_includes_subagents", "Includes subagents") : null, t("overview_cost_open_usage", "Show session usage")].filter(Boolean).join(" · ")}>
         <div className="min-w-0 flex-1">
           <div className="text-[11.5px] text-muted">{t("overview_session_cost", "Session cost")}</div>
           <div className="flex items-center gap-1.5">
@@ -218,7 +234,7 @@ function SubagentsSection() {
   const id = useStore((s) => s.state.selectedConversationID);
   const subagents = useStore((s) => (id ? s.runs[id]?.subagents : undefined)) ?? EMPTY;
   const ordered = useMemo(() => orderSubagents(subagents), [subagents]);
-  const running = subagents.filter((a) => a.status === "running").length;
+  const running = subagents.filter(subagentIsRunning).length;
   const [menu, setMenu] = useState(false);
   return (
     <SectionCard testID="overview-subagents">
@@ -235,37 +251,76 @@ function SubagentsSection() {
           ]} />
         </Popover>
       </div>
-      {!ordered.length ? <div className="px-1 text-[12px] text-muted">{t("overview_subagents_empty", "No subagents in this task yet.")}</div> : ordered.map((agent) => <SubagentRow key={agent.id} agent={agent} />)}
+      {!ordered.length || !id ? <div className="px-1 text-[12px] text-muted">{t("overview_subagents_empty", "No subagents in this task yet.")}</div> : ordered.map((agent) => <SubagentRow key={agent.id} agent={agent} taskID={id} />)}
     </SectionCard>
   );
 }
 
-function SubagentRow({ agent }: { agent: SubagentState }) {
+function SubagentRow({ agent, taskID }: { agent: SubagentState; taskID: string }) {
   const [open, setOpen] = useState(false);
   const [message, setMessage] = useState("");
+  const [inspecting, setInspecting] = useState(false);
+  const [copied, copy] = useCopy();
   const row = subagentRows([agent])[0];
+  const isRunning = subagentIsRunning(agent);
+  const answer = finalAnswer(agent);
+  const reason = failureReason(agent);
+  const inspect = async () => {
+    if (inspecting) return;
+    setInspecting(true);
+    try { await inspectSubagent(taskID, agent.id); } finally { setInspecting(false); }
+  };
+  // Opening a finished subagent shows what is here at once, with no round trip; one whose answer is
+  // missing gets it from the harness's record, or failing that from the harness. A running one's
+  // activity is read again.
+  const toggle = () => {
+    const opening = !open;
+    setOpen(opening);
+    if (!opening || (!isRunning && (answer !== null || reason !== null))) return;
+    void (async () => {
+      if (!isRunning && (await adoptRecordedAnswer(taskID, agent.id))) return;
+      await inspect();
+    })();
+  };
   const parts = [agent.agentType, agent.turns ? `${agent.turns} turns` : "", agent.toolCalls ? `${agent.toolCalls} tools` : ""].filter(Boolean);
   const send = () => { if (!message.trim()) return; void invokeFeature("agents", row, "Message", message.trim()); setMessage(""); };
   return (
     <div className="rounded-md px-1 py-1 hover:bg-hover" data-testid="overview-subagent">
       <div className="flex items-center gap-1.5 text-[12.5px]">
-        <button className="flex min-w-0 flex-1 items-center gap-1.5 text-left" onClick={() => setOpen(!open)}>
-          {agent.status === "running" ? <Spinner size={11} /> : <span className={`h-2 w-2 rounded-full ${agent.status === "completed" ? "bg-good" : agent.status === "failed" ? "bg-bad" : "bg-line"}`} />}
+        <button className="flex min-w-0 flex-1 items-center gap-1.5 text-left" onClick={toggle} aria-expanded={open} data-testid="overview-subagent-toggle">
+          {isRunning ? <Spinner size={11} /> : <span className={`h-2 w-2 rounded-full ${agent.status === "completed" ? "bg-good" : agent.status === "failed" ? "bg-bad" : "bg-line"}`} />}
           <span className="truncate">{agent.title}</span>
         </button>
-        {agent.status === "running" ? <button className="icon-btn" title={t("overview_stop_subagent", "Stop subagent")} onClick={() => void invokeFeature("agents", row, "Stop")}><StopIcon size={11} /></button> : null}
+        {isRunning ? <button className="icon-btn" title={t("overview_stop_subagent", "Stop subagent")} onClick={() => void invokeFeature("agents", row, "Stop")}><StopIcon size={11} /></button> : null}
       </div>
       {parts.length ? <div className="pl-4 text-[11px] text-muted">{parts.join(" · ")}</div> : null}
       {open ? (
         <div className="mt-1 pl-4">
-          {agent.detail ? <pre className="mono max-h-40 select-text overflow-auto whitespace-pre-wrap text-[11px] text-muted">{agent.detail}</pre> : null}
-          {agent.status === "running" ? (
+          {answer !== null ? (
+            // The final answer is Markdown, drawn as the conversation draws a reply.
+            <div className="md max-h-[300px] select-text overflow-auto rounded-md border border-line bg-input px-2.5 py-1.5 text-[12.5px]" data-testid="subagent-answer">{renderMarkdown(answer)}</div>
+          ) : reason !== null ? (
+            // An error or a stop reason is plain text.
+            <pre className="mono max-h-40 select-text overflow-auto whitespace-pre-wrap text-[11.5px]">{reason}</pre>
+          ) : inspecting ? (
+            <div className="text-[11.5px] text-muted">{t("overview_subagent_inspecting", "Loading activity…")}</div>
+          ) : !isRunning ? (
+            <div className="text-[11.5px] text-muted" data-testid="subagent-no-answer">{t("overview_subagent_no_answer", "No final answer was recorded.")}</div>
+          ) : null}
+          {isRunning ? (
             <div className="mt-1 flex gap-1">
               <input className="field flex-1 !py-0.5 text-[12px]" placeholder={t("overview_subagent_message_placeholder", "Message subagent…")} value={message} onChange={(e) => setMessage(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") send(); }} />
               <button className="btn !px-2 !py-0.5 text-[11px]" onClick={send} disabled={!message.trim()}>{t("send", "Send")}</button>
             </div>
           ) : null}
-          <button className="btn mt-1 !px-2 !py-0.5 text-[11px]" onClick={() => openPanel("agents")}>{t("overview_inspect", "Inspect")}</button>
+          {answer !== null ? (
+            <div className="mt-1 flex gap-1">
+              <button className="btn !px-2 !py-0.5 text-[11px]" onClick={() => openSheet({ kind: "subagentAnswer", id: agent.id })} data-testid="subagent-open-answer">{t("overview_subagent_open_answer", "Read in full")}</button>
+              <button className="btn !px-2 !py-0.5 text-[11px]" onClick={() => copy(answer)}>{copied ? t("copied", "Copied") : t("overview_subagent_copy_answer", "Copy")}</button>
+            </div>
+          ) : (
+            <button className="btn mt-1 !px-2 !py-0.5 text-[11px]" disabled={inspecting} onClick={() => void inspect()}>{t("overview_inspect", "Inspect")}</button>
+          )}
         </div>
       ) : null}
     </div>

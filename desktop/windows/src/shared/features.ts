@@ -2,7 +2,7 @@
 // definitions, personas, goals and memory. The rows each harness response becomes and the requests each
 // action sends, ported from FeaturePanels.swift and ExtensionManagement.swift.
 import type { JsonObject } from "./acp-client";
-import type { GoalState, SubagentState } from "./session";
+import { finalAnswer, type GoalState, type SubagentState } from "./session";
 
 export type FeaturePanel =
   | "mcps" | "skills" | "agents" | "agentDefinitions" | "goals" | "workflows" | "plugins"
@@ -28,6 +28,8 @@ export interface FeatureRow {
   enabled: boolean | null;
   actions: string[];
   payload: JsonObject;
+  /** `detail` is Markdown to draw as a reply is (a subagent's final answer), not plain text. */
+  detailIsMarkdown?: boolean;
 }
 
 const row = (r: Partial<FeatureRow> & { id: string; title: string }): FeatureRow => ({
@@ -143,6 +145,7 @@ export function subagentRows(subagents: readonly SubagentState[]): FeatureRow[] 
     subtitle: [agent.agentType, agent.status, `${agent.toolCalls} tools`, `${agent.tokensUsed} tokens`].filter(Boolean).join(" · "),
     detail: agent.detail, actions: agent.status === "running" ? ["Inspect", "Message", "Stop"] : ["Inspect"],
     payload: { address: agent.address ?? null },
+    ...(finalAnswer(agent) !== null ? { detailIsMarkdown: true } : {}),
   }));
 }
 

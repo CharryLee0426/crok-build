@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import {
   bindingPath,
   evaluateChecks,
+  imageSource,
   isSafeUrl,
   parseA2uiSnapshot,
   resolveDynamicValue,
@@ -12,7 +13,11 @@ import {
   setPointer,
 } from "@shared/a2ui";
 import type { A2uiActionPayload, A2uiComponent } from "@shared/a2ui";
+import { t } from "@shared/l10n";
 import { renderMarkdown } from "../markdown/markdown";
+import { bridge, useStore } from "../store/store";
+import { PhotoIcon as ImageIcon } from "./icons";
+import { Spinner } from "./ui";
 
 export type A2uiSurfaceViewProps = {
   rawText: string;
@@ -284,14 +289,8 @@ function A2uiNode({
       const url = resolveString(comp.url, dataModel, scope);
       if (!isSafeUrl(url)) return null;
       const alt = resolveString(comp.alt ?? comp.description, dataModel, scope);
-      return (
-        <img
-          src={url}
-          alt={alt}
-          className="max-h-72 max-w-full rounded-xl border border-line object-contain"
-          loading="lazy"
-        />
-      );
+      // A new address is a new image: what the reader asked of the last one does not carry over.
+      return <A2uiImage key={url} url={url} alt={alt} cover={resolveString(comp.fit, dataModel, scope) === "cover"} />;
     }
 
     case "Video": {
@@ -645,3 +644,67 @@ function renderInlineMarkdown(text: string): ReactNode {
   return parts.length > 0 ? parts : text;
 }
 
+
+/** Web images the reader asked for, kept for the session: they show again without a request. */
+const keptImages = new Map<string, string>();
+
+/** An A2UI `Image`, loaded as `imageSource` says: at once from the card or this computer, and from the
+ * web only on a click (again after a failure). */
+function A2uiImage({ url, alt, cover }: { url: string; alt: string; cover: boolean }) {
+  const platform = useStore((s) => s.info?.platform ?? "win32");
+  const source = useMemo(() => imageSource(url, platform), [url, platform]);
+  const [shown, setShown] = useState<string | null>(() =>
+    source.kind === "inline" ? source.url : source.kind === "web" ? keptImages.get(source.url) ?? null : null);
+  const [failed, setFailed] = useState(false);
+  const [fetching, setFetching] = useState(source.kind === "file");
+  useEffect(() => {
+    if (source.kind !== "file") return;
+    let live = true;
+    void bridge().fs.readImage(source.path).catch(() => null).then((image) => {
+      if (!live) return;
+      setFetching(false);
+      if (image) setShown(`data:${image.mimeType};base64,${image.data}`);
+      else setFailed(true);
+    });
+    return () => { live = false; };
+  }, [source]);
+  const load = async () => {
+    if (source.kind !== "web" || fetching) return;
+    setFetching(true);
+    const image = await bridge().web.image(source.url).catch(() => null);
+    setFetching(false);
+    if (!image) { setFailed(true); return; }
+    const data = `data:${image.mimeType};base64,${image.data}`;
+    keptImages.set(source.url, data);
+    setFailed(false);
+    setShown(data);
+  };
+  const label = alt || "Image";
+  if (shown) {
+    return (
+      <img src={shown} alt={label} data-testid="a2ui-image"
+        className={cover ? "max-h-60 w-full rounded-xl border border-line object-cover" : "max-h-60 max-w-full rounded-xl border border-line object-contain"}
+        onError={() => { setShown(null); setFailed(true); if (source.kind === "web") keptImages.delete(source.url); }} />
+    );
+  }
+  if (fetching) return <div className="flex h-12 items-center" aria-label={label}><Spinner size={14} /></div>;
+  if (source.kind === "web") {
+    const hint = t("image_load_hint", "Click to load this image from {host}", { host: source.host });
+    return (
+      <button className="flex items-center gap-2.5 rounded-xl border border-line bg-sidebar/60 p-2.5 text-left" title={hint} aria-label={label}
+        onClick={() => void load()} data-testid="a2ui-image-load" data-failed={failed ? "true" : undefined}>
+        <ImageIcon size={16} className={failed ? "text-bad" : "text-accent"} />
+        <span className="min-w-0">
+          {alt ? <span className="block text-[13px] font-medium">{alt}</span> : null}
+          <span className="block text-[11px] text-muted">{hint}</span>
+        </span>
+      </button>
+    );
+  }
+  // A file that is not there, bytes that are no image, or an address of some other kind.
+  return (
+    <div className="inline-flex items-center gap-2 rounded-lg bg-sidebar/60 p-2.5 text-[12px] text-muted" aria-label={label} data-testid="a2ui-image-unavailable">
+      <ImageIcon size={14} />{alt || "Image unavailable"}
+    </div>
+  );
+}

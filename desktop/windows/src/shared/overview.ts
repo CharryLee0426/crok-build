@@ -18,6 +18,17 @@ export function costFromUsage(usage: Obj): SessionCost | null {
   return { ticks: ticks === null ? null : Math.max(0, ticks), modelCalls: calls, isEstimated: usage.costIsEstimated === true, isPartial: usage.costIsPartial === true, isIncomplete: usage.usageIsIncomplete === true };
 }
 
+/** The result of `_x.ai/session/usage`. When the harness leaves the cost out of `usage` because the
+ * bill may under-count (a subagent was stopped, a call reported no cost), `costUsdTicksAtLeast` is
+ * what it knows was spent. That shows, marked partial, rather than a figure that stopped moving. */
+export function costFromUsageResponse(result: Obj): SessionCost | null {
+  const usage = (result.usage && typeof result.usage === "object" ? result.usage : result) as Obj;
+  const cost = costFromUsage(usage);
+  if (!cost) return null;
+  const known = int(result.costUsdTicksAtLeast);
+  return cost.ticks === null && known !== null && known > 0 ? { ...cost, ticks: known, isPartial: true } : cost;
+}
+
 export function costFromUsageFile(text: string): SessionCost | null {
   try {
     const file = JSON.parse(text) as Obj;

@@ -64,8 +64,8 @@ The tests run offline. The end-to-end tests run the macOS UI tests' fixture harn
 | Command | What it covers |
 | --- | --- |
 | `npm run test:unit` | `tests/unit/`: the shared modules (ACP client, session reducer, commands, A2UI, markdown math, tokens, themes, updates…) and the main process (harness host, paths, git, files, terminal, upgrade) |
-| `npm run test:component` | `tests/component/`: React components (composer, cards, sidebar, palette, sheets, settings, transcript) in jsdom with a fake bridge |
-| `npm run test:e2e` | `tests/e2e/`: the built app in Electron, driven by Playwright (conversation, permissions and questions, queue, slash commands, sheets, side panel, terminal, shortcuts, restarts) |
+| `npm run test:component` | `tests/component/`: React components (composer, cards, sidebar, palette, sheets, settings, transcript, subagents' answers, A2UI images) in jsdom with a fake bridge |
+| `npm run test:e2e` | `tests/e2e/`: the built app in Electron, driven by Playwright (conversation, permissions and questions, queue, slash commands, sheets, side panel, terminal, shortcuts, restarts, subagents' answers and spend) |
 | `npm run typecheck`, `npm run typecheck:tests` | TypeScript, for the app and the tests |
 
 Build before `test:e2e`. On Linux the end-to-end tests need a display (`xvfb-run -a npm run test:e2e`)
