@@ -479,7 +479,12 @@ impl ChatStateActor {
         by_model: &[(String, crate::usage::UsageTotals)],
         attribute_to_prompt: bool,
         incomplete: bool,
+        run: Option<&str>,
     ) {
+        // The final bill replaces the run's live report in one step: a read sees one or the other.
+        if let Some(run) = run {
+            self.state.live_subagent_usage.shift_remove(run);
+        }
         if by_model.is_empty() && !incomplete {
             return;
         }
@@ -494,6 +499,33 @@ impl ChatStateActor {
         self.state
             .session_usage
             .record_subagent(by_model, incomplete);
+    }
+
+    pub(super) fn set_live_subagent_usage(
+        &mut self,
+        run: String,
+        by_model: Vec<(String, crate::usage::UsageTotals)>,
+    ) {
+        if by_model.is_empty() {
+            self.state.live_subagent_usage.shift_remove(&run);
+        } else {
+            self.state.live_subagent_usage.insert(run, by_model);
+        }
+    }
+
+    /// The run is over and its final bill never landed: what it last reported is the most this
+    /// session knows it spent. Session-only, like any bill no open prompt can be charged with.
+    pub(super) fn settle_live_subagent_usage(&mut self, run: &str) {
+        let Some(by_model) = self.state.live_subagent_usage.shift_remove(run) else {
+            return;
+        };
+        self.state.session_usage.record_subagent(&by_model, true);
+    }
+
+    pub(super) fn session_usage_with_live_subagents(&self) -> crate::usage::UsageLedger {
+        self.state
+            .session_usage
+            .with_live_subagents(self.state.live_subagent_usage.values().map(Vec::as_slice))
     }
 
     pub(super) fn mark_usage_incomplete(&mut self, prompt: bool, session: bool) {

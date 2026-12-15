@@ -7,6 +7,10 @@ import XCTest
 /// Every blur of the desktop is a layer the window server renders again whenever anything in the
 /// window changes, so the conversation and the side panel tint the window's blur instead of adding
 /// their own, and an inactive window has none.
+///
+/// The glass also follows the Mac's Reduce Transparency setting, which paints it solid. Each test
+/// that looks at glass says which way the setting is (`reduceTransparency(_:)`) instead of taking
+/// the Mac's: GitHub's macOS runners have it on, where the window would have no blur to count.
 @MainActor
 final class GlassBackdropTests: XCTestCase {
     private var directory: URL!
@@ -54,20 +58,24 @@ final class GlassBackdropTests: XCTestCase {
         UserDefaults.standard.set(GlassPreference.defaultLevel, forKey: GlassPreference.key)
         defer { UserDefaults.standard.set(previous, forKey: GlassPreference.key) }
 
-        for active in [true, false] {
+        // The test's window is never key, so `appearsActive` stands in for the active one.
+        for (active, reduceTransparency) in [(true, false), (false, false), (true, true)] {
+            let glass = active && !reduceTransparency
             let window = NSWindow(contentRect: NSRect(x: 60, y: 60, width: 1_240, height: 780),
                                   styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
-            window.contentView = NSHostingView(rootView: ContentView().environment(\.appearsActive, active).desktopEnvironment(store))
+            window.contentView = NSHostingView(rootView: ContentView().environment(\.appearsActive, active)
+                .reduceTransparency(reduceTransparency).desktopEnvironment(store))
             window.contentView?.layoutSubtreeIfNeeded()
             spin(0.5)
             let blurs = Self.views(in: try XCTUnwrap(window.contentView)).compactMap { $0 as? NSVisualEffectView }
                 .filter { $0.blendingMode == .behindWindow && $0.material == .underWindowBackground }
             // The window's, and the sidebar column's (it covers the system's glass sidebar); the
             // conversation and the side panel tint the window's.
-            XCTAssertEqual(blurs.count, active ? 2 : 0, active ? "one for the window and one for the sidebar" : "an inactive window is solid")
+            XCTAssertEqual(blurs.count, glass ? 2 : 0, glass ? "one for the window and one for the sidebar"
+                           : active ? "with Reduce Transparency the window is solid" : "an inactive window is solid")
             let frames = blurs.map { $0.convert($0.bounds, to: nil) }
-            XCTAssertEqual(frames.filter { $0.width >= window.frame.width - 1 }.count, active ? 1 : 0, "\(frames)")
+            XCTAssertEqual(frames.filter { $0.width >= window.frame.width - 1 }.count, glass ? 1 : 0, "\(frames)")
             XCTAssertTrue(frames.allSatisfy { $0.width >= window.frame.width - 1 || $0.maxX <= 340 }, "nothing blurs in the detail column: \(frames)")
             window.contentView = nil
         }
@@ -81,7 +89,7 @@ final class GlassBackdropTests: XCTestCase {
             let window = NSWindow(contentRect: NSRect(x: 60, y: 60, width: 480, height: 320),
                                   styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
-            window.contentView = NSHostingView(rootView: view.environment(\.appearsActive, true))
+            window.contentView = NSHostingView(rootView: view.environment(\.appearsActive, true).reduceTransparency(false))
             defer { window.contentView = nil }
             let content = try XCTUnwrap(window.contentView)
             content.layoutSubtreeIfNeeded()
@@ -116,5 +124,14 @@ final class GlassBackdropTests: XCTestCase {
     private func spin(_ seconds: Double) {
         let end = Date().addingTimeInterval(seconds)
         while Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+    }
+}
+
+private extension View {
+    /// Draws the view as it is with the Mac's Reduce Transparency setting on or off, whichever
+    /// way the Mac running the test has it. SwiftUI's public value can only be read; this is the
+    /// one it reads from.
+    func reduceTransparency(_ reduced: Bool) -> some View {
+        environment(\._accessibilityReduceTransparency, reduced)
     }
 }

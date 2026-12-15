@@ -2440,7 +2440,8 @@ impl SessionActor {
             _ => false,
         }
     }
-    async fn persist_live_usage(&self) {
+    /// Writes the session's usage file from this process's ledger. Called at each turn's end, and again when a subagent's bill lands outside a turn; a repeat for the same turn adds only what is new.
+    pub(super) async fn persist_live_usage(&self) {
         let Some(signals) = self.signals_handle().snapshot().await else {
             return;
         };

@@ -602,7 +602,20 @@ pub enum SessionCommand {
         parent_prompt_id: Option<String>,
         /// Nested subagent bill may under-count.
         incomplete: bool,
+        /// The run this is the final bill of, when it reported its spend while it ran (`SubagentLiveUsage`).
+        /// Applying the bill drops those reports in the same step.
+        run: Option<String>,
         respond_to: oneshot::Sender<()>,
+    },
+    /// What a subagent that is still running has spent so far, replacing its last report.
+    /// Counted in the usage this session shows; no ledger records it until the run's final bill lands.
+    SubagentLiveUsage {
+        run: String,
+        by_model: Vec<(String, xai_chat_state::UsageTotals)>,
+    },
+    /// A subagent run is over. If its final bill never landed, keep what it last reported as spent and mark the session bill incomplete; otherwise nothing is left to do.
+    SettleSubagentLiveUsage {
+        run: String,
     },
     /// Set the sticky incomplete flag for a parent prompt (or the live pin when `None`). Acks when marked.
     MarkSubagentUsageNotApplied {

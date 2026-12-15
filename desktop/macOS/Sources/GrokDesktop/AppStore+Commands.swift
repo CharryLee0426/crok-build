@@ -236,11 +236,26 @@ extension AppStore {
             if value["sessionUpdate"] as? String == "subagent_spawned" {
                 if incomingAttempt != agents[index].attemptID { agents[index] = SubagentState(id: agentID) }
                 agents[index].status = "running"
+                // Running again, it has no final answer yet: the last run's is not this one's.
+                agents[index].clearOutcome()
             } else if let incomingAttempt, let currentAttempt = agents[index].attemptID, incomingAttempt != currentAttempt { return }
             agents[index].update(value)
         }
         else { var agent = SubagentState(id: agentID); agent.update(value); agents.append(agent) }
         runs[id, default: RunState()].subagents = agents
+    }
+
+    /// Gives a finished subagent the answer read from the harness's record of it. False when the
+    /// subagent is gone, already has an answer, or the record held nothing to show.
+    @discardableResult
+    func adoptSubagentAnswer(_ answer: String, agentID: String, id: UUID) -> Bool {
+        guard let index = runs[id]?.subagents.firstIndex(where: { $0.id == agentID }),
+              var agent = runs[id]?.subagents[index], agent.finalAnswer == nil else { return false }
+        agent.adoptAnswer(answer)
+        guard agent.finalAnswer != nil else { return false }
+        runs[id]?.subagents[index] = agent
+        if state.selectedConversationID == id, featurePanel == .agents { featureRows = runs[id]?.subagents.map(\.row) ?? [] }
+        return true
     }
 
     func receiveFeatureNotification(_ method: String, params: [String: Any], id: UUID) -> Bool {
@@ -270,6 +285,13 @@ extension AppStore {
         case "subagent_spawned", "subagent_progress", "subagent_finished":
             updateSubagent(update, id: id)
             if state.selectedConversationID == id, featurePanel == .agents { featureRows = runs[id]?.subagents.map(\.row) ?? [] }
+            // A subagent's spend is the session's: the cost is read again as it works and when it
+            // finishes. One that finished without sending its answer has it read now, not on a click.
+            let finished = update["sessionUpdate"] as? String == "subagent_finished"
+            features.overview.subagentActivity(conversationID: id, finished: finished)
+            if finished, let agentID = update["subagent_id"] as? String ?? update["subagentId"] as? String {
+                features.overview.loadAnswerIfMissing(agentID, conversationID: id)
+            }
             return true
         case "a2ui_surface":
             if var surface = A2UISurfaceSnapshot(update: update) {

@@ -1,6 +1,7 @@
-# Crok Desktop's floating Overview card: its unit, component and end-to-end tests (the last drive a
-# task through Tests/Fixtures/mock-grok.py's ACP harness), with screenshots of what they render, and
-# the whole desktop suite beside them so a change to the card cannot break another view unseen.
+# Crok Desktop's floating Overview card and the subagents it lists (their spend in the session's
+# cost, their final answers drawn as Markdown): unit, component and end-to-end tests (the last drive
+# a task through Tests/Fixtures/mock-grok.py's ACP harness), with screenshots of what they render,
+# and the whole desktop suite beside them so a change to the card cannot break another view unseen.
 name: Desktop Overview E2E & Screenshots
 
 on:
@@ -40,7 +41,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/overview"
           CROK_DESKTOP_SNAPSHOT_DIR="$RUNNER_TEMP/overview" \
             swift test --package-path desktop/macOS --skip-build \
-              --filter 'OverviewCardTests|OverviewPanelTests|SidePanelAndAttachmentTests|SidePanelSnapshotTests|L10nTests|HangRecorderTests|TranscriptListTests|TranscriptLayoutTests|GlassBackdropTests' 2>&1 \
+              --filter 'OverviewCardTests|OverviewPanelTests|SubagentAnswerTests|CommandIntegrationTests|AccountFeatureTests|AccountIntegrationTests|SidePanelAndAttachmentTests|SidePanelSnapshotTests|L10nTests|HangRecorderTests|TranscriptListTests|TranscriptLayoutTests|GlassBackdropTests' 2>&1 \
             | tee "$RUNNER_TEMP/overview/overview-test.log"
 
       - name: Print the screenshots

@@ -81,6 +81,7 @@ async fn usage_ack_precedes_terminal_presentation() {
             Some(by_model),
             Some("parent-prompt".to_string()),
             false,
+            None,
         ),
     );
     let command = tokio::select! {
@@ -379,6 +380,7 @@ async fn usage_fold_is_bounded_when_parent_never_services_commands() {
                 Some(by_model),
                 Some("parent-prompt".to_string()),
                 false,
+                None,
             ),
         )
         .await
@@ -2750,6 +2752,186 @@ fn spawn_test_parent_chat_state(model_slug: &str) -> xai_chat_state::ChatStateHa
         event_tx,
         token,
     )
+}
+fn live_usage_call(prompt_tokens: u32) -> xai_grok_sampling_types::TokenUsage {
+    xai_grok_sampling_types::TokenUsage {
+        prompt_tokens,
+        completion_tokens: 2,
+        total_tokens: 0,
+        reasoning_tokens: 0,
+        cached_prompt_tokens: 0,
+        cache_creation_prompt_tokens: 0,
+    }
+}
+async fn next_live_usage(
+    parent_cmd_rx: &mut mpsc::UnboundedReceiver<SessionCommand>,
+) -> (String, xai_chat_state::UsageTotals) {
+    match parent_cmd_rx.recv().await.expect("parent command") {
+        SessionCommand::SubagentLiveUsage { run, by_model } => {
+            let mut ledger = xai_chat_state::UsageLedger::default();
+            for (model, totals) in &by_model {
+                ledger.fold(model, totals);
+            }
+            (run, ledger.totals)
+        }
+        _ => panic!("expected SubagentLiveUsage"),
+    }
+}
+/// A running subagent tells its parent what it has spent each time that changes, its own running subagents included, and says nothing when nothing changed.
+#[tokio::test(start_paused = true)]
+async fn a_running_subagent_reports_its_spend_to_its_parent_as_it_changes() {
+    let child = spawn_test_parent_chat_state("child-model");
+    let (parent_cmd_tx, mut parent_cmd_rx) = mpsc::unbounded_channel();
+    let reporter = LiveUsageReporter::spawn(child.clone(), "child:1".into(), parent_cmd_tx);
+    assert_eq!(reporter.run(), "child:1");
+
+    tokio::time::sleep(3 * LIVE_USAGE_REPORT_INTERVAL).await;
+    assert!(parent_cmd_rx.try_recv().is_err(), "nothing spent, nothing to report");
+
+    child.record_model_call_usage(Some("child-model".into()), live_usage_call(100), None, Some(30));
+    let (run, spent) = next_live_usage(&mut parent_cmd_rx).await;
+    assert_eq!(run, "child:1");
+    assert_eq!(spent.input_tokens, 100);
+    assert_eq!(spent.model_calls, 1);
+    assert_eq!(spent.cost_usd_ticks, Some(30));
+
+    tokio::time::sleep(3 * LIVE_USAGE_REPORT_INTERVAL).await;
+    assert!(parent_cmd_rx.try_recv().is_err(), "an unchanged bill is not sent again");
+
+    // Each report is the whole bill so far, and counts the child's own running subagents.
+    child.record_model_call_usage(Some("child-model".into()), live_usage_call(50), None, Some(10));
+    child.set_live_subagent_usage(
+        "grandchild:1".into(),
+        vec![(
+            "other-model".to_string(),
+            xai_chat_state::UsageTotals { input_tokens: 7, model_calls: 1, cost_usd_ticks: Some(5), ..Default::default() },
+        )],
+    );
+    let (_, spent) = next_live_usage(&mut parent_cmd_rx).await;
+    assert_eq!(spent.input_tokens, 157);
+    assert_eq!(spent.model_calls, 3);
+    assert_eq!(spent.cost_usd_ticks, Some(45));
+}
+/// Once stopped the reporter sends nothing more, however much the child goes on to spend: the final bill is about to be sent, and a report after it would be counted on top.
+/// Dropping it then settles the run with the parent.
+#[tokio::test(start_paused = true)]
+async fn a_stopped_reporter_sends_nothing_more_and_settles_the_run_when_dropped() {
+    let child = spawn_test_parent_chat_state("child-model");
+    let (parent_cmd_tx, mut parent_cmd_rx) = mpsc::unbounded_channel();
+    let reporter = LiveUsageReporter::spawn(child.clone(), "child:1".into(), parent_cmd_tx);
+    child.record_model_call_usage(Some("child-model".into()), live_usage_call(100), None, Some(30));
+    let _ = next_live_usage(&mut parent_cmd_rx).await;
+
+    reporter.stop();
+    child.record_model_call_usage(Some("child-model".into()), live_usage_call(900), None, Some(90));
+    tokio::time::sleep(5 * LIVE_USAGE_REPORT_INTERVAL).await;
+    assert!(parent_cmd_rx.try_recv().is_err(), "no report may follow stop");
+
+    drop(reporter);
+    match parent_cmd_rx.try_recv() {
+        Ok(SessionCommand::SettleSubagentLiveUsage { run }) => assert_eq!(run, "child:1"),
+        _ => panic!("dropping the reporter must settle the run"),
+    }
+    assert!(parent_cmd_rx.try_recv().is_err());
+}
+/// A reporter that is simply dropped (the run ended on a path that sent no final bill) still settles, so the parent keeps what was last reported instead of showing it forever as running.
+#[tokio::test(start_paused = true)]
+async fn a_dropped_reporter_settles_without_being_stopped_first() {
+    let child = spawn_test_parent_chat_state("child-model");
+    let (parent_cmd_tx, mut parent_cmd_rx) = mpsc::unbounded_channel();
+    let reporter = LiveUsageReporter::spawn(child.clone(), "child:9".into(), parent_cmd_tx);
+    drop(reporter);
+    assert!(matches!(
+        parent_cmd_rx.try_recv(),
+        Ok(SessionCommand::SettleSubagentLiveUsage { run }) if run == "child:9"
+    ));
+    child.record_model_call_usage(Some("child-model".into()), live_usage_call(100), None, Some(30));
+    tokio::time::sleep(5 * LIVE_USAGE_REPORT_INTERVAL).await;
+    assert!(parent_cmd_rx.try_recv().is_err());
+}
+/// The whole hand-off against a real parent ledger: reports while running, then the final bill, then the settle that follows every run.
+#[tokio::test(start_paused = true)]
+async fn the_parent_counts_a_run_once_from_its_first_report_to_its_final_bill() {
+    let child = spawn_test_parent_chat_state("child-model");
+    let parent = spawn_test_parent_chat_state("parent-model");
+    let (parent_cmd_tx, mut parent_cmd_rx) = mpsc::unbounded_channel();
+    let reporter = LiveUsageReporter::spawn(child.clone(), "child:1".into(), parent_cmd_tx.clone());
+    // What the parent session's command loop does with each command.
+    async fn apply(parent: &xai_chat_state::ChatStateHandle, command: SessionCommand) {
+        match command {
+            SessionCommand::SubagentLiveUsage { run, by_model } => parent.set_live_subagent_usage(run, by_model),
+            SessionCommand::SettleSubagentLiveUsage { run } => parent.settle_live_subagent_usage(run),
+            SessionCommand::RecordSubagentUsage { by_model, incomplete, run, respond_to, .. } => {
+                assert!(parent.record_subagent_run_usage(run, by_model, false, incomplete).await);
+                let _ = respond_to.send(());
+            }
+            _ => panic!("unexpected parent command"),
+        }
+    }
+    async fn shown(parent: &xai_chat_state::ChatStateHandle) -> u64 {
+        parent.try_get_session_usage_since_start().await.unwrap().totals.input_tokens
+    }
+
+    child.record_model_call_usage(Some("child-model".into()), live_usage_call(100), None, Some(30));
+    apply(&parent, parent_cmd_rx.recv().await.unwrap()).await;
+    assert_eq!(shown(&parent).await, 100, "the session shows the subagent's spend while it runs");
+
+    child.record_model_call_usage(Some("child-model".into()), live_usage_call(60), None, Some(10));
+    apply(&parent, parent_cmd_rx.recv().await.unwrap()).await;
+    assert_eq!(shown(&parent).await, 160);
+
+    // The run ends having spent a little more than it last reported.
+    child.record_model_call_usage(Some("child-model".into()), live_usage_call(5), None, Some(1));
+    reporter.stop();
+    let final_bill = child.try_get_session_usage().await.unwrap();
+    let fold = tokio::spawn({
+        let parent_cmd_tx = parent_cmd_tx.clone();
+        let run = reporter.run().to_owned();
+        async move {
+            record_subagent_usage(
+                Some(&parent_cmd_tx),
+                Some(final_bill.by_model.into_iter().collect()),
+                Some("parent-prompt".to_string()),
+                false,
+                Some(run),
+            )
+            .await
+        }
+    });
+    apply(&parent, parent_cmd_rx.recv().await.unwrap()).await;
+    assert!(fold.await.unwrap(), "the final bill is acked");
+    assert_eq!(shown(&parent).await, 165, "billed once: the final bill replaced the reports");
+
+    drop(reporter);
+    apply(&parent, parent_cmd_rx.recv().await.unwrap()).await;
+    assert_eq!(shown(&parent).await, 165);
+    let ledger = parent.try_get_session_usage().await.unwrap();
+    assert_eq!(ledger.totals.input_tokens, 165);
+    assert_eq!(ledger.totals.cost_usd_ticks, Some(41));
+    assert!(!ledger.incomplete);
+}
+/// When the final bill never lands, the settle keeps the last report as spent and marks the bill as possibly short.
+#[tokio::test(start_paused = true)]
+async fn a_run_whose_final_bill_is_lost_keeps_its_last_report_in_the_parent() {
+    let child = spawn_test_parent_chat_state("child-model");
+    let parent = spawn_test_parent_chat_state("parent-model");
+    let (parent_cmd_tx, mut parent_cmd_rx) = mpsc::unbounded_channel();
+    let reporter = LiveUsageReporter::spawn(child.clone(), "child:1".into(), parent_cmd_tx);
+    child.record_model_call_usage(Some("child-model".into()), live_usage_call(100), None, Some(30));
+    match parent_cmd_rx.recv().await.unwrap() {
+        SessionCommand::SubagentLiveUsage { run, by_model } => parent.set_live_subagent_usage(run, by_model),
+        _ => panic!("expected SubagentLiveUsage"),
+    }
+    drop(reporter);
+    match parent_cmd_rx.recv().await.unwrap() {
+        SessionCommand::SettleSubagentLiveUsage { run } => parent.settle_live_subagent_usage(run),
+        _ => panic!("expected SettleSubagentLiveUsage"),
+    }
+    let ledger = parent.try_get_session_usage().await.unwrap();
+    assert_eq!(ledger.totals.input_tokens, 100);
+    assert_eq!(ledger.totals.cost_usd_ticks, Some(30));
+    assert!(ledger.incomplete, "the run may have spent more than it last reported");
+    assert_eq!(parent.try_get_session_usage_since_start().await.unwrap().totals.input_tokens, 100);
 }
 mod rest;
 mod wake;

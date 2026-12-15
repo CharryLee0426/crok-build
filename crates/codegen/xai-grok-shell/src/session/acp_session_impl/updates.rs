@@ -152,7 +152,19 @@ impl SessionActor {
         parent_prompt_id: Option<&str>,
         incomplete: bool,
     ) -> Result<SubagentUsageApply, ()> {
-        if by_model.is_empty() && !incomplete {
+        self.record_subagent_run_usage(None, by_model, parent_prompt_id, incomplete)
+            .await
+    }
+    /// [`Self::record_subagent_usage`] for the final bill of `run`, which replaces what the run reported while it worked.
+    pub(super) async fn record_subagent_run_usage(
+        &self,
+        run: Option<String>,
+        by_model: &[(String, xai_chat_state::UsageTotals)],
+        parent_prompt_id: Option<&str>,
+        incomplete: bool,
+    ) -> Result<SubagentUsageApply, ()> {
+        // An empty bill still has reports to drop when the run made any.
+        if by_model.is_empty() && !incomplete && run.is_none() {
             return Ok(SubagentUsageApply::AttributedToPrompt);
         }
         let current = self
@@ -163,7 +175,7 @@ impl SessionActor {
         let attributable = parent_prompt_id.is_some() && parent_prompt_id == current.as_deref();
         if !self
             .chat_state_handle
-            .record_subagent_usage(by_model.to_vec(), attributable, incomplete)
+            .record_subagent_run_usage(run, by_model.to_vec(), attributable, incomplete)
             .await
         {
             return Err(());
@@ -177,15 +189,17 @@ impl SessionActor {
     /// `SessionCommand::RecordSubagentUsage` handler: fold the child's usage, then ack.
     /// A pin mismatch lands session-only and gets the report-level sticky (the stamped prompt's bill under-counts); an attributed fold needs no sticky since any nested incomplete is already on the ledger.
     /// A failed apply drops the ack so the child's true-miss fallback runs.
+    /// A bill that lands outside the prompt that spawned the subagent (a background subagent finishing after its turn) is in no turn's end-of-turn write, so the session's usage file is written again here.
     pub(super) async fn handle_record_subagent_usage_command(
         &self,
         by_model: &[(String, xai_chat_state::UsageTotals)],
         parent_prompt_id: Option<&str>,
         incomplete: bool,
+        run: Option<String>,
         respond_to: tokio::sync::oneshot::Sender<()>,
     ) {
         match self
-            .record_subagent_usage(by_model, parent_prompt_id, incomplete)
+            .record_subagent_run_usage(run, by_model, parent_prompt_id, incomplete)
             .await
         {
             Ok(SubagentUsageApply::AttributedToPrompt) => {
@@ -194,6 +208,9 @@ impl SessionActor {
             Ok(SubagentUsageApply::SessionOnly) => {
                 let _ = self.mark_subagent_usage_not_applied(parent_prompt_id).await;
                 let _ = respond_to.send(());
+                if !by_model.is_empty() {
+                    self.persist_live_usage().await;
+                }
             }
             Err(()) => {}
         }

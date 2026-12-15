@@ -76,6 +76,8 @@ pub(super) struct OneTurnUsageInput<'a> {
     pub cancellation_may_hide_usage: bool,
     pub parent_cmd_tx: Option<&'a mpsc::UnboundedSender<SessionCommand>>,
     pub parent_prompt_id: Option<&'a str>,
+    /// The run's key when it reported its spend to the parent while it worked; the final bill replaces those reports.
+    pub live_usage_run: Option<&'a str>,
 }
 #[tracing::instrument(skip_all)]
 pub(super) async fn run_one_turn_attempt(
@@ -294,6 +296,7 @@ pub(super) async fn record_subagent_usage(
     by_model: Option<Vec<(String, xai_chat_state::UsageTotals)>>,
     parent_prompt_id: Option<String>,
     incomplete: bool,
+    run: Option<String>,
 ) -> bool {
     match by_model {
         None => false,
@@ -308,6 +311,7 @@ pub(super) async fn record_subagent_usage(
                     by_model,
                     parent_prompt_id,
                     incomplete,
+                    run,
                     respond_to,
                 })
                 .is_err()
@@ -360,6 +364,7 @@ pub(super) async fn capture_and_fold_one_turn_usage(
         by_model,
         input.parent_prompt_id.map(str::to_owned),
         incomplete,
+        input.live_usage_run.map(str::to_owned),
     )
     .await
 }

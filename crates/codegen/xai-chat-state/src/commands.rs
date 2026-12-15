@@ -119,8 +119,22 @@ pub enum ChatStateCommand {
         attribute_to_prompt: bool,
         /// Nested subagent bill may under-count.
         incomplete: bool,
+        /// The run this is the final bill of. Its live report is dropped in the same step, so the
+        /// run's spend is never counted twice and never missing in between.
+        run: Option<String>,
         reply: oneshot::Sender<()>,
     },
+
+    /// What a subagent that is still running has spent so far, replacing its last report.
+    /// Session reads for display count it; the ledgers do not until the run's final bill lands.
+    SetLiveSubagentUsage {
+        run: String,
+        by_model: Vec<(String, crate::usage::UsageTotals)>,
+    },
+
+    /// A run ended without its final bill landing: keep what it last reported as spent, and mark
+    /// the session bill incomplete, since the run may have spent more. No-op once the bill landed.
+    SettleLiveSubagentUsage { run: String },
 
     /// Mark open prompt and/or session ledgers incomplete.
     MarkUsageIncomplete {
@@ -258,8 +272,14 @@ pub enum ChatStateCommand {
         reply: oneshot::Sender<crate::usage::UsageLedger>,
     },
 
-    /// The session bill since it began: the baseline set at load plus this process's ledger.
+    /// The session bill since it began: the baseline set at load plus this process's ledger,
+    /// with what its still-running subagents have spent so far.
     GetSessionUsageSinceStart {
+        reply: oneshot::Sender<crate::usage::UsageLedger>,
+    },
+
+    /// This process's ledger with what its still-running subagents have spent so far.
+    GetSessionUsageWithLiveSubagents {
         reply: oneshot::Sender<crate::usage::UsageLedger>,
     },
 

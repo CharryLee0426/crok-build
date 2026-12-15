@@ -2099,6 +2099,114 @@ pub(crate) fn spawn_progress_publisher(
         }
     }))
 }
+/// How often a running subagent tells its parent session what it has spent so far.
+const LIVE_USAGE_REPORT_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
+/// Keeps the parent session's usage current while a subagent works.
+/// A subagent's bill reaches its parent's ledger once, when the run ends; until then the session would show none of what the subagent is spending.
+/// This sends the child's running bill (its own still-running subagents included) to the parent every [`LIVE_USAGE_REPORT_INTERVAL`] while it changes. The parent counts the latest report in the usage it shows, and drops it in the same step that applies the run's final bill (`SessionCommand::RecordSubagentUsage` with the same `run`), so the run's spend is never counted twice.
+/// Call [`Self::stop`] before sending the final bill: a report that reached the parent after it would be counted on top of it.
+/// Dropping the reporter settles the run. If the final bill never landed, the parent keeps the last report as spent rather than losing it.
+pub(crate) struct LiveUsageReporter {
+    run: String,
+    parent_cmd_tx: mpsc::UnboundedSender<SessionCommand>,
+    /// `true` once stopped. Held over each send, so no report can follow [`Self::stop`].
+    stopped: Arc<std::sync::Mutex<bool>>,
+    task: tokio::task::JoinHandle<()>,
+}
+impl LiveUsageReporter {
+    pub(crate) fn spawn(
+        chat_state: xai_chat_state::ChatStateHandle,
+        run: String,
+        parent_cmd_tx: mpsc::UnboundedSender<SessionCommand>,
+    ) -> Self {
+        let stopped = Arc::new(std::sync::Mutex::new(false));
+        let task = tokio::spawn(report_live_usage(
+            chat_state,
+            run.clone(),
+            parent_cmd_tx.clone(),
+            stopped.clone(),
+        ));
+        Self {
+            run,
+            parent_cmd_tx,
+            stopped,
+            task,
+        }
+    }
+    /// Ends reporting: nothing is sent for this run once this returns.
+    pub(crate) fn stop(&self) {
+        *self
+            .stopped
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = true;
+        self.task.abort();
+    }
+    /// The key the parent files this run's reports under; the final bill names it to replace them.
+    pub(crate) fn run(&self) -> &str {
+        &self.run
+    }
+}
+impl Drop for LiveUsageReporter {
+    fn drop(&mut self) {
+        self.stop();
+        let _ = self
+            .parent_cmd_tx
+            .send(SessionCommand::SettleSubagentLiveUsage {
+                run: self.run.clone(),
+            });
+    }
+}
+async fn report_live_usage(
+    chat_state: xai_chat_state::ChatStateHandle,
+    run: String,
+    parent_cmd_tx: mpsc::UnboundedSender<SessionCommand>,
+    stopped: Arc<std::sync::Mutex<bool>>,
+) {
+    let mut interval = tokio::time::interval(LIVE_USAGE_REPORT_INTERVAL);
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    interval.tick().await;
+    let mut last_sent: Vec<(String, xai_chat_state::UsageTotals)> = Vec::new();
+    loop {
+        interval.tick().await;
+        if *stopped
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        {
+            break;
+        }
+        let Ok(ledger) = chat_state.try_get_session_usage_with_live_subagents().await else {
+            break;
+        };
+        let by_model: Vec<_> = ledger.by_model.into_iter().collect();
+        if by_model == last_sent {
+            continue;
+        }
+        if !send_live_usage(&parent_cmd_tx, &stopped, &run, &by_model) {
+            break;
+        }
+        last_sent = by_model;
+    }
+}
+/// One report to the parent, unless the run was stopped meanwhile. `false` ends reporting.
+fn send_live_usage(
+    parent_cmd_tx: &mpsc::UnboundedSender<SessionCommand>,
+    stopped: &std::sync::Mutex<bool>,
+    run: &str,
+    by_model: &[(String, xai_chat_state::UsageTotals)],
+) -> bool {
+    let stopped = stopped
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if *stopped {
+        return false;
+    }
+    parent_cmd_tx
+        .send(SessionCommand::SubagentLiveUsage {
+            run: run.to_owned(),
+            by_model: by_model.to_vec(),
+        })
+        .is_ok()
+}
 #[cfg(test)]
 mod progress_publisher_tests {
     use super::{ProgressSignature, progress_tick_should_emit};
