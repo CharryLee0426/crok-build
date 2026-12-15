@@ -158,6 +158,11 @@ struct OverviewCardContent: Equatable {
     var teams: [A2ATeamState] = []
     var backgroundWork = 0
     var stoppingSubagents: Set<String> = []
+    /// The subagents whose rows are open, and those being read again. Part of the content because
+    /// the card is drawn again only when its content changes: a row that opened in the model alone
+    /// stayed shut on screen until something else about the task moved.
+    var expandedSubagents: Set<String> = []
+    var inspectingSubagents: Set<String> = []
 
     var runningSubagents: Int { subagents.filter(\.isRunning).count }
 
@@ -199,6 +204,8 @@ extension OverviewCardContent {
             backgroundWork = board.workflows.count + board.background.count + board.scheduled.count
         }
         stoppingSubagents = sessions.stoppingSubagents
+        expandedSubagents = overview.expandedSubagents
+        inspectingSubagents = overview.inspectingSubagentIDs
     }
 }
 
@@ -248,7 +255,8 @@ final class OverviewPanelModel: ObservableObject {
     @Published private(set) var refreshingSubagents = false
     @Published private(set) var inspectingSubagentIDs: Set<String> = []
     /// The subagents whose rows are open in the card. Held here rather than by the card: opening a
-    /// row may read its answer, and the card is drawn again from what this publishes.
+    /// row may read its answer, and the card is drawn again from its content, which takes this in
+    /// (`OverviewCardContent.expandedSubagents`).
     @Published private(set) var expandedSubagents: Set<String> = []
     @Published private(set) var sendingMessageID: String?
     @Published var subagentNotice: String?
@@ -1108,9 +1116,9 @@ struct OverviewCard: View, Equatable {
                     ForEach(subagents) { agent in
                         OverviewSubagentRowView(
                             agent: agent,
-                            isExpanded: overview.expandedSubagents.contains(agent.id),
+                            isExpanded: content.expandedSubagents.contains(agent.id),
                             isStopping: content.stoppingSubagents.contains(agent.id),
-                            isInspecting: overview.inspectingSubagentIDs.contains(agent.id),
+                            isInspecting: content.inspectingSubagents.contains(agent.id),
                             isSendingMessage: overview.sendingMessageID == agent.id,
                             canInteract: canInteract,
                             onToggle: { overview.toggleSubagent(agent) },
@@ -1246,11 +1254,17 @@ struct OverviewSummaryPill: View, Equatable {
 
 /// A group of the card's rows, a shade apart from the glass around it.
 private struct OverviewSectionCard<Content: View>: View {
-    @ViewBuilder let content: () -> Content
+    /// What the section shows, built by the card as it draws: a section that kept the closure
+    /// instead would be compared by what the closure captured, not by what it would now build.
+    let content: Content
+
+    init(@ViewBuilder content: () -> Content) {
+        self.content = content()
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            content()
+            content
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.hover.opacity(0.32), in: RoundedRectangle(cornerRadius: 10))

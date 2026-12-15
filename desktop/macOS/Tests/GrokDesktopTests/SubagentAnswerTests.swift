@@ -310,6 +310,31 @@ final class SubagentAnswerTests: XCTestCase {
         XCTAssertEqual(reads, 0)
     }
 
+    func testAnOpenRowIsPartOfWhatTheCardDraws() throws {
+        let store = makeStore()
+        defer { store.shutdown() }
+        let (_, task) = openTask(in: store)
+        let overview = store.features.overview
+        finishAudit(in: store, task: task)
+        store.updateSubagent(["subagent_id": "quiet", "description": "Quiet", "status": "completed"], id: task.id)
+        func content() -> OverviewCardContent {
+            OverviewCardContent(store: store, sessions: store.features.sessions, meters: store.features.tokens, overview: overview)
+        }
+        let closed = content()
+        XCTAssertTrue(closed.expandedSubagents.isEmpty)
+        XCTAssertTrue(closed.inspectingSubagents.isEmpty)
+
+        // The card is drawn again only when its content changes. A row that opened in the model
+        // alone would stay shut on screen until something else about the task moved, which is how
+        // a finished subagent's answer came to wait for a round trip to the harness.
+        overview.toggleSubagent(try XCTUnwrap(agent("audit", in: store)))
+        XCTAssertEqual(content().expandedSubagents, ["audit"])
+        XCTAssertNotEqual(content(), closed, "opening a row changes what the card draws")
+
+        overview.toggleSubagent(try XCTUnwrap(agent("audit", in: store)))
+        XCTAssertEqual(content(), closed, "and closing it changes it back")
+    }
+
     func testTheSubagentsPanelTakesARecordedAnswerWithoutAskingTheHarness() throws {
         let store = makeStore()
         defer { store.shutdown() }
@@ -488,6 +513,44 @@ final class SubagentAnswerTests: XCTestCase {
         try await clickRow(window, at: try XCTUnwrap(failed.line(containing: "Survey the renderers")).point, of: "quiet", in: overview, opens: true)
         try await eventuallyRead(window) { $0.contains("No final answer was recorded") }
         try writeSnapshot(window, named: "card-no-answer")
+    }
+
+    func testTheCardShowsANoticeAboutASubagentAtOnce() async throws {
+        let store = makeStore()
+        defer { store.shutdown() }
+        let (_, task) = openTask(in: store)
+        finishAudit(in: store, task: task)
+        let size = CGSize(width: 420, height: 900)
+        let window = render(OverviewCardHost(availableHeight: size.height).desktopEnvironment(store), size: size)
+        defer { close(window) }
+        try await eventuallyRead(window) { $0.contains("Audit the tests") }
+
+        // Nothing about the task moves: only the Overview model says something new.
+        store.features.overview.subagentNotice = "The subagent did not accept the message."
+        try await eventuallyRead(window) { $0.contains("did not accept") }
+    }
+
+    func testAPullRequestRowOpensWithAClickWhileNothingElseChanges() async throws {
+        let store = makeStore()
+        defer { store.shutdown() }
+        openTask(in: store)
+        let request = PullRequestInfo(number: 38, title: "Float the overview card", url: "https://github.com/CharryLee0426/crok-build/pull/38",
+                                      state: .open, headBranch: "charlie/dev", baseBranch: "main", author: "charlie",
+                                      reviewState: .reviewRequired, checkState: .passing, additions: 84, deletions: 12, changedFiles: 3,
+                                      updatedAt: nil, isCurrentBranch: true)
+        store.features.overview.showPullRequests(PullRequestSnapshot(repository: GitHubRepository(owner: "CharryLee0426", name: "crok-build"),
+                                                                     pullRequests: [request], source: .ghCLI))
+        let size = CGSize(width: 420, height: 900)
+        let window = render(OverviewCardHost(availableHeight: size.height).desktopEnvironment(store), size: size)
+        defer { close(window) }
+
+        // Closed, the row is the request's number, title and badges; its author shows once open.
+        let closed = try await eventuallyRead(window) { $0.contains("Float the overview card") }
+        XCTAssertFalse(closed.contains("@charlie"))
+        try await click(window, at: try XCTUnwrap(closed.line(containing: "Float the overview card")).point) {
+            (try? ScreenText(window).contains("@charlie")) == true
+        }
+        try writeSnapshot(window, named: "card-pull-request-open")
     }
 
     // MARK: - Component: the answer in full, and the Tasks sheet
