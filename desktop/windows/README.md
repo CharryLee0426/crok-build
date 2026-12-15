@@ -83,3 +83,6 @@ the TUI's pages (`python3 scripts/gen-tutorial.py`). `make check` fails when eit
   files, terminals (node-pty), the `crok` command, updates and memory.
 - `src/preload/`: the bridge the renderer calls (`window.crok`).
 - `src/renderer/`: React 19 and Tailwind 4: the window, its components and the zustand store.
+  `assets/fonts/` holds Pinyon Script (SIL Open Font License, `OFL.txt`), the welcome greeting's
+  script hand in place of macOS's Snell Roundhand, which only ships with macOS. The installer copies
+  the licence to `resources/licenses/`.

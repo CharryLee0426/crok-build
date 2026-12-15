@@ -43,6 +43,8 @@ module.exports = {
   npmRebuild: false,
   extraResources: [
     { from: "build/icon.png", to: "icon.png" },
+    // The welcome greeting's script face is bundled in the renderer; its licence travels with the app.
+    { from: "src/renderer/assets/fonts/OFL.txt", to: "licenses/PinyonScript-OFL.txt" },
     ...(crok ? [{ from: crok, to: "crok/crok.exe" }] : []),
   ],
   win: {

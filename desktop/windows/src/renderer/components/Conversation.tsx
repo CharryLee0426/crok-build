@@ -1,9 +1,10 @@
 // The conversation column: the welcome page for a new task (greeting, starters, the project it works
 // in), or the task's transcript with its waiting cards above the composer — macOS ConversationView
 // and WelcomeView.
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { t } from "@shared/l10n";
 import { abbreviatePath, projectName, REMOTE_PROJECT_ID } from "@shared/state";
+import { greeting, greetingFit, greetingSize, GREETING_RANGE } from "@shared/welcome";
 import { addProject, currentRun, selectProject, selectedProject, selectedTask, setDraft, useStore } from "../store/store";
 import { useRemote } from "../store/remote";
 import { Transcript } from "./Transcript";
@@ -60,12 +61,54 @@ const STARTERS = [
   { id: "review", title: () => t("starter_review", "Review changes"), icon: <ReadIcon size={15} />, prompt: "Review the current uncommitted changes for bugs, regressions, and missing edge cases. Give concrete findings with file references." },
 ];
 
-export function greeting(date: Date = new Date()): string {
-  const hour = date.getHours();
-  if (hour >= 5 && hour < 12) return t("good_morning", "Good morning");
-  if (hour >= 12 && hour < 17) return t("good_afternoon", "Good afternoon");
-  if (hour >= 17 && hour < 22) return t("good_evening", "Good evening");
-  return t("good_night", "Good night");
+/** The welcome page's size in pixels, inside its padding, kept up to date as the window and side panel change. */
+function useRoom(ref: React.RefObject<HTMLElement | null>): { width: number; height: number } {
+  const [room, setRoom] = useState({ width: 0, height: 0 });
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const measure = () => {
+      const style = getComputedStyle(element);
+      const width = element.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0);
+      const height = element.clientHeight - (parseFloat(style.paddingTop) || 0) - (parseFloat(style.paddingBottom) || 0);
+      setRoom((old) => (old.width === width && old.height === height ? old : { width, height }));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [ref]);
+  return room;
+}
+
+/**
+ * The greeting for the time of day in a formal script hand, as on macOS: one line that shrinks to fit a
+ * narrow column, rising into place as the page opens, or simply there with reduced motion (.welcome-greeting).
+ */
+function WelcomeGreeting({ fontSize, width }: { fontSize: number; width: number }) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [scale, setScale] = useState(1);
+  const text = greeting();
+  useLayoutEffect(() => {
+    const element = heading.current;
+    if (!element) return;
+    let live = true;
+    const fit = () => {
+      if (!live) return;
+      // The padding is in em, so the heading's width grows with its font size: measure at this size, fit at the full one.
+      const current = parseFloat(getComputedStyle(element).fontSize) || fontSize;
+      setScale(greetingFit((element.scrollWidth / current) * fontSize, width));
+    };
+    fit();
+    // Measure again once the script face has loaded: until then the line has a fallback's width.
+    void document.fonts?.load(`${fontSize}px "Pinyon Script"`, text).then(fit, () => undefined);
+    return () => { live = false; };
+  }, [fontSize, width, text]);
+  return (
+    <h1 ref={heading} className="welcome-greeting" style={{ fontSize: fontSize * scale }} data-testid="greeting">
+      {text}
+    </h1>
+  );
 }
 
 function Welcome() {
@@ -75,6 +118,9 @@ function Welcome() {
   const run = useStore((s) => currentRun(s));
   const remoteTarget = useRemote((r) => r.newTask);
   const [open, setOpen] = useState(false);
+  const page = useRef<HTMLDivElement>(null);
+  const room = useRoom(page);
+  const fontSize = room.width > 0 ? greetingSize(room.width, room.height) : GREETING_RANGE.min;
   const [, tick] = useState(0);
   useEffect(() => { const timer = setInterval(() => tick((n) => n + 1), 60_000); return () => clearInterval(timer); }, []);
   const isRemote = project?.id === REMOTE_PROJECT_ID && remoteTarget;
@@ -83,8 +129,8 @@ function Welcome() {
     { id: "open", label: t("open_another_folder", "Open Another Folder…"), separatorBefore: true, onSelect: () => void addProject() },
   ];
   return (
-    <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-6" data-testid="welcome">
-      <h1 className="mb-6 text-[34px] font-light tracking-tight" data-testid="greeting">{greeting()}</h1>
+    <div ref={page} className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-8" data-testid="welcome">
+      <div className="mb-6"><WelcomeGreeting fontSize={fontSize} width={room.width} /></div>
       {isRemote ? (
         <div className="mb-6 flex flex-col items-center gap-1 text-[13px] text-muted">
           <span className="flex items-center gap-2"><ComputerIcon size={15} /> {t("remote_new_task_where", "Runs on {computer}, in {path}", { computer: remoteTarget.computer, path: remoteTarget.path })}</span>

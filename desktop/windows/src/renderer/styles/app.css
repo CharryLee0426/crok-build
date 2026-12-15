@@ -67,6 +67,43 @@ button { cursor: default; }
 * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--c-muted) 45%, transparent) transparent; }
 
 .mono { font-family: var(--font-mono); }
+
+/*
+ * The welcome greeting in a formal script hand, as on macOS, which sets it in Snell Roundhand Bold. That face
+ * ships only with macOS, so the app bundles Pinyon Script, the closest open roundhand (SIL Open Font License;
+ * assets/fonts/OFL.txt), and a hairline stroke in the text colour gives it the bold cut's weight. Words it has
+ * no letters for, such as the Chinese and Japanese greetings, are set in the interface face.
+ */
+@font-face {
+  font-family: "Pinyon Script";
+  font-style: normal;
+  font-weight: 400;
+  font-display: block;
+  src: url("../assets/fonts/pinyon-script-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Pinyon Script";
+  font-style: normal;
+  font-weight: 400;
+  font-display: block;
+  src: url("../assets/fonts/pinyon-script-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+.welcome-greeting {
+  margin: 0;
+  font-family: "Pinyon Script", "Snell Roundhand", var(--font-sans);
+  font-weight: 400;
+  line-height: normal;
+  white-space: nowrap;
+  color: var(--c-ink);
+  -webkit-text-stroke: 0.015em currentColor;
+  /* Script capitals and descenders reach past the line; this keeps them clear of their neighbours. */
+  padding: 0.04em 0.12em;
+  animation: welcome-greeting-in 0.5s ease-out both;
+}
+@keyframes welcome-greeting-in { from { opacity: 0; transform: translateY(0.12em); } }
+@media (prefers-reduced-motion: reduce) { .welcome-greeting { animation: none; } }
 .card { background: var(--c-surface); border: 1px solid var(--c-line); border-radius: 10px; }
 .chip { display: inline-flex; align-items: center; gap: 4px; border-radius: 999px; padding: 2px 8px; font-size: 12px; background: var(--c-hover); color: var(--c-muted); }
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border-radius: 7px; padding: 5px 12px; font-size: 13px; border: 1px solid var(--c-line); background: var(--c-surface); color: var(--c-ink); }
