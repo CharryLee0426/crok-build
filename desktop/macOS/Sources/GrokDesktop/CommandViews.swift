@@ -279,8 +279,13 @@ struct FeatureBrowser: View {
             }
             if !row.detail.isEmpty {
                 DisclosureGroup(isExpanded: Binding(get: { expanded.contains(row.id) }, set: { if $0 { expanded.insert(row.id) } else { expanded.remove(row.id) } })) {
-                    Text(row.detail).font(.system(size: 13)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
-                } label: { Text("Details").font(.system(size: 12)).foregroundStyle(Theme.muted) }
+                    if row.detailIsMarkdown {
+                        // A subagent's final answer, drawn as the conversation draws a reply.
+                        SubagentAnswerView(text: row.detail, style: .panel, maxHeight: 420).padding(.top, 8)
+                    } else {
+                        Text(row.detail).font(.system(size: 13)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
+                    }
+                } label: { Text(row.detailIsMarkdown ? "Final answer" : "Details").font(.system(size: 12)).foregroundStyle(Theme.muted) }
             }
             if panel == .mcps {
                 let tools = MCPToolChoice.from(row)
@@ -330,6 +335,12 @@ struct FeatureBrowser: View {
         ForEach(row.actions, id: \.self) { action in
             if action == "Message" {
                 Button("Message") { messageRecipient = row.id; actionInput = "" }.disabled(controlsDisabled)
+            } else if panel == .agents, action == "Inspect" {
+                // An answer that is here opens at once; only one that is missing is asked for.
+                Button(row.detailIsMarkdown ? "Read in full" : action) {
+                    expanded.insert(row.id)
+                    if row.detailIsMarkdown { store.sheet = .subagentAnswer(id: row.id) } else { store.invokeFeature(row, panel: panel, action: action) }
+                }.disabled(controlsDisabled && !row.detailIsMarkdown)
             } else {
                 Button(action) {
                     store.invokeFeature(row, panel: panel, action: action)

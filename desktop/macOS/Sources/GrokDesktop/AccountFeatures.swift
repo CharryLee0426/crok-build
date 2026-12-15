@@ -133,7 +133,7 @@ final class AccountFeatureModel: ObservableObject {
         }
         guard usageRequestID == requestID, case let (client, conversationID, sessionID)? = session else { return }
         async let info: Void = loadSessionInfo(requestID: requestID, client: client, conversationID: conversationID, sessionID: sessionID, title: title)
-        async let totals: Void = loadSessionUsage(requestID: requestID, client: client, sessionID: sessionID)
+        async let totals: Void = loadSessionUsage(requestID: requestID, client: client, conversationID: conversationID, sessionID: sessionID)
         _ = await (info, totals)
     }
 
@@ -178,12 +178,13 @@ final class AccountFeatureModel: ObservableObject {
         }
     }
 
-    private func loadSessionUsage(requestID: UUID, client: ACPClient, sessionID: String) async {
+    private func loadSessionUsage(requestID: UUID, client: ACPClient, conversationID: UUID, sessionID: String) async {
         do {
             let result = try ExtensionResponse.unwrap(try await client.request("_x.ai/session/usage", params: ["sessionId": sessionID]))
             guard usageRequestID == requestID else { return }
             guard let totals = result["usage"] as? [String: Any] else { throw DesktopError.message("The harness did not return session usage.") }
-            usage.sessionUsage = .loaded(UsageSessionSummary(totals))
+            usage.sessionUsage = .loaded(UsageSessionSummary(totals, costAtLeast: AccountJSON.int(result["costUsdTicksAtLeast"]),
+                                                             subagents: store?.runs[conversationID]?.subagents ?? []))
         } catch {
             guard usageRequestID == requestID else { return }
             usage.sessionUsage = .failed(AccountErrorText.describe(error))

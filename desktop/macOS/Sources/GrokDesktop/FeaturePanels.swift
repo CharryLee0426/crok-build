@@ -234,6 +234,10 @@ extension AppStore {
         if action == "inspect", [.personas, .agentDefinitions].contains(panel), row.payload["path"] != nil || row.payload["scope"] as? String == AgentDefinitionEntry.Scope.builtIn.rawValue || row.payload["plugin"] != nil {
             showLocalDefinition(row); return
         }
+        // A finished subagent's answer on disk needs no round trip to the harness.
+        if panel == .agents, action == "inspect", let id = state.selectedConversationID,
+           runs[id]?.subagents.first(where: { $0.id == row.id })?.lacksAnswer == true,
+           features.overview.adoptRecordedAnswer(row.id, conversationID: id) { return }
         performFeatureAction(panel, refresh: action != "inspect") { client, id, session in
             var result: [String: Any] = [:]
             switch (panel, action) {

@@ -52,6 +52,18 @@ struct SessionCost: Equatable, Sendable {
                   isIncomplete: usage["usageIsIncomplete"] as? Bool ?? false)
     }
 
+    /// The result of `_x.ai/session/usage`. When the harness leaves the cost out of `usage` because the
+    /// bill may under-count (a subagent was stopped, a call reported no cost), `costUsdTicksAtLeast`
+    /// is what it knows was spent. That shows, marked partial, rather than a figure that stopped moving.
+    init?(usageResponse result: [String: Any]) {
+        guard let usage = result["usage"] as? [String: Any], var cost = SessionCost(usage: usage) else { return nil }
+        if cost.ticks == nil, let known = AccountJSON.int(result["costUsdTicksAtLeast"]), known > 0 {
+            cost.ticks = known
+            cost.isPartial = true
+        }
+        self = cost
+    }
+
     /// A session's `usage.json`, which the harness rewrites as each turn ends.
     init?(usageFile data: Data) {
         guard let file = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -102,6 +114,26 @@ struct SessionCost: Equatable, Sendable {
     }
 }
 
+extension TokenCounts {
+    /// The `usage` of `_x.ai/session/usage`, whose `inputTokens` is the whole prompt: cache reads and
+    /// writes are part of it there, and apart from it here.
+    init(sessionUsage usage: [String: Any]) {
+        let prompt = Int(clamping: AccountJSON.uint(usage["inputTokens"]))
+        let read = Int(clamping: AccountJSON.uint(usage["cachedReadTokens"]))
+        let creation = Int(clamping: AccountJSON.uint(usage["cacheCreationTokens"]))
+        self.init(input: max(0, prompt - read - creation), output: Int(clamping: AccountJSON.uint(usage["outputTokens"])),
+                  cacheRead: read, cacheCreation: creation)
+    }
+
+    /// Whichever of two readings of one session's totals has counted more. The session's usage is
+    /// read again as subagents work; the conversation's own meter only moves with the main agent.
+    static func latest(_ first: TokenCounts?, _ second: TokenCounts?) -> TokenCounts? {
+        guard let first else { return second }
+        guard let second else { return first }
+        return second.promptTokens + second.output > first.promptTokens + first.output ? second : first
+    }
+}
+
 // MARK: - Card content
 
 /// What the Overview card shows, read from the store at each render. The store publishes every
@@ -124,7 +156,7 @@ struct OverviewCardContent: Equatable {
     var backgroundWork = 0
     var stoppingSubagents: Set<String> = []
 
-    var runningSubagents: Int { subagents.filter { OverviewPanelModel.isRunningStatus($0.status) }.count }
+    var runningSubagents: Int { subagents.filter(\.isRunning).count }
 
     /// The folded card's summary: the cost first, then what changed, the branch's pull request (or
     /// how many are open), and the subagents. A part with nothing to say is left out.
@@ -156,7 +188,7 @@ extension OverviewCardContent {
         conversationID = id
         isLive = id.map { store.clients[$0] != nil && store.loaded.contains($0) } ?? false
         cost = overview.cost(for: id)
-        tokens = id.flatMap { meters.meters[$0]?.totals }
+        tokens = TokenCounts.latest(id.flatMap { meters.meters[$0]?.totals }, overview.tokens(for: id))
         subagents = OverviewPanelModel.orderedSubagents(store.run.subagents)
         teams = store.run.a2aTeams
         if isLive {
@@ -216,11 +248,29 @@ final class OverviewPanelModel: ObservableObject {
     @Published var subagentNotice: String?
     /// Each task's session cost, as last read.
     @Published private(set) var costs: [UUID: SessionCost] = [:]
+    /// Each task's session token totals from the same read: the main agent's and its subagents'.
+    @Published private(set) var sessionTokens: [UUID: TokenCounts] = [:]
 
     /// Where a task's own record is: the session's `usage.json`. Tests point it elsewhere.
     var costRecord: (_ cwd: String, _ sessionID: String) -> SessionCost? = { cwd, sessionID in
         SessionCost.record(cwd: cwd, sessionID: sessionID)
     }
+
+    /// Where the harness keeps a finished subagent's final answer: `subagents/<id>/output.json` in
+    /// the session's directory. Tests point it elsewhere.
+    var answerRecord: (_ cwd: String, _ sessionID: String, _ subagentID: String) -> String? = { cwd, sessionID, subagentID in
+        SubagentAnswerRecord.read(cwd: cwd, sessionID: sessionID, subagentID: subagentID)
+    }
+
+    /// How long the cost waits, after a subagent reports progress, before it is read again. Each
+    /// running subagent reports every couple of seconds; one read covers them all.
+    var subagentCostDelay: TimeInterval = 1.5
+    /// A read of the cost that subagent activity has asked for; `delayed` ones wait out the delay.
+    private var costRefreshes: [UUID: (task: Task<Void, Never>, delayed: Bool)] = [:]
+    /// Finished subagents whose answer is being asked for, so none is asked for twice at once.
+    private var answerLoads: Set<String> = []
+    /// Finished subagents neither the record nor the harness had an answer for.
+    private var answersNotFound: Set<String> = []
 
     private let service: PullRequestService
     private var prTask: Task<Void, Never>?
@@ -274,11 +324,38 @@ final class OverviewPanelModel: ObservableObject {
         guard let client = store.clients[id], store.loaded.contains(id) else { return }
         do {
             let result = try ExtensionResponse.unwrap(try await client.request("_x.ai/session/usage", params: ["sessionId": session], timeout: 15))
-            guard let usage = result["usage"] as? [String: Any], let cost = SessionCost(usage: usage) else { return }
+            guard let cost = SessionCost(usageResponse: result) else { return }
             noteCost(cost, conversationID: id)
+            if let usage = result["usage"] as? [String: Any] {
+                let tokens = TokenCounts(sessionUsage: usage)
+                if sessionTokens[id] != tokens { sessionTokens[id] = tokens }
+            }
         } catch {
             // The last figure stays; the next response reads it again.
         }
+    }
+
+    func tokens(for id: UUID?) -> TokenCounts? { id.flatMap { sessionTokens[$0] } }
+
+    /// A subagent of this task spent something or finished. What it spends is in the session's
+    /// usage, so the cost is read again: at once when one finishes, its bill having landed, and after
+    /// `subagentCostDelay` while they work, once for however many report in that time.
+    func subagentActivity(conversationID id: UUID, finished: Bool) {
+        guard let store, store.state.selectedConversationID == id, OverviewCardHost.mode(for: store).isVisible,
+              store.clients[id] != nil, store.loaded.contains(id) else { return }
+        if let pending = costRefreshes[id] {
+            // A read that is already due at once covers this; one that is waiting is brought forward.
+            guard finished, pending.delayed else { return }
+            pending.task.cancel()
+        }
+        let delay = finished ? 0 : subagentCostDelay
+        let task = Task { [weak self] in
+            if delay > 0 { try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) }
+            guard let self, !Task.isCancelled else { return }
+            self.costRefreshes[id] = nil
+            await self.refreshCost(conversationID: id)
+        }
+        costRefreshes[id] = (task: task, delayed: !finished)
     }
 
     /// Keeps a report of a task's cost, over the one before it (see `SessionCost.merged(over:)`).
@@ -344,13 +421,19 @@ final class OverviewPanelModel: ObservableObject {
 
     /// Orders subagents with live ones first, preserving original spawn order within each group.
     nonisolated static func orderedSubagents(_ agents: [SubagentState]) -> [SubagentState] {
-        let running = agents.filter { Self.isRunningStatus($0.status) }
-        let settled = agents.filter { !Self.isRunningStatus($0.status) }
-        return running + settled
+        agents.filter(\.isRunning) + agents.filter { !$0.isRunning }
     }
 
     nonisolated static func isRunningStatus(_ status: String) -> Bool {
         status == "running" || status == "initializing"
+    }
+
+    /// The Overview card's subagent rows open and close at once: an answer that is here shows the
+    /// moment it is asked for, with no fold to wait through.
+    static func withoutAnimation(_ body: () -> Void) {
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction, body)
     }
 
     var isLiveConversation: Bool {
@@ -359,28 +442,102 @@ final class OverviewPanelModel: ObservableObject {
     }
 
     func refreshSubagents() async {
-        guard let store, let id = store.state.selectedConversationID,
-              let client = store.clients[id], store.loaded.contains(id),
+        guard let store, let id = store.state.selectedConversationID else { return }
+        // Finished subagents that came without their answer have it read now, before one is opened.
+        loadMissingAnswers(conversationID: id)
+        guard let client = store.clients[id], store.loaded.contains(id),
               let session = store.task(id)?.sessionID else { return }
         refreshingSubagents = true
         defer { refreshingSubagents = false }
         do {
             let result = try ExtensionResponse.unwrap(try await client.request("_x.ai/subagent/list_running", params: ["sessionId": session], timeout: 20))
             guard store.state.selectedConversationID == id else { return }
-            for item in result["subagents"] as? [[String: Any]] ?? [] {
+            let running = result["subagents"] as? [[String: Any]] ?? []
+            for item in running {
                 store.updateSubagent(item, id: id)
             }
+            // One this app still shows as running that the harness no longer lists has finished
+            // unseen (its notification was missed): its outcome, and its answer, are asked for.
+            let listed = Set(running.compactMap { $0["subagentId"] as? String ?? $0["subagent_id"] as? String })
+            for agent in store.runs[id]?.subagents ?? [] where agent.isRunning && !listed.contains(agent.id) {
+                await fetchSnapshot(agent.id, conversationID: id)
+            }
+            loadMissingAnswers(conversationID: id)
         } catch {
             // Keep existing subagent state if the harness doesn't answer.
         }
     }
 
+    // MARK: Subagent answers
+
+    private func subagent(_ agentID: String, conversationID id: UUID) -> SubagentState? {
+        store?.runs[id]?.subagents.first { $0.id == agentID }
+    }
+
+    /// Takes a finished subagent's answer from the harness's record of it on disk. That needs no
+    /// round trip, so the answer is there before the row that shows it is drawn.
+    @discardableResult
+    func adoptRecordedAnswer(_ agentID: String, conversationID id: UUID) -> Bool {
+        // Another computer keeps its session's records; nothing here can read them.
+        guard let store, let task = store.task(id), task.remote == nil, let session = task.sessionID,
+              let project = store.projectRecord(task.projectID),
+              let answer = answerRecord(project.path, session, agentID) else { return false }
+        return store.adoptSubagentAnswer(answer, agentID: agentID, id: id)
+    }
+
+    /// Reads a finished subagent's answer when it arrived without one: from the record on disk, then
+    /// from the harness. Called as a subagent finishes and as a task's subagents are listed, so the
+    /// answer is already here when someone opens it.
+    func loadAnswerIfMissing(_ agentID: String, conversationID id: UUID) {
+        guard subagent(agentID, conversationID: id)?.lacksAnswer == true else { return }
+        if adoptRecordedAnswer(agentID, conversationID: id) { return }
+        let key = "\(id.uuidString)|\(agentID)"
+        guard !answersNotFound.contains(key), answerLoads.insert(key).inserted else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            await self.fetchSnapshot(agentID, conversationID: id)
+            self.answerLoads.remove(key)
+            // The harness writes the record as the subagent completes: it may have landed since.
+            if self.subagent(agentID, conversationID: id)?.lacksAnswer == true, !self.adoptRecordedAnswer(agentID, conversationID: id) {
+                self.answersNotFound.insert(key)
+            }
+        }
+    }
+
+    func loadMissingAnswers(conversationID id: UUID) {
+        for agent in store?.runs[id]?.subagents ?? [] where agent.lacksAnswer {
+            loadAnswerIfMissing(agent.id, conversationID: id)
+        }
+    }
+
+    /// A subagent's row was opened. A finished one whose answer (or reason for ending) is here needs
+    /// nothing: it shows as it is, with no round trip to wait for. One whose answer is missing gets it
+    /// from the record on disk before the row draws, or failing that from the harness. A running
+    /// one's activity is read again.
+    func subagentOpened(_ agent: SubagentState) {
+        guard let store, let id = store.state.selectedConversationID else { return }
+        if !agent.isRunning {
+            if agent.finalAnswer != nil || agent.failureReason != nil { return }
+            if adoptRecordedAnswer(agent.id, conversationID: id) { return }
+        }
+        Task { await inspectSubagent(agent.id) }
+    }
+
+    /// Reads a subagent again: a running one's activity, a finished one's outcome and answer.
     func inspectSubagent(_ agentID: String) async {
-        guard let store, let id = store.state.selectedConversationID,
-              let client = store.clients[id], store.loaded.contains(id) else { return }
+        guard let store, let id = store.state.selectedConversationID else { return }
         guard !inspectingSubagentIDs.contains(agentID) else { return }
         inspectingSubagentIDs.insert(agentID)
         defer { inspectingSubagentIDs.remove(agentID) }
+        if subagent(agentID, conversationID: id)?.lacksAnswer == true, adoptRecordedAnswer(agentID, conversationID: id) { return }
+        await fetchSnapshot(agentID, conversationID: id)
+        if subagent(agentID, conversationID: id)?.lacksAnswer == true { adoptRecordedAnswer(agentID, conversationID: id) }
+        answersNotFound.remove("\(id.uuidString)|\(agentID)")
+    }
+
+    /// The harness's snapshot of one subagent, when the task's session is connected.
+    private func fetchSnapshot(_ agentID: String, conversationID id: UUID) async {
+        guard let store, let client = store.clients[id], store.loaded.contains(id) else { return }
         do {
             let result = try ExtensionResponse.unwrap(try await client.request("_x.ai/subagent/get", params: ["subagentId": agentID, "block": false], timeout: 20))
             if let snapshot = result["snapshot"] as? [String: Any] {
@@ -389,6 +546,17 @@ final class OverviewPanelModel: ObservableObject {
         } catch {
             // Ignore transient inspect errors; existing detail stays visible.
         }
+    }
+
+    /// The full answer, in a sheet as wide as the conversation.
+    func openAnswer(_ agentID: String) {
+        store?.sheet = .subagentAnswer(id: agentID)
+    }
+
+    func copyAnswer(_ agent: SubagentState) {
+        guard let answer = agent.finalAnswer else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(answer, forType: .string)
     }
 
     func stopSubagent(_ agentID: String) {
@@ -550,8 +718,9 @@ struct OverviewCardHost: View {
         .task(id: "\(visible)|\(id?.uuidString ?? "")") {
             if visible { await overview.refreshSubagents() }
         }
-        // Again after each model response (the session's totals move) and when a turn ends.
-        .task(id: CostRefresh(visible: visible, conversationID: id, totals: content.tokens, running: store.run.isRunning)) {
+        // Again after each model response (the session's totals move) and when a turn ends. Subagents
+        // move the cost between those: `OverviewPanelModel.subagentActivity` reads it then.
+        .task(id: CostRefresh(visible: visible, conversationID: id, totals: id.flatMap { meters.meters[$0]?.totals }, running: store.run.isRunning)) {
             if visible { await overview.refreshCost(conversationID: id) }
         }
     }
@@ -708,7 +877,9 @@ struct OverviewCard: View, Equatable {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help([cost?.precise, L10n.t("overview_cost_open_usage", "Show session usage")].compactMap { $0 }.joined(separator: " · "))
+            .help([cost?.precise,
+                   content.subagents.isEmpty ? nil : L10n.t("overview_cost_includes_subagents", "Includes subagents"),
+                   L10n.t("overview_cost_open_usage", "Show session usage")].compactMap { $0 }.joined(separator: " · "))
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("overview-cost")
         }
@@ -927,16 +1098,18 @@ struct OverviewCard: View, Equatable {
                             isSendingMessage: overview.sendingMessageID == agent.id,
                             canInteract: canInteract,
                             onToggle: {
-                                FoldMotion.toggle {
-                                    if expandedSubagents.remove(agent.id) == nil {
-                                        expandedSubagents.insert(agent.id)
-                                        if overview.isLiveConversation {
-                                            Task { await overview.inspectSubagent(agent.id) }
-                                        }
-                                    }
+                                var expanded = expandedSubagents
+                                if expanded.remove(agent.id) == nil {
+                                    expanded.insert(agent.id)
+                                    // A missing answer is read from the harness's record first, so
+                                    // the row opens with it already in place.
+                                    overview.subagentOpened(agent)
                                 }
+                                OverviewPanelModel.withoutAnimation { expandedSubagents = expanded }
                             },
                             onInspect: { Task { await overview.inspectSubagent(agent.id) } },
+                            onOpenAnswer: { overview.openAnswer(agent.id) },
+                            onCopyAnswer: { overview.copyAnswer(agent) },
                             onStop: { overview.stopSubagent(agent.id) },
                             onSendMessage: { text in await overview.sendMessage(text, to: agent) }
                         )
@@ -1416,14 +1589,19 @@ private struct OverviewSubagentRowView: View {
     let canInteract: Bool
     let onToggle: () -> Void
     let onInspect: () -> Void
+    let onOpenAnswer: () -> Void
+    let onCopyAnswer: () -> Void
     let onStop: () -> Void
     let onSendMessage: (String) async -> Bool
 
     @State private var hovered = false
     @State private var messageDraft = ""
 
+    /// The most of the card an answer takes before it scrolls.
+    static let answerHeight: CGFloat = 300
+
     private var effectiveStatus: String {
-        isStopping && OverviewPanelModel.isRunningStatus(agent.status) ? "stopping" : agent.status
+        isStopping && agent.isRunning ? "stopping" : agent.status
     }
 
     private var isRunning: Bool { OverviewPanelModel.isRunningStatus(effectiveStatus) }
@@ -1502,9 +1680,16 @@ private struct OverviewSubagentRowView: View {
 
             if isExpanded {
                 VStack(alignment: .leading, spacing: 8) {
-                    if !agent.detail.isEmpty {
+                    if let answer = agent.finalAnswer {
+                        // The final answer is Markdown, drawn as the conversation draws a reply.
+                        SubagentAnswerView(text: answer, maxHeight: Self.answerHeight)
+                            .padding(.horizontal, 10).padding(.vertical, 6)
+                            .background(Theme.input, in: RoundedRectangle(cornerRadius: 8))
+                            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.line.opacity(0.3), lineWidth: 0.5))
+                    } else if let reason = agent.failureReason {
+                        // An error or a stop reason is plain text.
                         ScrollView {
-                            Text(agent.detail)
+                            Text(reason)
                                 .font(.system(size: 11.5, design: .monospaced))
                                 .foregroundStyle(Theme.ink)
                                 .textSelection(.enabled)
@@ -1519,6 +1704,9 @@ private struct OverviewSubagentRowView: View {
                             Text(L10n.t("overview_subagent_inspecting", "Loading activity…"))
                                 .font(.system(size: 11.5)).foregroundStyle(Theme.muted)
                         }
+                    } else if !isRunning {
+                        Text(L10n.t("overview_subagent_no_answer", "No final answer was recorded."))
+                            .font(.system(size: 11.5)).foregroundStyle(Theme.muted)
                     }
 
                     if isRunning, canInteract, agent.address != nil {
@@ -1543,7 +1731,14 @@ private struct OverviewSubagentRowView: View {
                         }
                     }
 
-                    if canInteract {
+                    if agent.finalAnswer != nil {
+                        HStack(spacing: 6) {
+                            Button(L10n.t("overview_subagent_open_answer", "Read in full"), action: onOpenAnswer)
+                            Button(L10n.t("overview_subagent_copy_answer", "Copy"), action: onCopyAnswer)
+                            Spacer(minLength: 0)
+                        }
+                        .buttonStyle(OverviewActionButtonStyle())
+                    } else if canInteract {
                         HStack(spacing: 6) {
                             Button(L10n.t("overview_inspect", "Inspect"), action: onInspect)
                                 .disabled(isInspecting)

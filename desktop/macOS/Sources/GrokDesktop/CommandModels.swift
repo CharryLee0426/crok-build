@@ -130,6 +130,8 @@ struct FeatureRow: Identifiable {
     var enabled: Bool? = nil
     var actions: [String] = []
     var payload: [String: Any] = [:]
+    /// `detail` is Markdown to draw as a reply is (a subagent's final answer), not plain text.
+    var detailIsMarkdown = false
 }
 
 struct GoalState {
@@ -164,9 +166,16 @@ struct SubagentState: Identifiable, Equatable {
     var tokensUsed: Int = 0
     var toolCalls: Int = 0
     var turns: Int = 0
+    /// The final answer once the subagent has given one; otherwise why it failed or was stopped.
     var detail: String = ""
+    /// `detail` is the subagent's final answer: Markdown, drawn as a reply is. An error or a cancel
+    /// reason is plain text.
+    var detailIsAnswer = false
     var address: String?
     var attemptID: String?
+
+    /// What the harness returns in place of a completed subagent's answer it no longer holds.
+    static let answerUnavailable = "[subagent output no longer available]"
 
     mutating func update(_ value: [String: Any]) {
         title = value["description"] as? String ?? title
@@ -175,15 +184,57 @@ struct SubagentState: Identifiable, Equatable {
         tokensUsed = value["tokens_used"] as? Int ?? value["tokensUsed"] as? Int ?? tokensUsed
         toolCalls = value["tool_call_count"] as? Int ?? value["toolCallCount"] as? Int ?? value["tool_calls"] as? Int ?? value["toolCalls"] as? Int ?? toolCalls
         turns = value["turn_count"] as? Int ?? value["turnCount"] as? Int ?? value["turns"] as? Int ?? turns
-        detail = value["output"] as? String ?? value["error"] as? String ?? value["failureError"] as? String ?? value["cancelReason"] as? String ?? detail
+        if let answer = Self.answer(in: value) {
+            detail = answer
+            detailIsAnswer = true
+        } else if !detailIsAnswer,
+                  let reason = [value["error"], value["failureError"], value["cancelReason"]].lazy.compactMap({ $0 as? String }).first(where: { !$0.isEmpty }) {
+            // An answer already here outlasts a later report that carries none: a replayed finish,
+            // or a snapshot from a harness that has dropped the output.
+            detail = reason
+        }
         address = value["agentAddress"] as? String ?? value["agent_address"] as? String ?? address
         attemptID = value["attempt_id"] as? String ?? value["attemptId"] as? String ?? attemptID
     }
 
+    /// The final answer a notification or a snapshot carries, if it carries one.
+    static func answer(in value: [String: Any]) -> String? {
+        guard let output = value["output"] as? String, output != answerUnavailable,
+              !output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return output
+    }
+
+    /// Takes a final answer found elsewhere (the harness's record of the subagent on disk).
+    mutating func adoptAnswer(_ answer: String) {
+        guard !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        detail = answer
+        detailIsAnswer = true
+    }
+
+    /// Forgets how the last run ended, as the subagent starts again.
+    mutating func clearOutcome() {
+        detail = ""
+        detailIsAnswer = false
+    }
+
+    var isRunning: Bool { status == "running" || status == "initializing" }
+
+    /// The subagent's final answer, when it is here to show.
+    var finalAnswer: String? { detailIsAnswer && !detail.isEmpty ? detail : nil }
+
+    /// Why a subagent that gave no answer ended: its error, or the reason it was stopped.
+    var failureReason: String? { !detailIsAnswer && !detail.isEmpty ? detail : nil }
+
+    /// It finished, and its answer has not reached this app: worth reading before anyone asks to see it.
+    var lacksAnswer: Bool { !isRunning && finalAnswer == nil && ["completed", "done"].contains(status) }
+
+    var metricsSummary: String { "\(turns) turns · \(toolCalls) tool calls · \(tokensUsed) tokens" }
+
     var row: FeatureRow {
         FeatureRow(id: id, title: title, subtitle: "\(agentType) · \(status)",
-            detail: detail.isEmpty ? "\(turns) turns · \(toolCalls) tool calls · \(tokensUsed) tokens" : detail,
-            actions: status == "running" ? ["Inspect", "Stop"] + (address == nil ? [] : ["Message"]) : ["Inspect"])
+            detail: detail.isEmpty ? metricsSummary : detail,
+            actions: status == "running" ? ["Inspect", "Stop"] + (address == nil ? [] : ["Message"]) : ["Inspect"],
+            detailIsMarkdown: finalAnswer != nil)
     }
 }
 
