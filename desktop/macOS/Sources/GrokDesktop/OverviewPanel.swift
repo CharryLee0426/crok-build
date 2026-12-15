@@ -158,9 +158,9 @@ struct OverviewCardContent: Equatable {
     var teams: [A2ATeamState] = []
     var backgroundWork = 0
     var stoppingSubagents: Set<String> = []
-    /// The subagents whose rows are open, and those being read again. Part of the content because
-    /// the card is drawn again only when its content changes: a row that opened in the model alone
-    /// stayed shut on screen until something else about the task moved.
+    /// The subagents whose rows are open, and those being read again. Part of the content, which
+    /// the card is compared by, so that opening a row draws the card again whatever else has or
+    /// has not changed about the task.
     var expandedSubagents: Set<String> = []
     var inspectingSubagents: Set<String> = []
 
@@ -1254,8 +1254,10 @@ struct OverviewSummaryPill: View, Equatable {
 
 /// A group of the card's rows, a shade apart from the glass around it.
 private struct OverviewSectionCard<Content: View>: View {
-    /// What the section shows, built by the card as it draws: a section that kept the closure
-    /// instead would be compared by what the closure captured, not by what it would now build.
+    /// What the section shows, built by the card as it draws. A section that kept the closure
+    /// instead was compared by what the closure captured, the card, and so was not drawn again
+    /// when only the card's own state or the Overview model had changed: a clicked row stayed shut
+    /// until something else about the task moved.
     let content: Content
 
     init(@ViewBuilder content: () -> Content) {

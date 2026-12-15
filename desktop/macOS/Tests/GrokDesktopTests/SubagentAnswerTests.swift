@@ -324,9 +324,10 @@ final class SubagentAnswerTests: XCTestCase {
         XCTAssertTrue(closed.expandedSubagents.isEmpty)
         XCTAssertTrue(closed.inspectingSubagents.isEmpty)
 
-        // The card is drawn again only when its content changes. A row that opened in the model
-        // alone would stay shut on screen until something else about the task moved, which is how
-        // a finished subagent's answer came to wait for a round trip to the harness.
+        // The card is compared by its content, so an open row is part of it: the card is drawn
+        // again the moment a row opens. A row that opened without that stayed shut on screen until
+        // something else about the task moved, which is how a finished subagent's answer came to
+        // wait for a round trip to the harness.
         overview.toggleSubagent(try XCTUnwrap(agent("audit", in: store)))
         XCTAssertEqual(content().expandedSubagents, ["audit"])
         XCTAssertNotEqual(content(), closed, "opening a row changes what the card draws")
@@ -514,6 +515,10 @@ final class SubagentAnswerTests: XCTestCase {
         try await eventuallyRead(window) { $0.contains("No final answer was recorded") }
         try writeSnapshot(window, named: "card-no-answer")
     }
+
+    // The card's sections once kept the closures that build them, and a section was drawn again
+    // only when what its closure captured had changed: the task, not the card's own state or the
+    // Overview model. These two hold the card to following both.
 
     func testTheCardShowsANoticeAboutASubagentAtOnce() async throws {
         let store = makeStore()
@@ -910,8 +915,6 @@ final class SubagentAnswerTests: XCTestCase {
         if try await wait(window, timeout: 2, done) { return }
         // …or straight to the view under the pointer, should the window keep a click for itself.
         let target = content.hitTest(content.superview?.convert(point, from: nil) ?? point) ?? content
-        let lineage = sequence(first: target as NSView, next: \.superview).map { String(describing: type(of: $0)) }.joined(separator: " < ")
-        print("SubagentAnswerTests: a click at \(point) through the window was not enough; it lands on \(lineage)")
         if let down = event(.leftMouseDown) { target.mouseDown(with: down) }
         try await Task.sleep(nanoseconds: 30_000_000)
         if let up = event(.leftMouseUp) { target.mouseUp(with: up) }
