@@ -347,11 +347,11 @@ final class SubagentAnswerTests: XCTestCase {
 
     func testTheSessionsTokensCountWhatSubagentsUsed() {
         // The harness's `inputTokens` is the whole prompt; here cache reads and writes are apart from it.
-        let session = TokenCounts(sessionUsage: ["inputTokens": 5_000, "cachedReadTokens": 3_000, "cacheCreationTokens": 500, "outputTokens": 800])
+        let session = TokenCounts.sessionUsage(["inputTokens": 5_000, "cachedReadTokens": 3_000, "cacheCreationTokens": 500, "outputTokens": 800])
         XCTAssertEqual(session, TokenCounts(input: 1_500, output: 800, cacheRead: 3_000, cacheCreation: 500))
         XCTAssertEqual(session.promptTokens, 5_000)
-        XCTAssertEqual(TokenCounts(sessionUsage: ["inputTokens": 100, "cachedReadTokens": 400]).input, 0, "never below zero")
-        XCTAssertEqual(TokenCounts(sessionUsage: [:]), TokenCounts())
+        XCTAssertEqual(TokenCounts.sessionUsage(["inputTokens": 100, "cachedReadTokens": 400]).input, 0, "never below zero")
+        XCTAssertEqual(TokenCounts.sessionUsage([:]), TokenCounts())
 
         // The conversation's own meter counts the main agent; the session's usage its subagents too.
         let own = TokenCounts(input: 400, output: 300, cacheRead: 800)

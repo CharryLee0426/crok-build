@@ -117,12 +117,15 @@ struct SessionCost: Equatable, Sendable {
 extension TokenCounts {
     /// The `usage` of `_x.ai/session/usage`, whose `inputTokens` is the whole prompt: cache reads and
     /// writes are part of it there, and apart from it here.
-    init(sessionUsage usage: [String: Any]) {
+    /// A named function rather than an initializer: `TokenCounts.init` is passed as a function where
+    /// the harness's own per-response shape is read, and a second one taking a dictionary would be
+    /// indistinguishable from it there.
+    static func sessionUsage(_ usage: [String: Any]) -> TokenCounts {
         let prompt = Int(clamping: AccountJSON.uint(usage["inputTokens"]))
         let read = Int(clamping: AccountJSON.uint(usage["cachedReadTokens"]))
         let creation = Int(clamping: AccountJSON.uint(usage["cacheCreationTokens"]))
-        self.init(input: max(0, prompt - read - creation), output: Int(clamping: AccountJSON.uint(usage["outputTokens"])),
-                  cacheRead: read, cacheCreation: creation)
+        return TokenCounts(input: max(0, prompt - read - creation), output: Int(clamping: AccountJSON.uint(usage["outputTokens"])),
+                           cacheRead: read, cacheCreation: creation)
     }
 
     /// Whichever of two readings of one session's totals has counted more. The session's usage is
@@ -327,7 +330,7 @@ final class OverviewPanelModel: ObservableObject {
             guard let cost = SessionCost(usageResponse: result) else { return }
             noteCost(cost, conversationID: id)
             if let usage = result["usage"] as? [String: Any] {
-                let tokens = TokenCounts(sessionUsage: usage)
+                let tokens = TokenCounts.sessionUsage(usage)
                 if sessionTokens[id] != tokens { sessionTokens[id] = tokens }
             }
         } catch {
