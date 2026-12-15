@@ -1550,6 +1550,8 @@ struct A2UIImageView: View {
     @ObservedObject private var language = L10n.state
 
     private var showsUnasked: Bool { MarkdownImageCache.showsUnasked(url) }
+    /// At a web address: read only once the reader asks.
+    private var isOnTheWeb: Bool { ["http", "https"].contains(url.scheme?.lowercased() ?? "") }
 
     var body: some View {
         Group {
@@ -1557,14 +1559,15 @@ struct A2UIImageView: View {
                 picture(shown)
             } else if fetching || (showsUnasked && !failed) {
                 ProgressView().controlSize(.small).frame(height: 48)
-            } else if showsUnasked {
+            } else if isOnTheWeb {
+                loadButton
+            } else {
+                // A file that is not there, bytes that are no image, or an address of some other kind.
                 Label(alt.isEmpty ? "Image unavailable" : alt, systemImage: "photo")
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.muted)
                     .padding(10)
                     .background(Theme.sidebar.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
-            } else {
-                loadButton
             }
         }
         .accessibilityLabel(alt.isEmpty ? "Image" : alt)
@@ -1621,7 +1624,7 @@ struct A2UIImageView: View {
             shown = kept
             return
         }
-        guard showsUnasked || clicks > 0 else { return }
+        guard showsUnasked || (isOnTheWeb && clicks > 0) else { return }
         fetching = !showsUnasked
         let image = await MarkdownImageCache.shared.fetch(url)
         fetching = false
