@@ -59,6 +59,21 @@ dev.chenli.crok.desktop` and `tccutil reset ScreenCapture dev.chenli.crok.deskto
 which the "Protect main" ruleset allows only by merging a pull request. A merge that leaves
 `VERSION` alone releases nothing.
 
+**The version.** `VERSION` is the one number every client carries: crok, Crok Desktop for macOS
+and Windows, the web app (Profile › Version) and the iOS and Android apps (Profile, and the
+version the phone's settings show). Most builds read the file; the two that cannot keep a copy:
+the iOS app's `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in
+[`Shared.xcconfig`](../mobile/iOS/Config/Shared.xcconfig), and the web app's version in
+[`relay/package.json`](../relay/package.json) and its lock file, for a Vercel build that sees
+`relay/` alone. Bump them together with [`set-version.sh`](set-version.sh):
+
+```sh
+release/set-version.sh 2.2.3
+```
+
+CI's checks ([`check-parity.py`](../.github/scripts/check-parity.py)) fail while a copy differs
+from `VERSION`, and `release/set-version.sh` with no number puts `VERSION` back into the copies.
+
 **Code signing on the runners.**
 [`import-codesign.sh`](../.github/scripts/release/import-codesign.sh) adds the keychain from the
 secrets to the runner's keychain search list. That matters on macOS 26: there codesign finds no

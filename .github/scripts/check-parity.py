@@ -2,8 +2,9 @@
 """Checks that a value kept in several places is the same in all of them.
 
 The relay's web app, its Convex functions, crok's bridge and the two phone apps each keep their own
-copy of what they share: the relay URLs, the languages, the session themes, the limits on photos and
-files, the transcript and connection numbers, the o11y colours, a few stored keys and two fixtures.
+copy of what they share: the release version, the relay URLs, the languages, the session themes, the
+limits on photos and files, the transcript and connection numbers, the o11y colours, a few stored keys
+and two fixtures.
 Nothing else ties the copies together. This reads the sources and fails on any difference `ALLOWED`
 does not list with its reason; an entry of `ALLOWED` that no longer describes a difference fails too.
 A value this cannot find or read also fails, so a renamed constant never passes by matching nothing.
@@ -228,6 +229,44 @@ def check_builds() -> None:
         same(f"o11y tab in {config} builds", [(ios_where, switch[ios_tab]), (kt_where, switch[kt_tab])])
 
 
+def check_versions() -> None:
+    """The release number, VERSION at the root: crok, Crok Desktop, the web app and both phone apps carry it. Android's
+    build.gradle.kts reads the file itself, so it keeps no copy. An xcconfig cannot read a file, and Vercel may build the
+    web app without the rest of the repository, so the iOS app's Shared.xcconfig and the web app's package.json (with
+    its lock file) keep copies; release/set-version.sh writes them. VERSION is right whatever most copies say."""
+    where, version = Source("VERSION").get(r"\A\s*(\S+)\s*\Z", "the release version")
+    parts = re.fullmatch(r"(\d+)\.(\d{1,2})\.(\d{1,2})", version)
+    if not parts:
+        raise Unreadable(f"{where}: VERSION is `{version}`, not MAJOR.MINOR.PATCH with minor and patch below 100")
+    major, minor, patch = (int(part) for part in parts.groups())
+    build = major * 10000 + minor * 100 + patch
+
+    gradle = Source("mobile/Android/app/build.gradle.kts")
+    gradle.find(r'file\("\.\./\.\./VERSION"\)', "where it reads VERSION (it must keep no version of its own)")
+    for literal in re.finditer(r"\bversion(?:Name|Code)\s*=\s*[\"\d]", gradle.text):
+        problems.append(f"{gradle.where(literal.start())}: the Android app's version is written here; it must come from VERSION")
+
+    xcconfig = Source("mobile/iOS/Config/Shared.xcconfig")
+    package, lock = Source("relay/package.json"), Source("relay/package-lock.json")
+    copies = [
+        ("release version", version, [
+            xcconfig.get(r"^MARKETING_VERSION[ \t]*=[ \t]*(\S*)[ \t]*$", "MARKETING_VERSION"),
+            package.get(r'\A\{\n  "name": "[^"\n]*",\n  "version": "([^"\n]*)"', "its version"),
+            lock.get(r'\A\{\n  "name": "[^"\n]*",\n  "version": "([^"\n]*)"', "its version"),
+            lock.get(r'^  "packages": \{\n    "": \{\n      "name": "[^"\n]*",\n      "version": "([^"\n]*)"', 'packages[""].version'),
+        ]),
+        ("build number made from the release version", str(build), [
+            xcconfig.get(r"^CURRENT_PROJECT_VERSION[ \t]*=[ \t]*(\S*)[ \t]*$", "CURRENT_PROJECT_VERSION"),
+        ]),
+    ]
+    for what, value, found in copies:
+        compared[0] += 1
+        compared[1] += 1 + len(found)
+        for there, copy in found:
+            if copy != value:
+                problems.append(f"{there}: {what}: {show(copy)} here, {show(value)} in {where} (release/set-version.sh writes every copy)")
+
+
 def languages(where: str, codes: str | list[str], also: tuple[str, ...] = ()) -> tuple[str, list[str]]:
     """(where, the languages of these codes, a list or `a, b, c`): `zh-Hans`, `zh-rCN`, `zh-CN` and `zh` are one language."""
     codes = codes.split(",") if isinstance(codes, str) else codes
@@ -435,7 +474,7 @@ def check_copies() -> None:
 
 def main() -> int:
     stopped = False
-    for check in (check_builds, check_languages, check_themes, check_tables, check_copies):
+    for check in (check_versions, check_builds, check_languages, check_themes, check_tables, check_copies):
         try:
             check()
         except Unreadable as error:
@@ -450,8 +489,8 @@ def main() -> int:
         print(f"\n{len(problems)} finding(s). Make the copies the same, or list a difference that is meant in ALLOWED "
               "(.github/scripts/check-parity.py) with its reason.")
         return 1
-    print(f"{compared[0]} shared values (relay URLs, languages and their keys, session themes, limits, timers, colours, stored keys, "
-          f"fixtures) are the same in all {compared[1]} copies on the web, the relay, the bridge, iOS and Android; "
+    print(f"{compared[0]} shared values (the release version, relay URLs, languages and their keys, session themes, limits, timers, "
+          f"colours, stored keys, fixtures) are the same in all {compared[1]} copies on the web, the relay, the bridge, iOS and Android; "
           f"{len(used)} listed difference(s).")
     return 0
 

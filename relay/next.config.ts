@@ -6,6 +6,8 @@ import pkg from "./package.json";
 /**
  * Profile › Version: the crok release this relay ships with and the commit, fixed at build time. Vercel builds only
  * relay/, so scripts/deploy.sh passes them (`CROK_WEB_RELEASE`, `CROK_WEB_COMMIT`); a local build reads ../VERSION.
+ * A build with neither, such as one Vercel makes from a push, takes package.json's version, which
+ * release/set-version.sh keeps equal to VERSION (.github/scripts/check-parity.py checks it).
  */
 function webVersion(): string {
   let release = process.env.CROK_WEB_RELEASE?.trim() || null;
@@ -16,8 +18,9 @@ function webVersion(): string {
       release = null;
     }
   }
-  const commit = (process.env.CROK_WEB_COMMIT ?? process.env.VERCEL_GIT_COMMIT_SHA)?.slice(0, 7) || null;
-  return release && commit ? `${release} (${commit})` : (release ?? commit ?? pkg.version);
+  release ??= pkg.version;
+  const commit = (process.env.CROK_WEB_COMMIT?.trim() || process.env.VERCEL_GIT_COMMIT_SHA)?.slice(0, 7) || null;
+  return commit ? `${release} (${commit})` : release;
 }
 
 const securityHeaders = [

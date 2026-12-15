@@ -372,6 +372,176 @@ class Builds(Tree):
                 self.assertIn(message, str(raised.exception))
 
 
+SHARED_XCCONFIG = """\
+// Settings shared by every configuration.
+MARKETING_VERSION = 2.2.2
+CURRENT_PROJECT_VERSION = 20202
+"""
+PACKAGE_JSON = '{\n  "name": "crok-relay",\n  "version": "2.2.2",\n  "private": true\n}\n'
+PACKAGE_LOCK = """\
+{
+  "name": "crok-relay",
+  "version": "2.2.2",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "name": "crok-relay",
+      "version": "2.2.2",
+      "dependencies": {}
+    },
+    "node_modules/next": {
+      "version": "16.0.0"
+    }
+  }
+}
+"""
+VERSION_GRADLE = """\
+val repositoryVersion = providers.fileContents(rootProject.layout.projectDirectory.file("../../VERSION")).asText.get().trim()
+android {
+    defaultConfig {
+        versionCode = appVersionCode
+        versionName = appVersionName
+    }
+}
+"""
+XCCONFIG_PATH = "mobile/iOS/Config/Shared.xcconfig"
+
+
+def write_versions(tree: Tree) -> None:
+    """The files check_versions reads, all at 2.2.2."""
+    tree.write("VERSION", "2.2.2\n")
+    tree.write(XCCONFIG_PATH, SHARED_XCCONFIG)
+    tree.write("relay/package.json", PACKAGE_JSON)
+    tree.write("relay/package-lock.json", PACKAGE_LOCK)
+    tree.write(GRADLE_PATH, VERSION_GRADLE)
+
+
+class Versions(Tree):
+    """VERSION is the release number; the iOS xcconfig and the web app's package files keep copies of it, and Android
+    must read it rather than keep one."""
+
+    def setUp(self):
+        super().setUp()
+        write_versions(self)
+
+    def test_matching_copies_pass(self):
+        cp.check_versions()
+        self.assertEqual((cp.problems, cp.compared), ([], [2, 7]))
+
+    def test_a_bump_of_version_alone_names_every_copy_and_version_stays_right(self):
+        self.write("VERSION", "2.3.0\n")
+        cp.check_versions()
+        hint = "in VERSION:1 (release/set-version.sh writes every copy)"
+        self.assertEqual(cp.problems, [
+            f'{XCCONFIG_PATH}:2: release version: "2.2.2" here, "2.3.0" {hint}',
+            f'relay/package.json:3: release version: "2.2.2" here, "2.3.0" {hint}',
+            f'relay/package-lock.json:3: release version: "2.2.2" here, "2.3.0" {hint}',
+            f'relay/package-lock.json:9: release version: "2.2.2" here, "2.3.0" {hint}',
+            f'{XCCONFIG_PATH}:3: build number made from the release version: "20202" here, "20300" {hint}'])
+
+    def test_a_build_number_that_does_not_follow(self):
+        self.write("VERSION", "2.10.3\n")
+        self.edit(XCCONFIG_PATH, "2.2.2", "2.10.3")
+        self.edit("relay/package.json", "2.2.2", "2.10.3")
+        self.write("relay/package-lock.json", PACKAGE_LOCK.replace('"2.2.2"', '"2.10.3"'))
+        cp.check_versions()
+        self.assertEqual(cp.problems, [f'{XCCONFIG_PATH}:3: build number made from the release version: "20202" here, "21003" in VERSION:1 '
+                                       "(release/set-version.sh writes every copy)"])
+
+    def test_a_dependency_version_is_not_the_package_version(self):
+        self.write("relay/package-lock.json", PACKAGE_LOCK.replace('"16.0.0"', '"2.2.2"').replace('"2.2.2",\n      "dependencies"', '"1.0.0",\n      "dependencies"'))
+        cp.check_versions()
+        self.assertEqual(cp.problems, ['relay/package-lock.json:9: release version: "1.0.0" here, "2.2.2" in VERSION:1 '
+                                       "(release/set-version.sh writes every copy)"])
+
+    def test_an_android_version_written_in_the_build_file(self):
+        self.edit(GRADLE_PATH, "versionName = appVersionName", 'versionName = "1.0"')
+        self.edit(GRADLE_PATH, "versionCode = appVersionCode", "versionCode = 1")
+        cp.check_versions()
+        self.assertEqual(cp.problems, [f"{GRADLE_PATH}:4: the Android app's version is written here; it must come from VERSION",
+                                       f"{GRADLE_PATH}:5: the Android app's version is written here; it must come from VERSION"])
+
+    def test_what_stops_the_check(self):
+        cases = [("VERSION", "2.2.2", "2.2", "VERSION:1: VERSION is `2.2`, not MAJOR.MINOR.PATCH"),
+                 ("VERSION", "2.2.2", "2.100.0", "VERSION is `2.100.0`"),
+                 ("VERSION", "2.2.2\n", "", "VERSION: cannot read the release version"),
+                 (GRADLE_PATH, 'file("../../VERSION")', 'file("version.txt")', "where it reads VERSION"),
+                 (XCCONFIG_PATH, "MARKETING_VERSION", "VERSION", "cannot read MARKETING_VERSION"),
+                 ("relay/package.json", '  "version"', '  "private": false,\n  "version"', "relay/package.json: cannot read its version"),
+                 ("relay/package-lock.json", '    "": {', '    "root": {', 'cannot read packages[""].version')]
+        for path, old, new, message in cases:
+            with self.subTest(message=message):
+                self.setUp()
+                self.edit(path, old, new)
+                with self.assertRaises(cp.Unreadable) as raised:
+                    cp.check_versions()
+                self.assertIn(message, str(raised.exception))
+        self.setUp()
+        (self.root / XCCONFIG_PATH).unlink()
+        with self.assertRaises(cp.Unreadable) as raised:
+            cp.check_versions()
+        self.assertEqual(str(raised.exception), f"{XCCONFIG_PATH}: the file is not there")
+
+
+class SetVersion(Tree):
+    """release/set-version.sh, run as a program on the made-up tree: it writes exactly what check_versions reads."""
+
+    def setUp(self):
+        super().setUp()
+        write_versions(self)
+        script = self.root / "release/set-version.sh"
+        script.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(HERE.parent.parent / "release/set-version.sh", script)
+
+    def run_script(self, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["bash", str(self.root / "release/set-version.sh"), *args], capture_output=True, text=True,
+                              env=GIT_ENV, timeout=60)
+
+    def test_a_bump_writes_every_copy(self):
+        before = (self.root / "relay/package-lock.json").read_text(encoding="utf-8")
+        proc = self.run_script("2.3.10")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout.splitlines()[-1], "Crok 2.3.10 (build number 20310) in VERSION and every copy.")
+        self.assertEqual((self.root / "VERSION").read_text(encoding="utf-8"), "2.3.10\n")
+        self.assertIn("MARKETING_VERSION = 2.3.10\nCURRENT_PROJECT_VERSION = 20310\n", (self.root / XCCONFIG_PATH).read_text(encoding="utf-8"))
+        after = (self.root / "relay/package-lock.json").read_text(encoding="utf-8")
+        self.assertEqual(after, before.replace('"version": "2.2.2"', '"version": "2.3.10"'), "only the package's own two versions change")
+        self.assertIn('"version": "16.0.0"', after)
+        cp.check_versions()
+        self.assertEqual(cp.problems, [])
+
+    def test_without_an_argument_the_copies_follow_version(self):
+        self.write("VERSION", "v3.0.1\n")
+        self.assertNotEqual(self.run_script().returncode, 0, "a v prefix in the file is not a release number")
+        self.write("VERSION", "3.0.1\n")
+        proc = self.run_script()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("VERSION: already 3.0.1", proc.stdout)
+        self.assertIn("relay/package.json: written", proc.stdout)
+        cp.check_versions()
+        self.assertEqual(cp.problems, [])
+        again = self.run_script()
+        self.assertNotIn("written", again.stdout, "a second run changes nothing")
+
+    def test_a_tag_name_is_accepted(self):
+        self.assertEqual(self.run_script("v2.4.0").returncode, 0)
+        self.assertEqual((self.root / "VERSION").read_text(encoding="utf-8"), "2.4.0\n")
+
+    def test_nothing_is_written_when_a_number_or_a_file_is_wrong(self):
+        for args in (("2.3",), ("2.100.0",), ("next",), ("2.3.0", "2.4.0")):
+            with self.subTest(args=args):
+                proc = self.run_script(*args)
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertEqual((self.root / "VERSION").read_text(encoding="utf-8"), "2.2.2\n")
+        self.edit("relay/package.json", '  "version"', '  "private": false,\n  "version"')
+        proc = self.run_script("2.3.0")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("relay/package.json: found 0 places for the version, not one", proc.stderr)
+        self.assertEqual((self.root / "VERSION").read_text(encoding="utf-8"), "2.2.2\n", "VERSION is left as it was too")
+        self.assertIn("MARKETING_VERSION = 2.2.2", (self.root / XCCONFIG_PATH).read_text(encoding="utf-8"))
+
+
 SWIFT_SHOWCASE = 'enum DemoShowcase {\n    static let markdownShowcase = #"""\n# Showcase\nSome *text*.\n"""#\n}\n'
 
 
@@ -418,7 +588,7 @@ class Copies(Tree):
 
 class Main(Tree):
     def main(self, **checks) -> tuple[int, list[str]]:
-        names = ("check_builds", "check_languages", "check_themes", "check_tables", "check_copies")
+        names = ("check_versions", "check_builds", "check_languages", "check_themes", "check_tables", "check_copies")
         with contextlib.ExitStack() as stack:
             for name in names:
                 stack.enter_context(mock.patch.object(cp, name, checks.get(name, lambda: None)))
@@ -432,8 +602,9 @@ class Main(Tree):
             cp.same("a", [("x", 1), ("y", 1)])
         code, lines = self.main(check_tables=tables)
         self.assertEqual(code, 0)
-        self.assertEqual(lines, ["1 shared values (relay URLs, languages and their keys, session themes, limits, timers, colours, stored keys, "
-                                 "fixtures) are the same in all 2 copies on the web, the relay, the bridge, iOS and Android; 0 listed difference(s)."])
+        self.assertEqual(lines, ["1 shared values (the release version, relay URLs, languages and their keys, session themes, limits, timers, "
+                                 "colours, stored keys, fixtures) are the same in all 2 copies on the web, the relay, the bridge, iOS and Android; "
+                                 "0 listed difference(s)."])
 
     def test_a_stale_allowed_entry_fails(self):
         cp.ALLOWED.update({"emoji": ("b.kt", "✕", "why"), "used": ("c.kt", 2, "why")})
@@ -470,7 +641,8 @@ class Checkout(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.root = pathlib.Path(cls.tmp.name)
-        reads = ["relay/lib", "relay/convex", "relay/components", "relay/environments", cp.SHOWCASE, "mobile", cp.BRIDGE, cp.REMOTE]
+        reads = ["VERSION", "relay/package.json", "relay/package-lock.json", "relay/lib", "relay/convex", "relay/components",
+                 "relay/environments", cp.SHOWCASE, "mobile", cp.BRIDGE, cp.REMOTE]
         listed = subprocess.run(["git", "ls-files", "-z", "--", *reads], cwd=cp.ROOT, check=True, capture_output=True, text=True).stdout
         for path in filter(None, listed.split("\0")):
             if (cp.ROOT / path).is_file():
@@ -561,6 +733,16 @@ class Checkout(unittest.TestCase):
         what, first, second = cp.COPIES[0]
         self.change(second, "{", "{ ")
         self.assertFinding(self.new_findings(), f"{second}: {what}: ", f" in {first}")
+
+    def test_a_web_app_on_another_release(self):
+        version = (cp.ROOT / "VERSION").read_text(encoding="utf-8").strip()
+        self.change("relay/package.json", f'"version": "{version}"', '"version": "0.1.0"')
+        self.assertFinding(self.new_findings(), "relay/package.json:3: release version: ", f'"0.1.0" here, "{version}" in VERSION:1')
+
+    def test_a_release_bump_that_left_the_ios_copy_behind(self):
+        version = (cp.ROOT / "VERSION").read_text(encoding="utf-8").strip()
+        self.change("mobile/iOS/Config/Shared.xcconfig", f"MARKETING_VERSION = {version}", "MARKETING_VERSION = 1.0")
+        self.assertFinding(self.new_findings(), "mobile/iOS/Config/Shared.xcconfig:", 'release version: "1.0" here')
 
     def test_an_unreadable_build_setting_stops_that_check(self):
         self.change("mobile/iOS/Config/Debug.xcconfig", "https:/$()/", "https://")
