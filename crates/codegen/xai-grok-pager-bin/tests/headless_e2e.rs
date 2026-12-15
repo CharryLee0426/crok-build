@@ -2,7 +2,7 @@
 //! OpenAI-compatible model: the answer on stdout, the session on disk, the agent loop running real
 //! tools in a temp project, permission handling without a person to ask, model failures that must
 //! end the run (never hang it), and `crok trace` on the sessions those runs left behind.
-#![cfg(unix)]
+//! Runs on macOS, Linux and Windows (where the agent's shell is PowerShell).
 
 mod common;
 
@@ -255,7 +255,7 @@ fn terminal_command_denied_unless_always_approve() {
     let approved = sandbox.run(&["-p", "run the marker command", "--always-approve"]);
     approved.assert_success();
     assert_eq!(
-        std::fs::read_to_string(&marker).ok().as_deref(),
+        read_lf(&marker).as_deref(),
         Some("marker\n"),
         "--always-approve should have let the command run:\n{}",
         approved.describe()

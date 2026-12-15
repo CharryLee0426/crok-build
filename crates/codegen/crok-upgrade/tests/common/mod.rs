@@ -13,6 +13,14 @@ use ring::signature::KeyPair;
 use sha2::Digest;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+/// Stand-ins for a released `crok` and for the Crok Desktop installer: shell scripts on macOS and Linux, a small
+/// compiled program on Windows.
+#[path = "../../src/fake_crok.rs"]
+pub mod fake_crok;
+
+/// The standalone TUI's file name on this platform, in a release archive and installed.
+pub const EXE: &str = if cfg!(windows) { "crok.exe" } else { "crok" };
+
 // ---------------------------------------------------------------------------------------------------------------
 // HTTP
 
@@ -306,9 +314,30 @@ pub fn tarball(files: &[(&str, &[u8])]) -> Vec<u8> {
     builder.into_inner().unwrap().finish().unwrap()
 }
 
+/// A zip holding `files` (path, contents), as the Windows release carries `crok.exe`.
+pub fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    for (name, contents) in files {
+        zip.start_file(*name, options).unwrap();
+        zip.write_all(contents).unwrap();
+    }
+    zip.finish().unwrap().into_inner()
+}
+
+/// This platform's standalone release archive holding `files`: a zip on Windows, a gzipped tarball elsewhere.
+pub fn archive(files: &[(&str, &[u8])]) -> Vec<u8> {
+    if cfg!(windows) {
+        zip(files)
+    } else {
+        tarball(files)
+    }
+}
+
 /// A `crok` that answers `--version` (and anything else) with `crok <version>`.
 pub fn crok_script(version: &str) -> Vec<u8> {
-    format!("#!/bin/sh\necho \"crok {version}\"\n").into_bytes()
+    fake_crok::crok(version)
 }
 
 /// The standalone tarball this machine's crok takes from a release of `version`.
@@ -366,9 +395,9 @@ impl Feed {
         self.put(tag, crok_upgrade::MANIFEST_NAME, manifest);
     }
 
-    /// A release whose tarball for this machine holds `crok` printing `crok <version>`.
+    /// A release whose archive for this machine holds `crok` printing `crok <version>`.
     pub fn crok_release(key: &TestKey, version: &str) -> Self {
-        let archive = tarball(&[("crok", &crok_script(version))]);
+        let archive = archive(&[(EXE, &crok_script(version))]);
         Self::release(
             key,
             &format!("v{version}"),
@@ -566,13 +595,8 @@ impl World {
             .prefix("crok-upgrade-test-")
             .tempdir()
             .unwrap();
-        let target = dir.path().join("crok");
-        std::fs::write(&target, crok_script("1.0.0")).unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        let target = dir.path().join(EXE);
+        fake_crok::write_executable(&target, &crok_script("1.0.0"));
         // SAFETY: under LOCK; no other test of this binary runs.
         unsafe {
             std::env::set_var("CROK_UPGRADE_REPO_URL", github.repo_url());
@@ -618,7 +642,7 @@ impl World {
             .unwrap()
             .flatten()
             .map(|entry| entry.file_name().to_string_lossy().into_owned())
-            .filter(|name| name != "crok")
+            .filter(|name| name != EXE)
             .collect()
     }
 

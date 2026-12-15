@@ -70,6 +70,22 @@ to sign.
 may use, so pull requests and other branches never see it. Set it up, or update it, with
 [`ci-secrets.sh`](ci-secrets.sh) on the Mac that publishes releases; `--help` lists the secrets.
 
+**Linux and Windows.** From version 2.2.3 (`release_has_pc_builds` in [`lib.sh`](lib.sh)), a
+release also carries the TUI for Linux, `crok-<version>-x86_64-unknown-linux-gnu.tar.gz` and
+`crok-<version>-aarch64-unknown-linux-gnu.tar.gz` (built on Ubuntu runners by
+[`build-tui-linux.sh`](../.github/scripts/release/build-tui-linux.sh)), the TUI for Windows,
+`crok-<version>-x86_64-pc-windows-msvc.zip` with `crok.exe` at its root
+([`build-tui-windows.sh`](../.github/scripts/release/build-tui-windows.sh)), and Crok Desktop for
+Windows, `Crok-Desktop-<version>-x64-Windows-Setup.exe` and the portable
+`Crok-Desktop-<version>-x64-Windows.zip`, which bundle that same `crok.exe`
+([`build-desktop-windows.sh`](../.github/scripts/release/build-desktop-windows.sh)). They need no
+secrets: the Windows files are not code-signed, and `SHA256SUMS.txt` and its signature cover them
+like every other file, which is what `crok upgrade` checks. `assemble.sh` checks each archive's
+contents, architecture and version before anything is signed. The release notes must name these
+files too (`release/notes/check.sh` lists what it expects); the notes' `{{LINUX_GLIBC_X86_64}}`,
+`{{LINUX_GLIBC_AARCH64}}` and `{{WINDOWS_ELECTRON}}` placeholders are filled from the builds. Releases
+up to 2.2.2 stay macOS only.
+
 Android installs an APK over another only when the same key signed both, so keep `~/.crok-android`,
 which that script makes on first use, private and backed up like the other two. APKs built by
 `mobile/scripts/build-apps.sh` are signed with a Mac's debug key and must be uninstalled once

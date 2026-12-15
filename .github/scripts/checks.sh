@@ -89,6 +89,8 @@ step "mock model server tests" python3 relay/scripts/test_mock_llm.py
 
 step "desktop tutorial generator tests" python3 desktop/macOS/scripts/test_gen_tutorial.py
 step "desktop tutorial matches the terminal's pages" python3 desktop/macOS/scripts/gen-tutorial.py --check
+step "Windows desktop tutorial matches the terminal's pages" python3 desktop/windows/scripts/gen-tutorial.py --check
+step "Windows desktop strings match the macOS app's" python3 desktop/windows/scripts/extract-l10n.py --check
 
 # One thing kept in several places, compared from the sources: nothing here builds or runs the code.
 step "desktop commands check tests" python3 desktop/macOS/scripts/test_check_commands.py

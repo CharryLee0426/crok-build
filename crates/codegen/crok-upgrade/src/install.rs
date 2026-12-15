@@ -5,6 +5,12 @@
 //!
 //! No file is ever overwritten in place. macOS kills a process whose signed executable
 //! changes under it, and a rename leaves the running copy's files untouched.
+//!
+//! Windows does not let a running executable be replaced or deleted, but it can be renamed: a
+//! standalone `crok.exe` is moved aside to `crok.exe.old` and the new one moved into its place,
+//! and what was moved aside is removed by a later upgrade once nothing runs it. Crok Desktop for
+//! Windows is updated by its own installer (electron-builder's NSIS setup), run silently into the
+//! installed folder once the app has quit.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -25,8 +31,12 @@ impl StagedBinary {
         &self.file
     }
 
-    /// Renames the new binary over `target`.
+    /// Puts the new binary at `target`: renamed over it where the running copy's file may be
+    /// replaced (macOS, Linux), moved into place after the old one is moved aside on Windows.
     pub fn install(self, target: &Path) -> Result<()> {
+        if cfg!(windows) {
+            return replace_by_moving_aside(self.file, target);
+        }
         self.file
             .persist(target)
             .with_context(|| format!("replacing {}", target.display()))?;
@@ -34,15 +44,31 @@ impl StagedBinary {
     }
 }
 
-/// Extracts the `crok` executable inside the release tarball beside `target`, and checks it runs.
-pub fn stage_binary(archive: &Path, target: &Path) -> Result<StagedBinary> {
-    let dir = target
-        .parent()
-        .with_context(|| format!("{} has no parent folder", target.display()))?;
-    let file =
-        std::fs::File::open(archive).with_context(|| format!("opening {}", archive.display()))?;
+/// Whether `name` is the standalone TUI in a release archive: `crok`, or `crok.exe` in the
+/// Windows zip.
+fn is_crok_executable(name: &std::ffi::OsStr) -> bool {
+    name == "crok"
+        || name
+            .to_str()
+            .is_some_and(|name| name.eq_ignore_ascii_case("crok.exe"))
+}
+
+/// A file beside `dir`'s binary to extract into: hidden, and ending in `.exe` on Windows, which
+/// runs nothing else.
+fn staging_file(dir: &Path) -> Result<tempfile::NamedTempFile> {
+    tempfile::Builder::new()
+        .prefix(".crok-upgrade-")
+        .suffix(std::env::consts::EXE_SUFFIX)
+        .tempfile_in(dir)
+        .with_context(|| format!("writing into {}", dir.display()))
+}
+
+/// The `crok` inside a gzipped tarball, extracted into a staging file in `dir`.
+fn extract_from_tarball(
+    file: std::fs::File,
+    dir: &Path,
+) -> Result<Option<tempfile::NamedTempFile>> {
     let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(file));
-    let mut staged = None;
     for entry in tar.entries().context("reading the archive")? {
         let mut entry = entry.context("reading the archive")?;
         if !entry.header().entry_type().is_file() {
@@ -51,19 +77,67 @@ pub fn stage_binary(archive: &Path, target: &Path) -> Result<StagedBinary> {
         let is_crok = entry
             .path()
             .ok()
-            .and_then(|path| path.file_name().map(|name| name == "crok"))
+            .and_then(|path| path.file_name().map(is_crok_executable))
             .unwrap_or(false);
         if !is_crok {
             continue;
         }
-        let mut temp = tempfile::Builder::new()
-            .prefix(".crok-upgrade-")
-            .tempfile_in(dir)
-            .with_context(|| format!("writing into {}", dir.display()))?;
+        let mut temp = staging_file(dir)?;
         std::io::copy(&mut entry, &mut temp).context("extracting crok")?;
-        staged = Some(temp);
-        break;
+        return Ok(Some(temp));
     }
+    Ok(None)
+}
+
+/// The `crok.exe` inside a zip (the Windows release archive), extracted into a staging file in `dir`.
+fn extract_from_zip(file: std::fs::File, dir: &Path) -> Result<Option<tempfile::NamedTempFile>> {
+    let mut zip = zip::ZipArchive::new(file).context("reading the archive")?;
+    for index in 0..zip.len() {
+        let mut entry = zip.by_index(index).context("reading the archive")?;
+        if !entry.is_file() {
+            continue;
+        }
+        // Names that would leave the archive's folder (`..`, absolute paths) are not ours.
+        let is_crok = entry
+            .enclosed_name()
+            .and_then(|path| path.file_name().map(is_crok_executable))
+            .unwrap_or(false);
+        if !is_crok {
+            continue;
+        }
+        let mut temp = staging_file(dir)?;
+        std::io::copy(&mut entry, &mut temp).context("extracting crok")?;
+        return Ok(Some(temp));
+    }
+    Ok(None)
+}
+
+/// Whether the file at `path` starts like a zip archive (`PK\x03\x04`, or an empty one's `PK\x05\x06`).
+fn is_zip(path: &Path) -> Result<bool> {
+    use std::io::Read;
+    let mut magic = [0u8; 4];
+    let mut file =
+        std::fs::File::open(path).with_context(|| format!("opening {}", path.display()))?;
+    let read = file.read(&mut magic).context("reading the archive")?;
+    Ok(read == 4 && (magic == *b"PK\x03\x04" || magic == *b"PK\x05\x06"))
+}
+
+/// Extracts the `crok` executable inside the release archive (a tarball, or the Windows zip)
+/// beside `target`, and checks it runs.
+pub fn stage_binary(archive: &Path, target: &Path) -> Result<StagedBinary> {
+    let dir = target
+        .parent()
+        .with_context(|| format!("{} has no parent folder", target.display()))?;
+    // What an earlier install moved aside on Windows goes once nothing runs it any more.
+    sweep_replaced_binaries(target);
+    let zip = is_zip(archive)?;
+    let file =
+        std::fs::File::open(archive).with_context(|| format!("opening {}", archive.display()))?;
+    let staged = if zip {
+        extract_from_zip(file, dir)?
+    } else {
+        extract_from_tarball(file, dir)?
+    };
     let staged = staged
         .context("the archive holds no crok executable")?
         .into_temp_path();
@@ -85,6 +159,98 @@ pub fn stage_binary(archive: &Path, target: &Path) -> Result<StagedBinary> {
         );
     }
     Ok(StagedBinary { file: staged })
+}
+
+/// Windows keeps a running executable's file open without letting it be replaced or deleted, but
+/// lets it be renamed. So the installed binary is moved aside to `<name>.old` (or, when an earlier
+/// one is still running from there, a unique `<name>.old.<pid>-<n>.old`) and the new one moved into
+/// its place. The old file is removed at once when nothing runs it, and otherwise by
+/// [`sweep_replaced_binaries`] at a later upgrade. On failure `target` is as it was.
+///
+/// Used on Windows only; it works the same everywhere, so it is tested everywhere.
+fn replace_by_moving_aside(new: tempfile::TempPath, target: &Path) -> Result<()> {
+    sweep_replaced_binaries(target);
+    let had_target = std::fs::symlink_metadata(target).is_ok();
+    let aside = if had_target {
+        Some(move_aside(target)?)
+    } else {
+        None
+    };
+    if let Err(error) = new.persist(target) {
+        if let Some(aside) = &aside {
+            let _ = std::fs::rename(aside, target);
+        }
+        return Err(error.error).with_context(|| format!("replacing {}", target.display()));
+    }
+    if let Some(aside) = aside {
+        // Fails while the old binary still runs (this very upgrade, on Windows); swept later.
+        let _ = std::fs::remove_file(aside);
+    }
+    Ok(())
+}
+
+/// Renames `target` to a free `<name>.old` sibling and returns where it went.
+fn move_aside(target: &Path) -> Result<PathBuf> {
+    let old = replaced_name(target)?;
+    let mut aside = old.clone();
+    let mut attempt = 0;
+    loop {
+        // An `.old` that survived the sweep is still running; a fresh name never collides with it.
+        if std::fs::symlink_metadata(&aside).is_err() {
+            match std::fs::rename(target, &aside) {
+                Ok(()) => return Ok(aside),
+                Err(error) if attempt >= 3 => {
+                    return Err(error).with_context(|| {
+                        format!(
+                            "moving {} aside; close every running crok and try again",
+                            target.display()
+                        )
+                    });
+                }
+                Err(_) => {}
+            }
+        }
+        attempt += 1;
+        let mut name = old.as_os_str().to_owned();
+        name.push(format!(".{}-{attempt}.old", std::process::id()));
+        aside = PathBuf::from(name);
+        if attempt > 16 {
+            bail!("no free name to move {} aside", target.display());
+        }
+    }
+}
+
+/// `<target>.old`, the name a replaced binary is moved aside to.
+fn replaced_name(target: &Path) -> Result<PathBuf> {
+    let name = target
+        .file_name()
+        .with_context(|| format!("{} has no name", target.display()))?;
+    let mut old = name.to_owned();
+    old.push(".old");
+    Ok(target.with_file_name(old))
+}
+
+/// Removes the binaries earlier upgrades moved aside beside `target` (`<name>.old` and
+/// `<name>.old.<pid>-<n>.old`). One that is still running stays until a later sweep. Best effort.
+pub fn sweep_replaced_binaries(target: &Path) {
+    let (Ok(old), Some(dir)) = (replaced_name(target), target.parent()) else {
+        return;
+    };
+    let _ = std::fs::remove_file(&old);
+    let Some(old_name) = old.file_name().and_then(|name| name.to_str()) else {
+        return;
+    };
+    let prefix = format!("{old_name}.");
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.filter_map(|entry| entry.ok()) {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if name.starts_with(&prefix) && name.ends_with(".old") {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// How the hidden staging folder beside the installed bundle is named.
@@ -225,6 +391,9 @@ pub fn is_test_build(bundle: &Path) -> bool {
 }
 
 pub(crate) fn plist_value(bundle: &Path, key: &str) -> Option<String> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
     let output = Command::new("/usr/libexec/PlistBuddy")
         .arg("-c")
         .arg(format!("Print :{key}"))
@@ -237,8 +406,22 @@ pub(crate) fn plist_value(bundle: &Path, key: &str) -> Option<String> {
     Some(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
-/// Processes running an executable from inside `bundle`, other than this one.
+/// Processes running an executable from inside `bundle`, other than this one. On Windows,
+/// `bundle` is the install folder, and every program under it counts (the app's own processes and
+/// the TUIs it started), since the installer can replace none of their files while they run.
 pub fn running_pids(bundle: &Path) -> Vec<u32> {
+    #[cfg(windows)]
+    {
+        windows_processes::running_under(bundle)
+    }
+    #[cfg(not(windows))]
+    {
+        running_pids_from_ps(bundle)
+    }
+}
+
+#[cfg(not(windows))]
+fn running_pids_from_ps(bundle: &Path) -> Vec<u32> {
     let Ok(output) = Command::new("/bin/ps")
         .args(["-axo", "pid=,comm="])
         .output()
@@ -260,11 +443,17 @@ pub fn running_pids(bundle: &Path) -> Vec<u32> {
 /// Waits until `pid` has exited, for at most `timeout` when one is given. A SIGTERM (Crok
 /// Desktop cancelling the install) ends the wait with an error, so the staged copy is dropped
 /// and removed on the way out. Once the wait is over, SIGTERM no longer stops this process, so
-/// a swap that has begun is not cut in half.
+/// a swap that has begun is not cut in half. On Windows, Ctrl-C and Ctrl-Break (what a console
+/// parent can send) cancel the same way.
 pub async fn wait_for_exit(pid: u32, timeout: Option<Duration>) -> Result<()> {
     #[cfg(unix)]
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
         .context("listening for SIGTERM")?;
+    #[cfg(windows)]
+    let mut interrupt = tokio::signal::windows::ctrl_c().context("listening for Ctrl-C")?;
+    #[cfg(windows)]
+    let mut ctrl_break =
+        tokio::signal::windows::ctrl_break().context("listening for Ctrl-Break")?;
     let started = Instant::now();
     while process_exists(pid) {
         if let Some(timeout) = timeout
@@ -280,7 +469,13 @@ pub async fn wait_for_exit(pid: u32, timeout: Option<Duration>) -> Result<()> {
             _ = terminate.recv() => bail!("the install was cancelled"),
             _ = tokio::time::sleep(Duration::from_millis(200)) => {}
         }
-        #[cfg(not(unix))]
+        #[cfg(windows)]
+        tokio::select! {
+            _ = interrupt.recv() => bail!("the install was cancelled"),
+            _ = ctrl_break.recv() => bail!("the install was cancelled"),
+            _ = tokio::time::sleep(Duration::from_millis(200)) => {}
+        }
+        #[cfg(not(any(unix, windows)))]
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
     Ok(())
@@ -364,9 +559,110 @@ fn process_exists(pid: u32) -> bool {
     result == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn process_exists(pid: u32) -> bool {
+    windows_processes::exists(pid)
+}
+
+#[cfg(not(any(unix, windows)))]
 fn process_exists(_pid: u32) -> bool {
     false
+}
+
+/// Processes on Windows: whether one is still running, and which run a program from a folder.
+#[cfg(windows)]
+mod windows_processes {
+    use std::path::Path;
+
+    use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_TIMEOUT};
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
+    };
+    use windows::Win32::System::Threading::{
+        OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+        QueryFullProcessImageNameW, WaitForSingleObject,
+    };
+
+    /// Closes the handle when dropped.
+    struct Owned(HANDLE);
+
+    impl Drop for Owned {
+        fn drop(&mut self) {
+            // SAFETY: the handle was opened by this module and is closed once.
+            let _ = unsafe { CloseHandle(self.0) };
+        }
+    }
+
+    pub fn exists(pid: u32) -> bool {
+        // SAFETY: OpenProcess returns Err when there is no such process (or no right to see it);
+        // SYNCHRONIZE is the least right WaitForSingleObject needs.
+        let Ok(handle) = (unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid) }) else {
+            return false;
+        };
+        let handle = Owned(handle);
+        // SAFETY: a valid handle; a zero timeout polls without blocking.
+        unsafe { WaitForSingleObject(handle.0, 0) == WAIT_TIMEOUT }
+    }
+
+    /// The full path of the program `pid` runs, when this process may read it.
+    fn image_path(pid: u32) -> Option<std::path::PathBuf> {
+        // SAFETY: as in `exists`; the limited right is enough to read the image name.
+        let handle =
+            Owned(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?);
+        let mut buffer = vec![0u16; 32 * 1024];
+        let mut length = buffer.len() as u32;
+        // SAFETY: `buffer` holds `length` UTF-16 units and outlives the call.
+        unsafe {
+            QueryFullProcessImageNameW(
+                handle.0,
+                PROCESS_NAME_WIN32,
+                windows::core::PWSTR(buffer.as_mut_ptr()),
+                &mut length,
+            )
+        }
+        .ok()?;
+        use std::os::windows::ffi::OsStringExt;
+        Some(std::ffi::OsString::from_wide(buffer.get(..length as usize)?).into())
+    }
+
+    /// Every process other than this one whose program is inside `dir`.
+    pub fn running_under(dir: &Path) -> Vec<u32> {
+        let me = std::process::id();
+        // SAFETY: a snapshot of the process list, closed when `snapshot` drops.
+        let Ok(snapshot) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
+            return Vec::new();
+        };
+        let snapshot = Owned(snapshot);
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut pids = Vec::new();
+        // SAFETY: `entry` is a PROCESSENTRY32W with its size set, as the API requires.
+        let mut more = unsafe { Process32FirstW(snapshot.0, &mut entry) }.is_ok();
+        while more {
+            pids.push(entry.th32ProcessID);
+            // SAFETY: as above.
+            more = unsafe { Process32NextW(snapshot.0, &mut entry) }.is_ok();
+        }
+        pids.into_iter()
+            .filter(|pid| *pid != me && *pid != 0)
+            .filter(|pid| image_path(*pid).is_some_and(|path| super::is_inside(&path, dir)))
+            .collect()
+    }
+}
+
+/// Whether `path` is inside `dir`, comparing components without case as Windows does.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn is_inside(path: &Path, dir: &Path) -> bool {
+    let fold = |path: &Path| -> Vec<String> {
+        path.components()
+            .map(|part| part.as_os_str().to_string_lossy().to_lowercase())
+            .collect()
+    };
+    let (path, dir) = (fold(path), fold(dir));
+    path.len() > dir.len() && path.starts_with(&dir)
 }
 
 /// How the new version was put in place.
@@ -463,14 +759,154 @@ fn register(bundle: &Path) {
     }
 }
 
-/// Opens the app, as a fresh process.
+/// Opens the app, as a fresh process: `open` on macOS; on Windows `Crok Desktop.exe` in the
+/// install folder, detached from this process.
 pub fn relaunch(bundle: &Path) -> Result<()> {
+    if cfg!(windows) {
+        return launch_detached(&bundle.join(crate::assets::WINDOWS_APP_EXECUTABLE), bundle);
+    }
     let status = Command::new("/usr/bin/open")
         .arg(bundle)
         .status()
         .context("running open")?;
     if !status.success() {
         bail!("opening {} failed", bundle.display());
+    }
+    Ok(())
+}
+
+/// Starts `program` in `cwd` with no console and outside this process's job, so it outlives the
+/// upgrade. The variables Crok Desktop sets to run its bundled Electron as Node are not passed on.
+#[cfg(windows)]
+fn launch_detached(program: &Path, cwd: &Path) -> Result<()> {
+    use std::os::windows::process::CommandExt;
+    const DETACHED_PROCESS: u32 = 0x0000_0008;
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+    const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+    let spawn = |flags: u32| {
+        let mut command = Command::new(program);
+        command
+            .current_dir(cwd)
+            .env_remove("ELECTRON_RUN_AS_NODE")
+            .env_remove("ELECTRON_NO_ATTACH_CONSOLE")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .creation_flags(flags);
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "the relaunched app is meant to outlive this process"
+        )]
+        command.spawn().map(drop)
+    };
+    match spawn(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB) {
+        Ok(()) => Ok(()),
+        // The job this process runs in does not allow breaking away (ERROR_ACCESS_DENIED).
+        Err(error) if error.raw_os_error() == Some(5) => {
+            spawn(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)
+                .with_context(|| format!("starting {}", program.display()))
+        }
+        Err(error) => Err(error).with_context(|| format!("starting {}", program.display())),
+    }
+}
+
+#[cfg(not(windows))]
+fn launch_detached(program: &Path, _cwd: &Path) -> Result<()> {
+    bail!("{} can only be started on Windows", program.display())
+}
+
+/// The flags electron-builder's NSIS installer takes for a silent update into `dir`. NSIS reads
+/// `/D=` only as the last argument and unquoted, to the end of the command line, so it is kept
+/// apart from the rest and passed as it is.
+pub const WINDOWS_INSTALLER_FLAGS: [&str; 2] = ["/S", "--updated"];
+
+/// `/D=<dir>`, the install folder argument of an NSIS installer.
+pub fn windows_installer_folder_arg(dir: &Path) -> String {
+    format!("/D={}", dir.display())
+}
+
+/// The command line the installer runs with: `"<setup.exe>" /S --updated /D=<dir>`, as Windows
+/// builds it (the program quoted, `/D=` last and unquoted even with spaces in it).
+pub fn windows_installer_command_line(installer: &Path, dir: &Path) -> String {
+    let mut line = format!("\"{}\"", installer.display());
+    for flag in WINDOWS_INSTALLER_FLAGS {
+        line.push(' ');
+        line.push_str(flag);
+    }
+    line.push(' ');
+    line.push_str(&windows_installer_folder_arg(dir));
+    line
+}
+
+/// The TUI Crok Desktop for Windows carries, inside its install folder.
+pub fn windows_app_harness(dir: &Path) -> PathBuf {
+    dir.join("resources").join("crok").join("crok.exe")
+}
+
+/// Runs the Crok Desktop installer silently into `dir` and waits for it. The TUI inside `dir` may
+/// be what runs this upgrade, and a running program cannot be overwritten, so it is moved aside
+/// first (and put back if the install fails); what is left of it is removed by a later upgrade.
+pub fn run_windows_installer(installer: &Path, dir: &Path) -> Result<()> {
+    let harness = windows_app_harness(dir);
+    sweep_replaced_binaries(&harness);
+    let aside = if harness.is_file() {
+        Some(move_aside(&harness)?)
+    } else {
+        None
+    };
+    let result = run_installer_process(installer, dir).and_then(|()| {
+        let app = dir.join(crate::assets::WINDOWS_APP_EXECUTABLE);
+        if !app.is_file() {
+            bail!(
+                "the installer left no {} in {}",
+                app.display(),
+                dir.display()
+            );
+        }
+        Ok(())
+    });
+    match (&result, aside) {
+        (Ok(()), Some(aside)) => {
+            // Fails while the old TUI still runs (this upgrade); swept by a later one.
+            let _ = std::fs::remove_file(aside);
+        }
+        (Err(_), Some(aside)) if std::fs::symlink_metadata(&harness).is_err() => {
+            let _ = std::fs::rename(aside, &harness);
+        }
+        _ => {}
+    }
+    result
+}
+
+/// Runs `installer` with [`WINDOWS_INSTALLER_FLAGS`] and the install folder, and waits for it.
+fn run_installer_process(installer: &Path, dir: &Path) -> Result<()> {
+    // Windows runs any program file; elsewhere (the tests' stand-in installer) it must be executable.
+    #[cfg(unix)]
+    if installer.is_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(installer, std::fs::Permissions::from_mode(0o755));
+    }
+    let mut command = Command::new(installer);
+    command
+        .args(WINDOWS_INSTALLER_FLAGS)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.raw_arg(windows_installer_folder_arg(dir));
+    }
+    #[cfg(not(windows))]
+    command.arg(windows_installer_folder_arg(dir));
+    let status = command
+        .status()
+        .with_context(|| format!("running {}", installer.display()))?;
+    if !status.success() {
+        bail!(
+            "the Crok Desktop installer for {} failed ({status})",
+            dir.display()
+        );
     }
     Ok(())
 }
@@ -489,18 +925,39 @@ pub fn clear_quarantine(path: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fake_crok::{self, Behaviour};
+
+    /// `name` as an executable is named here (`crok.exe` on Windows).
+    fn exe(name: &str) -> String {
+        format!("{name}{}", std::env::consts::EXE_SUFFIX)
+    }
+
+    /// What `<path> --version` prints.
+    fn version_of(path: &Path) -> String {
+        let output = Command::new(path)
+            .arg("--version")
+            .output()
+            .unwrap_or_else(|error| panic!("running {}: {error}", path.display()));
+        assert!(output.status.success(), "{} failed", path.display());
+        String::from_utf8_lossy(&output.stdout).trim().to_string()
+    }
+
+    /// Sets a file's or folder's modification time (Windows opens a folder only with backup semantics).
+    fn set_modified(path: &Path, time: std::time::SystemTime) {
+        filetime::set_file_mtime(path, filetime::FileTime::from_system_time(time)).unwrap();
+    }
 
     #[test]
     fn binary_install_extracts_crok_and_replaces_the_target() {
         let dir = tempfile::tempdir().unwrap();
-        let target = dir.path().join("crok");
+        let target = dir.path().join(exe("crok"));
         std::fs::write(&target, b"old").unwrap();
         let archive = dir.path().join("crok.tar.gz");
         {
             let file = std::fs::File::create(&archive).unwrap();
             let encoder = flate2::write::GzEncoder::new(file, flate2::Compression::fast());
             let mut builder = tar::Builder::new(encoder);
-            let script = b"#!/bin/sh\necho crok 9.9.9\n";
+            let script = fake_crok::crok("9.9.9");
             let mut header = tar::Header::new_gnu();
             header.set_size(script.len() as u64);
             header.set_mode(0o755);
@@ -514,7 +971,7 @@ mod tests {
             .unwrap()
             .install(&target)
             .unwrap();
-        assert!(std::fs::read_to_string(&target).unwrap().contains("9.9.9"));
+        assert_eq!(version_of(&target), "crok 9.9.9");
         assert!(
             std::fs::read_dir(dir.path())
                 .unwrap()
@@ -569,6 +1026,7 @@ mod tests {
         (bundle, staged)
     }
 
+    #[cfg(unix)]
     #[test]
     fn an_update_goes_into_the_installed_bundle_and_leaves_no_old_copy() {
         use std::os::unix::fs::MetadataExt;
@@ -648,11 +1106,18 @@ mod tests {
 
     #[tokio::test]
     async fn the_wait_ends_when_the_process_quits() {
+        let dir = tempfile::tempdir().unwrap();
+        let sleeper = dir.path().join(exe("sleeper"));
+        fake_crok::write_executable(
+            &sleeper,
+            &Behaviour {
+                sleep_ms: 1000,
+                ..Behaviour::default()
+            }
+            .bytes(),
+        );
         #[allow(clippy::disallowed_methods)] // a one-second sleep, reaped below
-        let mut child = std::process::Command::new("/bin/sleep")
-            .arg("1")
-            .spawn()
-            .unwrap();
+        let mut child = std::process::Command::new(&sleeper).spawn().unwrap();
         let pid = child.id();
         let reaper = std::thread::spawn(move || child.wait());
         let started = Instant::now();
@@ -693,10 +1158,7 @@ mod tests {
         }
         let two_days_ago = std::time::SystemTime::now() - Duration::from_secs(2 * 24 * 60 * 60);
         for path in [&old, &other, &replaced, &kept_copy] {
-            std::fs::File::open(path)
-                .unwrap()
-                .set_modified(two_days_ago)
-                .unwrap();
+            set_modified(path, two_days_ago);
         }
         sweep_stale_staging(dir.path());
         assert!(!old.exists());
@@ -757,12 +1219,12 @@ mod tests {
                 ),
                 (
                     "crok-9.9.9-x86_64-unknown-linux-gnu/crok",
-                    b"#!/bin/sh\necho crok 9.9.9\n",
+                    &fake_crok::crok("9.9.9"),
                     0o644,
                 ),
             ],
         );
-        let target = dir.path().join("crok-installed");
+        let target = dir.path().join(exe("crok-installed"));
         std::fs::write(&target, b"old").unwrap();
         let staged = stage_binary(&archive, &target).unwrap();
         // Staged beside the target, so the install is a rename on one volume, and executable whatever the
@@ -783,7 +1245,7 @@ mod tests {
             "nothing replaced yet"
         );
         staged.install(&target).unwrap();
-        assert!(std::fs::read_to_string(&target).unwrap().contains("9.9.9"));
+        assert_eq!(version_of(&target), "crok 9.9.9");
         assert!(staging_left_in(dir.path()).is_empty());
     }
 
@@ -798,11 +1260,11 @@ mod tests {
             &[],
             &[(
                 "crok",
-                b"#!/bin/sh\necho exec format error >&2\nexit 3\n",
+                &Behaviour::failing("exec format error", 3).bytes(),
                 0o755,
             )],
         );
-        let target = dir.path().join("crok");
+        let target = dir.path().join(exe("crok"));
         std::fs::write(&target, b"old").unwrap();
         let error = stage_binary(&archive, &target).err().expect("refused");
         let text = format!("{error:#}");
@@ -817,9 +1279,14 @@ mod tests {
     fn the_probe_asks_for_the_version_with_the_updater_off() {
         let dir = tempfile::tempdir().unwrap();
         let archive = dir.path().join("strict.tar.gz");
-        let script = b"#!/bin/sh\n[ \"$1\" = --version ] && [ \"$CROK_DISABLE_AUTOUPDATER\" = 1 ] || exit 9\necho crok 9.9.9\n";
-        tarball(&archive, &[], &[("crok", script, 0o755)]);
-        let target = dir.path().join("crok");
+        let script = Behaviour {
+            require_arg: Some("--version".into()),
+            require_env: Some(("CROK_DISABLE_AUTOUPDATER".into(), "1".into())),
+            ..Behaviour::version("9.9.9")
+        }
+        .bytes();
+        tarball(&archive, &[], &[("crok", &script, 0o755)]);
+        let target = dir.path().join(exe("crok"));
         std::fs::write(&target, b"old").unwrap();
         stage_binary(&archive, &target).unwrap();
     }
@@ -828,8 +1295,8 @@ mod tests {
     fn a_staged_binary_that_is_not_installed_is_removed() {
         let dir = tempfile::tempdir().unwrap();
         let archive = dir.path().join("release.tar.gz");
-        tarball(&archive, &[], &[("crok", b"#!/bin/sh\nexit 0\n", 0o755)]);
-        let target = dir.path().join("crok");
+        tarball(&archive, &[], &[("crok", &fake_crok::crok("9.9.9"), 0o755)]);
+        let target = dir.path().join(exe("crok"));
         let staged = stage_binary(&archive, &target).unwrap();
         let path = staged.path().to_path_buf();
         assert!(path.exists());
@@ -942,5 +1409,338 @@ mod tests {
         assert!(error.to_string().contains("has no version"), "{error}");
         assert!(running_pids(&bundle).is_empty());
         clear_quarantine(&bundle);
+    }
+
+    /// A zip at `path` holding `files` (name, contents).
+    fn zip_file(path: &Path, files: &[(&str, &[u8])]) {
+        use std::io::Write;
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        for (name, contents) in files {
+            zip.start_file(*name, options).unwrap();
+            zip.write_all(contents).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+
+    /// The Windows release zip holds `crok.exe` at its root; it is found, extracted beside the target, run once
+    /// and put in place, whatever the file is called inside (any case).
+    #[test]
+    fn the_windows_zip_is_extracted_and_installed() {
+        for name in ["crok.exe", "CROK.EXE", "crok-1.2.3/crok.exe", "crok"] {
+            let dir = tempfile::tempdir().unwrap();
+            let archive = dir.path().join("crok-9.9.9-x86_64-pc-windows-msvc.zip");
+            zip_file(
+                &archive,
+                &[("README.md", b"read me"), (name, &fake_crok::crok("9.9.9"))],
+            );
+            assert!(is_zip(&archive).unwrap());
+            let target = dir.path().join(exe("crok"));
+            std::fs::write(&target, b"old").unwrap();
+            let staged = stage_binary(&archive, &target).unwrap();
+            assert_eq!(staged.path().parent(), target.parent(), "{name}");
+            let staged_name = staged
+                .path()
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            assert!(staged_name.starts_with(".crok-upgrade-"), "{staged_name}");
+            assert!(
+                staged_name.ends_with(std::env::consts::EXE_SUFFIX),
+                "{staged_name}"
+            );
+            staged.install(&target).unwrap();
+            assert_eq!(version_of(&target), "crok 9.9.9", "{name}");
+            assert!(staging_left_in(dir.path()).is_empty(), "{name}");
+        }
+    }
+
+    /// A zip without crok, with only a folder of that name, or whose crok would land outside the folder, installs
+    /// nothing; a damaged zip is an error.
+    #[test]
+    fn a_zip_without_a_usable_crok_installs_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join(exe("crok"));
+        std::fs::write(&target, b"old").unwrap();
+        for files in [
+            &[("README.md", &b"no binary"[..])][..],
+            &[("crok.exe/", &b""[..])][..],
+            &[("../crok.exe", &b"escapes"[..])][..],
+        ] {
+            let archive = dir.path().join("release.zip");
+            zip_file(&archive, files);
+            let error = stage_binary(&archive, &target).err().expect("refused");
+            assert!(
+                error.to_string().contains("holds no crok executable"),
+                "{files:?}: {error:#}"
+            );
+            assert_eq!(std::fs::read(&target).unwrap(), b"old");
+        }
+        let broken = dir.path().join("broken.zip");
+        std::fs::write(&broken, b"PK\x03\x04 and then nothing a zip needs").unwrap();
+        let error = stage_binary(&broken, &target).err().expect("damaged");
+        assert!(
+            format!("{error:#}").contains("reading the archive"),
+            "{error:#}"
+        );
+        assert!(staging_left_in(dir.path()).is_empty());
+        assert!(!is_zip(&dir.path().join(exe("crok"))).unwrap());
+    }
+
+    /// What Windows does with a running crok.exe: it is moved aside to `crok.exe.old`, the new one takes its name,
+    /// and the old one goes when nothing runs it. Here nothing does, so nothing is left.
+    #[test]
+    fn moving_aside_replaces_the_target_and_removes_the_old_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("crok.exe");
+        std::fs::write(&target, b"old").unwrap();
+        let new = dir.path().join(".crok-upgrade-new.exe");
+        std::fs::write(&new, b"new").unwrap();
+        replace_by_moving_aside(tempfile::TempPath::try_from_path(&new).unwrap(), &target).unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"new");
+        let left: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(left, ["crok.exe"]);
+
+        // A first install, with nothing at the target yet.
+        let fresh = dir.path().join("fresh.exe");
+        let new = dir.path().join(".crok-upgrade-fresh.exe");
+        std::fs::write(&new, b"first").unwrap();
+        replace_by_moving_aside(tempfile::TempPath::try_from_path(&new).unwrap(), &fresh).unwrap();
+        assert_eq!(std::fs::read(&fresh).unwrap(), b"first");
+    }
+
+    /// An `.old` left by an earlier upgrade that cannot be removed (on Windows: its crok still runs; here: a
+    /// folder, which `remove_file` cannot remove) is not reused: the target goes to a fresh `.old` name instead.
+    #[test]
+    fn a_stuck_old_copy_is_not_reused() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("crok.exe");
+        std::fs::write(&target, b"old").unwrap();
+        let stuck = dir.path().join("crok.exe.old");
+        std::fs::create_dir(&stuck).unwrap();
+        std::fs::write(stuck.join("still running"), b"").unwrap();
+        let aside = move_aside(&target).unwrap();
+        let name = aside.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(
+            name.starts_with(&format!("crok.exe.old.{}-", std::process::id()))
+                && name.ends_with(".old"),
+            "{name}"
+        );
+        assert_eq!(std::fs::read(&aside).unwrap(), b"old");
+        assert!(!target.exists());
+        assert!(stuck.is_dir());
+        // The sweep removes the copy it can and leaves the stuck one.
+        sweep_replaced_binaries(&target);
+        assert!(!aside.exists());
+        assert!(stuck.is_dir());
+    }
+
+    /// When the new binary cannot be put in place, the old one is moved back.
+    #[test]
+    fn a_failed_replacement_puts_the_old_binary_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("crok.exe");
+        std::fs::write(&target, b"old").unwrap();
+        // The staged file is gone before it is moved into place.
+        let new = dir.path().join(".crok-upgrade-missing.exe");
+        let error =
+            replace_by_moving_aside(tempfile::TempPath::try_from_path(&new).unwrap(), &target)
+                .expect_err("nothing to install");
+        assert!(error.to_string().contains("replacing"), "{error:#}");
+        assert_eq!(std::fs::read(&target).unwrap(), b"old");
+        assert!(!dir.path().join("crok.exe.old").exists());
+    }
+
+    /// Only this binary's `.old` copies are swept: not the binary, not other programs' copies, not look-alikes.
+    #[test]
+    fn the_sweep_removes_only_this_binarys_old_copies() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("crok.exe");
+        let names = [
+            "crok.exe",
+            "crok.exe.old",
+            "crok.exe.old.4242-1.old",
+            "crok.exe.older",
+            "crok.exe.old.backup",
+            "grok.exe.old",
+            "notes.txt",
+        ];
+        for name in names {
+            std::fs::write(dir.path().join(name), name).unwrap();
+        }
+        sweep_replaced_binaries(&target);
+        let mut left: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(
+            left,
+            [
+                "crok.exe",
+                "crok.exe.old.backup",
+                "crok.exe.older",
+                "grok.exe.old",
+                "notes.txt"
+            ]
+        );
+        // Nothing to sweep, or no folder at all: nothing happens.
+        sweep_replaced_binaries(&dir.path().join("missing").join("crok.exe"));
+        sweep_replaced_binaries(Path::new("/"));
+    }
+
+    /// NSIS takes `/D=` last and unquoted, spaces and all; the installer itself is quoted.
+    #[test]
+    fn the_installer_command_line_ends_with_the_unquoted_folder() {
+        let installer =
+            Path::new("C:/Users/me/.crok/updates/v1.6.0/Crok-Desktop-1.6.0-x64-Windows-Setup.exe");
+        let dir = Path::new("C:/Users/me/AppData/Local/Programs/Crok Desktop");
+        assert_eq!(
+            windows_installer_command_line(installer, dir),
+            "\"C:/Users/me/.crok/updates/v1.6.0/Crok-Desktop-1.6.0-x64-Windows-Setup.exe\" /S --updated /D=C:/Users/me/AppData/Local/Programs/Crok Desktop"
+        );
+        assert_eq!(WINDOWS_INSTALLER_FLAGS, ["/S", "--updated"]);
+        assert_eq!(
+            windows_installer_folder_arg(dir),
+            "/D=C:/Users/me/AppData/Local/Programs/Crok Desktop"
+        );
+        assert_eq!(
+            windows_app_harness(dir),
+            dir.join("resources").join("crok").join("crok.exe")
+        );
+    }
+
+    /// An installed Crok Desktop for Windows: the app and its TUI, in a folder with a space in its name.
+    fn windows_install(dir: &Path) -> PathBuf {
+        let folder = dir.join("Crok Desktop");
+        std::fs::create_dir_all(folder.join("resources").join("crok")).unwrap();
+        std::fs::write(
+            folder.join(crate::assets::WINDOWS_APP_EXECUTABLE),
+            b"old app",
+        )
+        .unwrap();
+        std::fs::write(windows_app_harness(&folder), b"old crok").unwrap();
+        folder
+    }
+
+    /// The installer runs with `/S --updated /D=<folder>` and puts the new app and TUI in place; the TUI it
+    /// replaces (which may be this very upgrade) was moved aside first and is gone afterwards.
+    #[test]
+    fn the_installer_runs_silently_into_the_installed_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = windows_install(dir.path());
+        // An earlier upgrade's leftover is swept.
+        std::fs::write(folder.join("resources/crok/crok.exe.old"), b"older").unwrap();
+        let record = dir.path().join("args.txt");
+        let installer = dir.path().join(exe("Crok-Desktop-9.9.9-x64-Windows-Setup"));
+        fake_crok::write_executable(
+            &installer,
+            &Behaviour {
+                record: Some(record.to_string_lossy().into_owned()),
+                install: true,
+                ..Behaviour::default()
+            }
+            .bytes(),
+        );
+        run_windows_installer(&installer, &folder).unwrap();
+        let args = std::fs::read_to_string(&record).unwrap();
+        assert_eq!(
+            args.lines().collect::<Vec<_>>().join(" "),
+            format!("/S --updated /D={}", folder.display())
+        );
+        assert_eq!(
+            std::fs::read(folder.join(crate::assets::WINDOWS_APP_EXECUTABLE)).unwrap(),
+            b"new app"
+        );
+        assert_eq!(
+            std::fs::read(windows_app_harness(&folder)).unwrap(),
+            b"new crok"
+        );
+        let crok_folder: Vec<_> = std::fs::read_dir(folder.join("resources/crok"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(crok_folder, ["crok.exe"]);
+    }
+
+    /// A failing installer is an error, and the TUI it would have replaced is back in place.
+    #[test]
+    fn a_failing_installer_leaves_the_tui_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = windows_install(dir.path());
+        let installer = dir.path().join(exe("setup"));
+        fake_crok::write_executable(&installer, &Behaviour::failing("disk full", 2).bytes());
+        let error = run_windows_installer(&installer, &folder).unwrap_err();
+        assert!(error.to_string().contains("installer"), "{error:#}");
+        assert_eq!(
+            std::fs::read(windows_app_harness(&folder)).unwrap(),
+            b"old crok"
+        );
+        assert!(!folder.join("resources/crok/crok.exe.old").exists());
+
+        // An installer that is not there at all.
+        let error = run_windows_installer(&dir.path().join("missing.exe"), &folder).unwrap_err();
+        assert!(format!("{error:#}").contains("running"), "{error:#}");
+        assert_eq!(
+            std::fs::read(windows_app_harness(&folder)).unwrap(),
+            b"old crok"
+        );
+
+        // An installer that succeeds but leaves no app behind is a failure too.
+        let empty = dir.path().join(exe("empty-setup"));
+        fake_crok::write_executable(&empty, &Behaviour::default().bytes());
+        std::fs::remove_file(folder.join(crate::assets::WINDOWS_APP_EXECUTABLE)).unwrap();
+        let error = run_windows_installer(&empty, &folder).unwrap_err();
+        assert!(error.to_string().contains("left no"), "{error:#}");
+        assert_eq!(
+            std::fs::read(windows_app_harness(&folder)).unwrap(),
+            b"old crok"
+        );
+    }
+
+    /// Paths inside a folder, compared without case the way Windows names files.
+    #[test]
+    fn insideness_ignores_case_and_needs_a_real_child() {
+        let dir = Path::new("/Users/me/AppData/Local/Programs/Crok Desktop");
+        assert!(is_inside(
+            Path::new("/Users/me/AppData/Local/Programs/Crok Desktop/Crok Desktop.exe"),
+            dir
+        ));
+        assert!(is_inside(
+            Path::new("/users/ME/appdata/local/programs/crok desktop/resources/crok/crok.exe"),
+            dir
+        ));
+        assert!(!is_inside(dir, dir));
+        assert!(!is_inside(
+            Path::new("/Users/me/AppData/Local/Programs/Crok Desktop Beta/Crok Desktop.exe"),
+            dir
+        ));
+        assert!(!is_inside(Path::new("/Users/me/crok.exe"), dir));
+    }
+
+    /// Without a Windows desktop to start, relaunching there is an error, not a silent success.
+    #[cfg(not(windows))]
+    #[test]
+    fn launching_detached_is_for_windows() {
+        let error =
+            launch_detached(Path::new("/nowhere/Crok Desktop.exe"), Path::new("/")).unwrap_err();
+        assert!(
+            error.to_string().contains("only be started on Windows"),
+            "{error}"
+        );
+    }
+
+    /// The processes running from a folder: none from an empty one, and this process is never one of them.
+    #[test]
+    fn nothing_runs_from_an_empty_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(running_pids(dir.path()).is_empty());
+        let own_folder = std::env::current_exe().unwrap();
+        assert!(!running_pids(own_folder.parent().unwrap()).contains(&std::process::id()));
     }
 }

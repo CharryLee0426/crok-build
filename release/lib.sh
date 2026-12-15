@@ -19,20 +19,47 @@ if ! declare -F fail >/dev/null; then
 fi
 
 # The files of release VERSION that the release workflow publishes, beside SHA256SUMS.txt and its signature.
-# Releases are for Apple silicon Macs. `crok upgrade` looks the first three up by these names
+# `crok upgrade` looks the Mac, Linux and Windows builds up by these names
 # (crates/codegen/crok-upgrade/src/assets.rs).
 release_dmg() { printf 'Crok-Desktop-%s-arm64-macOS%s-SDK.dmg\n' "$1" "$2"; } # VERSION SDK (26 or 15)
 release_tarball() { printf 'crok-%s-aarch64-apple-darwin.tar.gz\n' "$1"; }
+release_linux_tarball() { printf 'crok-%s-%s-unknown-linux-gnu.tar.gz\n' "$1" "$2"; } # VERSION ARCH (x86_64 or aarch64)
+release_windows_zip() { printf 'crok-%s-x86_64-pc-windows-msvc.zip\n' "$1"; }
+release_windows_setup() { printf 'Crok-Desktop-%s-x64-Windows-Setup.exe\n' "$1"; }
+release_windows_portable() { printf 'Crok-Desktop-%s-x64-Windows.zip\n' "$1"; }
 release_ios_ipa() { printf 'Crok-iOS-%s-unsigned.ipa\n' "$1"; }
 release_ios_simulator() { printf 'Crok-iOS-%s-Simulator.zip\n' "$1"; }
 release_android_apk() { printf 'Crok-Android-%s.apk\n' "$1"; }
+
+# The last release made for Macs and phones only. Every later one also carries crok for Linux and Windows
+# and Crok Desktop for Windows; the notes of earlier releases name only what those releases carried.
+RELEASE_LAST_MAC_ONLY=2.2.2
+# Whether release VERSION carries the Linux and Windows builds.
+release_has_pc_builds() {
+    [[ "$1" != "$RELEASE_LAST_MAC_ONLY" ]] \
+        && [[ "$(printf '%s\n%s\n' "$RELEASE_LAST_MAC_ONLY" "$1" | sort -V | tail -n 1)" == "$1" ]]
+}
+
 release_files() {
     release_dmg "$1" 26
     release_dmg "$1" 15
     release_tarball "$1"
+    if release_has_pc_builds "$1"; then
+        release_linux_tarball "$1" x86_64
+        release_linux_tarball "$1" aarch64
+        release_windows_zip "$1"
+        release_windows_setup "$1"
+        release_windows_portable "$1"
+    fi
     release_ios_ipa "$1"
     release_ios_simulator "$1"
     release_android_apk "$1"
+}
+
+# The Python the checks below run: the system one on a Mac or Linux (never a Homebrew or pyenv shim),
+# python on a Windows runner.
+release_python() {
+    if [[ -x /usr/bin/python3 ]]; then /usr/bin/python3 "$@"; else python "$@"; fi
 }
 
 # The SHA-1 of the PEM certificate on stdin, the form codesign's `certificate leaf = H"…"` takes.
@@ -63,7 +90,7 @@ check_linked_sdk() {
 
 # A field of `crok version --json`: release (VERSION when it was built), currentVersion ("1.0.45 (af1b3e395f68)").
 crok_version_field() {
-    "$1" version --json | /usr/bin/python3 -c 'import json,sys; print(json.load(sys.stdin).get(sys.argv[1]) or "")' "$2"
+    "$1" version --json | release_python -c 'import json,sys; print(json.load(sys.stdin).get(sys.argv[1]) or "")' "$2"
 }
 
 # Every crok in a release has the Agent Observability destination built in from an env file like this one.
@@ -85,7 +112,7 @@ check_destination() {
 # Every crok in a release signs in to the production relay, never the dev one test builds use.
 check_relay() {
     local relay
-    relay="$("$1" version --json | /usr/bin/python3 -c 'import json,sys; r=json.load(sys.stdin).get("remote") or {}; print(r.get("env",""), r.get("url",""))')"
+    relay="$("$1" version --json | release_python -c 'import json,sys; r=json.load(sys.stdin).get("remote") or {}; print(r.get("env",""), r.get("url",""))')"
     [[ "$relay" == "prod "* ]] || fail "$1 signs in to the relay '$relay', not production (relay/environments/prod.env)"
     printf '%s signs in to %s\n' "$1" "${relay#prod }"
 }

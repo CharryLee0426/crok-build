@@ -100,6 +100,11 @@ serial_test = { workspace = true }
 # `clap::Parser` trait in scope).
 clap = { workspace = true, features = ["derive"] }
 
+# Job objects for the e2e fixtures (tests/common): Windows has no process groups to kill. Already
+# in the binary's Windows dependency graph.
+[target.'cfg(windows)'.dev-dependencies]
+windows = { workspace = true }
+
 [features]
 default = [
     "stock",

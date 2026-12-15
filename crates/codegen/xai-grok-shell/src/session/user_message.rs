@@ -60,6 +60,10 @@ pub(crate) const USER_INFO_DATE_MARKER: &str = "Today's date:";
 fn resolve_shell_display() -> String {
     #[cfg(unix)]
     {
+        // CROK_SHELL=pwsh: the agent's commands run in PowerShell, so that is the shell to name.
+        if let Some(pwsh) = xai_grok_config::shell::unix_powershell() {
+            return pwsh.to_string();
+        }
         std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_string())
     }
 

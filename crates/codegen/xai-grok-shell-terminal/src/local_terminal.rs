@@ -92,8 +92,10 @@ impl AsyncTerminalRunner for LocalTerminalRunner {
         // Build and spawn the command via the platform shell.
         #[cfg(unix)]
         let mut cmd = {
-            let mut c = Command::new(crate::default_shell_path());
-            c.arg("-lc").arg(&request.command);
+            // A bash login shell, or PowerShell with CROK_SHELL=pwsh.
+            let (program, args) = crate::unix_shell_argv(&request.command, "-lc");
+            let mut c = Command::new(program);
+            c.args(args);
             c
         };
         #[cfg(not(unix))]

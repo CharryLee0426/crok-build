@@ -36,6 +36,10 @@ pub struct Options {
     pub verify_dir: Option<PathBuf>,
     /// The release version this build carries.
     pub current_release: String,
+    /// The platform whose install path is followed (`std::env::consts::OS` when unset). A test seam: the
+    /// end-to-end tests run the Windows desktop install, with a stand-in installer, on every OS.
+    #[doc(hidden)]
+    pub platform: Option<&'static str>,
 }
 
 pub async fn run(options: Options) -> Result<()> {
@@ -68,6 +72,7 @@ async fn run_inner(options: &Options, keys: &TrustedKeys, reporter: &mut Reporte
         return verify_local(dir, keys, reporter);
     }
 
+    let os = options.platform.unwrap_or(std::env::consts::OS);
     let current = semver::Version::parse(options.current_release.trim())
         .unwrap_or_else(|_| semver::Version::new(0, 0, 0));
     let exe = std::env::current_exe().context("locating this executable")?;
@@ -85,7 +90,7 @@ async fn run_inner(options: &Options, keys: &TrustedKeys, reporter: &mut Reporte
     let release = release::latest(&source, options.check_only).await?;
     let update_available = release.version > current;
     let latest_text = release.version.to_string();
-    let (wanted, mut no_asset_reason) = match wanted_asset(&target, &release.version) {
+    let (wanted, mut no_asset_reason) = match wanted_asset_on(os, &target, &release.version) {
         Ok(wanted) => (Some(wanted), None),
         Err(error) => (None, Some(format!("{error:#}"))),
     };
@@ -246,6 +251,9 @@ async fn run_inner(options: &Options, keys: &TrustedKeys, reporter: &mut Reporte
                 ],
             ));
         }
+        Target::App { bundle } if os == "windows" => {
+            install_windows_app(options, reporter, bundle, &download, &version_text).await?;
+        }
         Target::App { bundle } => {
             reporter.status("install", msg("upgrade.installing", "Installing…", &[]));
             let staged = install::stage_app(&download, bundle, &version_text)?;
@@ -340,6 +348,83 @@ async fn run_inner(options: &Options, keys: &TrustedKeys, reporter: &mut Reporte
     Ok(())
 }
 
+/// Crok Desktop for Windows: its installer (the verified download) is run silently into the
+/// installed folder once the app has quit, and the app opened again. Nothing is staged first (the
+/// installer carries the app), and there is no code signature whose permissions could be lost, so
+/// nothing to keep: the signed manifest is what vouches for the installer.
+async fn install_windows_app(
+    options: &Options,
+    reporter: &mut Reporter,
+    folder: &Path,
+    installer: &Path,
+    version: &str,
+) -> Result<()> {
+    reporter.status("install", msg("upgrade.installing", "Installing…", &[]));
+    let permissions = Permissions::NothingToKeep;
+    reporter
+        .event(json!({ "event": "ready", "version": version, "permissions": permissions.label() }));
+    if let Some(pid) = options.wait_for_pid {
+        reporter.status(
+            "waiting",
+            msg("upgrade.waiting", "Waiting for Crok Desktop to quit…", &[]),
+        );
+        install::wait_for_exit(pid, None).await?;
+        // As on macOS: nobody reads this output any more, so the outcome is written down for the
+        // app's next launch, and the app is opened again even when the install failed.
+        let outcome = install_windows_when_closed(installer, folder).await;
+        install::record_result(&install::InstallResult {
+            version: version.to_string(),
+            previous: options.current_release.trim().to_string(),
+            installed: outcome.is_ok(),
+            message: outcome.as_ref().err().map(|error| format!("{error:#}")),
+        });
+        if options.relaunch {
+            reporter.status(
+                "relaunch",
+                msg("upgrade.relaunching", "Opening Crok Desktop…", &[]),
+            );
+            let _ = install::relaunch(folder);
+        }
+        outcome?;
+    } else {
+        if !install::running_pids(folder).is_empty() {
+            bail!("{}", desktop_running());
+        }
+        install_windows_when_closed(installer, folder).await?;
+        if options.relaunch {
+            reporter.status(
+                "relaunch",
+                msg("upgrade.relaunching", "Opening Crok Desktop…", &[]),
+            );
+            install::relaunch(folder)?;
+        }
+    }
+    reporter.event(json!({
+        "event": "installed",
+        "version": version,
+        "path": folder,
+        "inPlace": false,
+        "permissions": permissions.label(),
+    }));
+    reporter.text(msg(
+        "upgrade.installed_app",
+        "Installed Crok Desktop {version} at {path}. Its crok command is updated with it.",
+        &[
+            ("version", version),
+            ("path", &folder.display().to_string()),
+        ],
+    ));
+    Ok(())
+}
+
+/// Runs the Windows installer once nothing runs from the installed folder any more.
+async fn install_windows_when_closed(installer: &Path, folder: &Path) -> Result<()> {
+    if !install::wait_for_bundle_to_close(folder, OTHER_COPIES_TIMEOUT).await {
+        bail!("{}", desktop_running());
+    }
+    install::run_windows_installer(installer, folder)
+}
+
 /// Removes the download folders of every release but `keep` from `updates`. Its files stay (the
 /// record of the last install lives there).
 fn prune_other_downloads(updates: &Path, keep: &str) {
@@ -406,9 +491,21 @@ struct Wanted {
     image: Option<assets::DiskImage>,
 }
 
+#[cfg(test)]
 fn wanted_asset(target: &Target, version: &semver::Version) -> Result<Wanted> {
+    wanted_asset_on(std::env::consts::OS, target, version)
+}
+
+/// [`wanted_asset`] as it would be on `os` (`std::env::consts::OS`).
+fn wanted_asset_on(os: &str, target: &Target, version: &semver::Version) -> Result<Wanted> {
     let arch = assets::arch_label();
     match target {
+        // Crok Desktop for Windows takes its installer; there is no SDK to choose by.
+        Target::App { .. } if os == "windows" => Ok(Wanted {
+            name: assets::windows_app_asset_name(version, arch),
+            linked_sdk: None,
+            image: None,
+        }),
         Target::App { bundle } => {
             let linked = assets::app_linked_sdk(bundle)?;
             let image = assets::DiskImage::for_linked_sdk(linked.0);
@@ -419,12 +516,8 @@ fn wanted_asset(target: &Target, version: &semver::Version) -> Result<Wanted> {
             })
         }
         Target::Binary { .. } => {
-            let name = assets::binary_asset_name(version, arch).with_context(|| {
-                format!(
-                    "releases carry no crok for {} {}; build it from source",
-                    std::env::consts::OS,
-                    arch
-                )
+            let name = assets::binary_asset_name_for(os, version, arch).with_context(|| {
+                format!("releases carry no crok for {os} {arch}; build it from source")
             })?;
             Ok(Wanted {
                 name,
@@ -823,5 +916,57 @@ mod tests {
             "{error:#}"
         );
         assert_eq!(out.events()[0]["event"], "error");
+    }
+
+    /// Which release file each kind of installation takes on each platform, whatever this machine is.
+    #[test]
+    fn each_platform_takes_its_own_file() {
+        let version = semver::Version::new(9, 9, 9);
+        let arch = assets::arch_label();
+        let triple_arch = if arch == "arm64" { "aarch64" } else { arch };
+        let binary = Target::Binary {
+            path: PathBuf::from("/opt/crok/crok"),
+        };
+        for (os, expected) in [
+            (
+                "linux",
+                format!("crok-9.9.9-{triple_arch}-unknown-linux-gnu.tar.gz"),
+            ),
+            (
+                "macos",
+                format!("crok-9.9.9-{triple_arch}-apple-darwin.tar.gz"),
+            ),
+            (
+                "windows",
+                format!("crok-9.9.9-{triple_arch}-pc-windows-msvc.zip"),
+            ),
+        ] {
+            let wanted = wanted_asset_on(os, &binary, &version).unwrap();
+            assert_eq!(wanted.name, expected, "{os}");
+            assert_eq!((wanted.linked_sdk, wanted.image), (None, None));
+        }
+        let error = wanted_asset_on("freebsd", &binary, &version)
+            .err()
+            .expect("no FreeBSD build");
+        assert_eq!(
+            error.to_string(),
+            format!("releases carry no crok for freebsd {arch}; build it from source")
+        );
+
+        // Crok Desktop for Windows takes its installer, named by electron-builder's architecture.
+        let app = Target::App {
+            bundle: PathBuf::from("C:/Users/me/AppData/Local/Programs/Crok Desktop"),
+        };
+        let wanted = wanted_asset_on("windows", &app, &version).unwrap();
+        let electron_arch = if arch == "arm64" { "arm64" } else { "x64" };
+        assert_eq!(
+            wanted.name,
+            format!("Crok-Desktop-9.9.9-{electron_arch}-Windows-Setup.exe")
+        );
+        assert_eq!((wanted.linked_sdk, wanted.image), (None, None));
+        assert_eq!(
+            missing_asset(&wanted, "9.9.9"),
+            format!("Release 9.9.9 has no {} for this machine.", wanted.name)
+        );
     }
 }

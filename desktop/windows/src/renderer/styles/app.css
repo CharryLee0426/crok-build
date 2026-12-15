@@ -1,0 +1,391 @@
+@import "tailwindcss";
+@import "katex/dist/katex.min.css";
+
+/*
+ * Crok Desktop for Windows. Every colour comes from the active theme's palette (shared/themes.ts), set as
+ * `--c-*` variables on <html> by App.tsx, so one switch re-themes the whole window exactly like the macOS
+ * app's ThemeCatalog. Tailwind utilities read the same variables (bg-canvas, text-muted, border-line, …).
+ */
+@theme {
+  --color-canvas: var(--c-canvas);
+  --color-sidebar: var(--c-sidebar);
+  --color-surface: var(--c-surface);
+  --color-input: var(--c-input);
+  --color-hover: var(--c-hover);
+  --color-line: var(--c-line);
+  --color-ink: var(--c-ink);
+  --color-muted: var(--c-muted);
+  --color-accent: var(--c-accent);
+  --color-link: var(--c-link);
+  --color-good: var(--c-green);
+  --color-bad: var(--c-red);
+  --color-code: var(--c-code-background);
+  --color-inline-code: var(--c-inline-code);
+  --color-table-header: var(--c-table-header);
+  --color-table-stripe: var(--c-table-stripe);
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Noto Sans", "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "Cascadia Code", "Cascadia Mono", Consolas, "SF Mono", Menlo, "DejaVu Sans Mono", monospace;
+}
+
+:root {
+  --c-canvas: #fafafc; --c-sidebar: #f4f4f7; --c-surface: #ffffff; --c-input: #ffffff; --c-hover: #ececf0; --c-line: #dcdce0;
+  --c-ink: #1d1d1f; --c-muted: #6e6e73; --c-accent: #41634c; --c-link: #0a64d8; --c-green: #3b7751; --c-red: #b3261e;
+  --c-code-background: #f1f1f4; --c-inline-code: #ececef; --c-table-header: #efeff2; --c-table-stripe: #f6f6f8;
+  --hl-comment: #6e7781; --hl-keyword: #cf222e; --hl-string: #0a3069; --hl-number: #0550ae; --hl-function: #8250df;
+  --hl-type: #953800; --hl-tag: #116329; --hl-inserted: #116329; --hl-inserted-bg: #dafbe1; --hl-deleted: #82071e; --hl-deleted-bg: #ffebe9;
+  --titlebar: 40px;
+  color-scheme: light;
+}
+:root.dark {
+  color-scheme: dark;
+  --hl-comment: #8b949e; --hl-keyword: #ff7b72; --hl-string: #a5d6ff; --hl-number: #79c0ff; --hl-function: #d2a8ff;
+  --hl-type: #ffa657; --hl-tag: #7ee787; --hl-inserted: #aff5b4; --hl-inserted-bg: #033a16; --hl-deleted: #ffdcd7; --hl-deleted-bg: #67060c;
+}
+
+html, body, #root { height: 100%; }
+body {
+  margin: 0;
+  background: var(--c-canvas);
+  color: var(--c-ink);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+  user-select: none;
+}
+input, textarea, [contenteditable], .selectable, .md, pre, code { user-select: text; }
+button { cursor: default; }
+/* In the base layer, so a utility such as outline-none on the prompt still wins. */
+@layer base { :focus-visible { outline: 2px solid var(--c-accent); outline-offset: 1px; } }
+::selection { background: color-mix(in srgb, var(--c-accent) 35%, transparent); }
+
+/* Title bar: draggable, with the window controls overlay on the right (titleBarOverlay on Windows). */
+.titlebar { -webkit-app-region: drag; height: var(--titlebar); }
+.titlebar button, .titlebar input, .titlebar select, .no-drag { -webkit-app-region: no-drag; }
+
+/* Thin, quiet scrollbars like Windows 11's overlay scrollbars. */
+* { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--c-muted) 45%, transparent) transparent; }
+
+.mono { font-family: var(--font-mono); }
+.card { background: var(--c-surface); border: 1px solid var(--c-line); border-radius: 10px; }
+.chip { display: inline-flex; align-items: center; gap: 4px; border-radius: 999px; padding: 2px 8px; font-size: 12px; background: var(--c-hover); color: var(--c-muted); }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border-radius: 7px; padding: 5px 12px; font-size: 13px; border: 1px solid var(--c-line); background: var(--c-surface); color: var(--c-ink); }
+.btn:hover:not(:disabled) { background: var(--c-hover); }
+.btn:disabled { opacity: 0.5; }
+.btn-primary { background: var(--c-accent); border-color: var(--c-accent); color: var(--c-canvas); }
+.btn-primary:hover:not(:disabled) { background: color-mix(in srgb, var(--c-accent) 88%, var(--c-ink)); }
+.btn-danger { color: var(--c-red); }
+.icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 6px; color: var(--c-muted); }
+.icon-btn:hover:not(:disabled) { background: var(--c-hover); color: var(--c-ink); }
+.icon-btn[aria-pressed="true"] { color: var(--c-accent); background: var(--c-hover); }
+.field { width: 100%; border-radius: 7px; border: 1px solid var(--c-line); background: var(--c-input); color: var(--c-ink); padding: 6px 10px; font-size: 13px; }
+.field:focus { outline: none; border-color: var(--c-accent); }
+.menu { background: var(--c-surface); border: 1px solid var(--c-line); border-radius: 10px; box-shadow: 0 8px 30px rgb(0 0 0 / 0.22); padding: 4px; }
+.menu-item { display: flex; width: 100%; align-items: center; gap: 8px; border-radius: 6px; padding: 6px 10px; font-size: 13px; text-align: left; color: var(--c-ink); }
+.menu-item:hover, .menu-item[data-active="true"] { background: var(--c-hover); }
+.overlay { position: fixed; inset: 0; background: rgb(0 0 0 / 0.35); display: flex; align-items: flex-start; justify-content: center; z-index: 50; padding-top: 8vh; }
+.sheet { background: var(--c-canvas); border: 1px solid var(--c-line); border-radius: 12px; box-shadow: 0 20px 60px rgb(0 0 0 / 0.35); max-height: 84vh; display: flex; flex-direction: column; overflow: hidden; }
+.kbd { font-family: var(--font-mono); font-size: 11px; border: 1px solid var(--c-line); border-bottom-width: 2px; border-radius: 5px; padding: 0 5px; color: var(--c-muted); background: var(--c-surface); }
+.row-hover:hover { background: var(--c-hover); }
+.spin { animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.pulse { animation: pulse 1.4s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: 0.4; } }
+.shimmer { background: linear-gradient(90deg, var(--c-muted) 0%, var(--c-ink) 50%, var(--c-muted) 100%); background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: shimmer 2s linear infinite; }
+@keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+
+/* Diffs in the Changes panel and edit tool calls. */
+.diff { font-family: var(--font-mono); font-size: 12px; line-height: 1.5; white-space: pre; overflow-x: auto; }
+.diff .add { background: var(--hl-inserted-bg); color: var(--hl-inserted); display: block; }
+.diff .del { background: var(--hl-deleted-bg); color: var(--hl-deleted); display: block; }
+.diff .hunk { color: var(--c-muted); display: block; }
+
+/* Local file links in replies open in the default app. */
+.md a.md-local-link { color: var(--c-link); text-decoration: underline dotted; text-underline-offset: 2px; cursor: pointer; }
+.md table tr:nth-child(even) td { background: var(--c-table-stripe); }
+.md code { background: var(--c-inline-code); }
+.md pre code { background: none; }
+.compact .md > * + * { margin-top: 0.45em; }
+
+/* While a task or project is being dragged: a grabbing hand, no text selection. */
+html.reordering, html.reordering * { cursor: grabbing !important; user-select: none !important; }
+
+/*
+ * Assistant Markdown (markdown/markdown.tsx), shared with the web app. Wide content never leaves the
+ * message: code, tables and display math scroll sideways in their own box, prose wraps anywhere.
+ */
+.md {
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.md > * + *,
+.md li > * + *,
+.md blockquote > * + * {
+  margin-top: 0.7em;
+}
+.md h1,
+.md h2,
+.md h3,
+.md h4,
+.md h5,
+.md h6 {
+  font-weight: 650;
+  line-height: 1.3;
+  margin-top: 1.1em;
+}
+.md h1 {
+  font-size: 1.3em;
+}
+.md h2 {
+  font-size: 1.18em;
+}
+.md h3 {
+  font-size: 1.06em;
+}
+.md h4,
+.md h5,
+.md h6 {
+  font-size: 1em;
+}
+.md h6 {
+  color: var(--c-muted);
+}
+.md > :first-child {
+  margin-top: 0;
+}
+.md ul,
+.md ol {
+  padding-left: 1.4em;
+}
+.md ul {
+  list-style: disc;
+}
+.md ul ul {
+  list-style: circle;
+}
+.md ul ul ul {
+  list-style: square;
+}
+.md ol {
+  list-style: decimal;
+}
+.md li + li {
+  margin-top: 0.2em;
+}
+.md li > ul,
+.md li > ol {
+  margin-top: 0.2em;
+}
+.md ul.contains-task-list {
+  list-style: none;
+  padding-left: 0.2em;
+}
+.md .md-task {
+  display: inline-block;
+  width: 1.3em;
+  color: var(--c-muted);
+}
+.md a {
+  color: var(--c-link);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.md code {
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+  background: var(--c-code-background);
+  border-radius: 5px;
+  padding: 0.1em 0.35em;
+}
+.md blockquote {
+  border-left: 3px solid var(--c-line);
+  padding-left: 0.8em;
+  color: var(--c-muted);
+}
+.md hr {
+  border: 0;
+  border-top: 1px solid var(--c-line);
+}
+.md .footnotes {
+  font-size: 0.88em;
+  color: var(--c-muted);
+}
+.md .footnotes > h2 {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Code blocks: a slim header (language, Copy), then monospace that never wraps and scrolls sideways. */
+.md .md-code {
+  background: var(--c-code-background);
+  border: 1px solid var(--c-line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.md .md-code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.2rem 0.3rem 0.2rem 0.9em;
+  border-bottom: 1px solid var(--c-line);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--c-muted);
+}
+.md .md-code-lang {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+}
+.md .md-code-copy {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0.3rem;
+  border-radius: 6px;
+  padding: 0.15rem 0.45rem;
+  color: var(--c-muted);
+}
+.md .md-code-copy:hover {
+  background: var(--c-hover);
+  color: var(--c-ink);
+}
+.md pre {
+  font-family: var(--font-mono);
+  font-size: 0.84em;
+  line-height: 1.5;
+  padding: 0.75em 0.9em;
+  overflow-x: auto;
+  overflow-wrap: normal;
+  white-space: pre;
+}
+.md pre code {
+  background: none;
+  border-radius: 0;
+  padding: 0;
+  font-size: inherit;
+}
+
+/* Tables scroll in their own box; a column wraps at word boundaries up to 28em (`.md-cell`), never per character. */
+.md .md-table {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.md table {
+  width: max-content;
+  border-collapse: collapse;
+  font-size: 0.92em;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+/* GFM column alignment arrives as an inline text-align, which wins over this default. */
+.md th,
+.md td {
+  border: 1px solid var(--c-line);
+  padding: 0.35em 0.6em;
+  text-align: left;
+  vertical-align: top;
+}
+.md th {
+  background: var(--c-table-header);
+  font-weight: 600;
+}
+.md .md-cell {
+  max-width: 28em;
+  overflow-wrap: break-word;
+}
+
+/* Math (KaTeX): inline on the text's baseline; display centred in its own sideways scroller, start-aligned if wider. */
+.md .katex {
+  font-size: 1.08em;
+}
+.md .md-math-display {
+  display: block;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.15em 0;
+  text-align: center;
+}
+.md .md-math-display .katex-display {
+  margin: 0;
+}
+.md .md-math-display .katex {
+  font-size: 1.16em;
+}
+.md .md-math-source {
+  color: var(--c-muted);
+}
+
+/* highlight.js classes on the shared token palette. */
+.md .hljs-comment,
+.md .hljs-quote {
+  color: var(--hl-comment);
+  font-style: italic;
+}
+.md .hljs-keyword,
+.md .hljs-meta,
+.md .hljs-doctag,
+.md .hljs-template-tag,
+.md .hljs-bullet {
+  color: var(--hl-keyword);
+}
+.md .hljs-string,
+.md .hljs-regexp,
+.md .hljs-meta .hljs-string,
+.md .hljs-code,
+.md .hljs-link {
+  color: var(--hl-string);
+}
+.md .hljs-number,
+.md .hljs-literal,
+.md .hljs-attr,
+.md .hljs-attribute,
+.md .hljs-property,
+.md .hljs-variable,
+.md .hljs-template-variable,
+.md .hljs-symbol,
+.md .hljs-selector-id,
+.md .hljs-selector-class,
+.md .hljs-selector-attr,
+.md .hljs-selector-pseudo {
+  color: var(--hl-number);
+}
+.md .hljs-title,
+.md .hljs-title.function_,
+.md .hljs-section,
+.md .language-diff .hljs-meta {
+  color: var(--hl-function);
+}
+.md .hljs-type,
+.md .hljs-built_in,
+.md .hljs-title.class_,
+.md .hljs-title.class_.inherited__ {
+  color: var(--hl-type);
+}
+.md .hljs-name,
+.md .hljs-selector-tag {
+  color: var(--hl-tag);
+}
+.md .hljs-addition {
+  color: var(--hl-inserted);
+  background: var(--hl-inserted-bg);
+}
+.md .hljs-deletion {
+  color: var(--hl-deleted);
+  background: var(--hl-deleted-bg);
+}
+.md .hljs-emphasis {
+  font-style: italic;
+}
+.md .hljs-strong {
+  font-weight: 600;
+}

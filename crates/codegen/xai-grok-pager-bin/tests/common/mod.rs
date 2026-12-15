@@ -1,7 +1,8 @@
 //! Shared fixtures for the end-to-end suites that drive the real `crok` binary.
 //!
-//! Everything here is std-only (plus the binary's own `serde_json`/`libc` dependencies), so building
-//! these suites adds no crates and no feature changes to the binary's dependency graph.
+//! Everything here is std-only (plus the binary's own `serde_json`/`libc` dependencies, and on Windows
+//! the `windows` crate the binary already builds with), so building these suites adds no crates and no
+//! feature changes to the binary's dependency graph. The suites run on macOS, Linux and Windows.
 //!
 //! - [`Sandbox`]: a throwaway `HOME`, `CROK_HOME`, temp dir and project per test, a child
 //!   environment built from scratch with every update/telemetry/observability switch off, and an
@@ -10,8 +11,8 @@
 //! - [`MockHttp`]: a tiny HTTP/1.1 server on `127.0.0.1:0` with a per-request handler and a request log.
 //! - [`MockModel`]: an OpenAI-compatible chat-completions model on top of [`MockHttp`], scripted per
 //!   request ([`ChatRequest`] -> [`ModelTurn`]).
-//! - [`run`] / [`Running`]: child processes in their own process group with hard deadlines; the
-//!   whole group is killed on timeout and on drop, so no test can hang or leak a crok.
+//! - [`run`] / [`Running`]: child processes in their own process group (a job object on Windows) with
+//!   hard deadlines; the whole group is killed on timeout and on drop, so no test can hang or leak a crok.
 #![allow(
     dead_code,
     reason = "each suite uses a different part of the shared fixtures"
@@ -25,6 +26,7 @@ use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
+#[cfg(unix)]
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -789,6 +791,28 @@ fn render_turn(turn: ModelTurn, streaming: bool) -> HttpReply {
 
 // ── sandbox ───────────────────────────────────────────────────────────────────
 
+/// What Windows programs need from the environment to start and find the system (PowerShell, git and
+/// crok itself), passed through to the child as they are. Nothing on other platforms.
+const WINDOWS_SYSTEM_ENV: &[&str] = if cfg!(windows) {
+    &[
+        "SystemRoot",
+        "windir",
+        "SystemDrive",
+        "ComSpec",
+        "PATHEXT",
+        "ProgramFiles",
+        "ProgramFiles(x86)",
+        "ProgramW6432",
+        "ProgramData",
+        "CommonProgramFiles",
+        "NUMBER_OF_PROCESSORS",
+        "PROCESSOR_ARCHITECTURE",
+        "OS",
+    ]
+} else {
+    &[]
+};
+
 /// One test's world: `HOME`, `CROK_HOME`, a temp dir and a project directory under one temp root,
 /// and the child environment crok runs with.
 pub struct Sandbox {
@@ -814,9 +838,9 @@ impl Sandbox {
         }
         let proxy = MockHttp::deny_proxy();
         let mut env = BTreeMap::new();
-        for key in ["PATH", "LANG", "LC_ALL"] {
+        for key in ["PATH", "LANG", "LC_ALL"].iter().chain(WINDOWS_SYSTEM_ENV) {
             if let Some(value) = std::env::var_os(key) {
-                env.insert(key.into(), value);
+                env.insert((*key).into(), value);
             }
         }
         let proxy_url = proxy.url();
@@ -830,8 +854,22 @@ impl Sandbox {
         for (key, value) in paths {
             env.insert(key.into(), value.as_os_str().to_owned());
         }
+        // Windows keeps the user's folders in these, not in `HOME`.
+        if cfg!(windows) {
+            let roaming = home.join("AppData").join("Roaming");
+            let local = home.join("AppData").join("Local");
+            for dir in [&roaming, &local] {
+                std::fs::create_dir_all(dir)
+                    .unwrap_or_else(|e| panic!("mkdir {}: {e}", dir.display()));
+            }
+            env.insert("USERPROFILE".into(), home.clone().into_os_string());
+            env.insert("APPDATA".into(), roaming.into_os_string());
+            env.insert("LOCALAPPDATA".into(), local.into_os_string());
+            env.insert("USERNAME".into(), "crok-e2e".into());
+        } else {
+            env.insert("SHELL".into(), "/bin/sh".into());
+        }
         let switches = [
-            ("SHELL", "/bin/sh"),
             ("TERM", "dumb"),
             ("USER", "crok-e2e"),
             // Updates, telemetry, error reports, Agent Observability, trace upload: all off.
@@ -1085,6 +1123,14 @@ impl Finished {
     }
 }
 
+/// A text file a shell command wrote, with Windows line endings (PowerShell's `>` writes `\r\n`)
+/// read as `\n`; `None` when it cannot be read.
+pub fn read_lf(path: &Path) -> Option<String> {
+    std::fs::read_to_string(path)
+        .ok()
+        .map(|text| text.replace("\r\n", "\n"))
+}
+
 pub fn tail(text: &str, max: usize) -> &str {
     let start = text.len().saturating_sub(max);
     let start = (start..=text.len())
@@ -1093,21 +1139,110 @@ pub fn tail(text: &str, max: usize) -> &str {
     &text[start..]
 }
 
-fn kill_group(pid: u32) {
-    // SAFETY: killpg has no memory-safety preconditions; `pid` leads a group this fixture created.
-    unsafe {
-        libc::killpg(pid as libc::pid_t, libc::SIGKILL);
+/// A child and everything it starts: a process group on unix, a job object on Windows (closed, and so
+/// killed, on drop).
+struct Group {
+    #[cfg(unix)]
+    leader: u32,
+    #[cfg(windows)]
+    job: job::Job,
+}
+
+impl Group {
+    /// Kill every process in the group.
+    fn kill(&self) {
+        #[cfg(unix)]
+        // SAFETY: killpg has no memory-safety preconditions; `leader` leads a group this fixture created.
+        unsafe {
+            libc::killpg(self.leader as libc::pid_t, libc::SIGKILL);
+        }
+        #[cfg(windows)]
+        self.job.kill();
     }
 }
 
 /// Spawn `cmd` in a process group of its own with piped stdout/stderr.
-fn spawn_group(mut cmd: Command, stdin: bool) -> Child {
-    cmd.process_group(0)
-        .stdin(if stdin { Stdio::piped() } else { Stdio::null() })
+fn spawn_group(mut cmd: Command, stdin: bool) -> (Child, Group) {
+    #[cfg(unix)]
+    cmd.process_group(0);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        // Its own console process group, so a Ctrl+C meant for the test runner never reaches it.
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        cmd.creation_flags(CREATE_NEW_PROCESS_GROUP);
+    }
+    cmd.stdin(if stdin { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    cmd.spawn()
-        .unwrap_or_else(|e| panic!("spawn {:?}: {e}", cmd.get_program()))
+    let child = cmd
+        .spawn()
+        .unwrap_or_else(|e| panic!("spawn {:?}: {e}", cmd.get_program()));
+    #[cfg(unix)]
+    let group = Group { leader: child.id() };
+    #[cfg(windows)]
+    let group = Group {
+        job: job::Job::holding(&child).unwrap_or_else(|e| panic!("job object: {e}")),
+    };
+    (child, group)
+}
+
+/// Windows has no process groups to kill: a job object holds the child and everything it starts
+/// (unless crok moves a child into a job of its own, which the job allows), and is killed as one.
+#[cfg(windows)]
+mod job {
+    use std::os::windows::io::AsRawHandle as _;
+    use std::process::Child;
+
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_BREAKAWAY_OK,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JobObjectExtendedLimitInformation, SetInformationJobObject, TerminateJobObject,
+    };
+    use windows::core::PCWSTR;
+
+    pub struct Job(HANDLE);
+
+    // SAFETY: a job handle may be used and closed from any thread.
+    unsafe impl Send for Job {}
+    // SAFETY: as above; TerminateJobObject is safe to call concurrently.
+    unsafe impl Sync for Job {}
+
+    impl Job {
+        /// A job that holds `child`, killed when it is dropped.
+        pub fn holding(child: &Child) -> windows::core::Result<Self> {
+            // SAFETY: plain FFI; the handle is owned by the returned `Job`, which closes it.
+            let job = Self(unsafe { CreateJobObjectW(None, PCWSTR::null()) }?);
+            let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            info.BasicLimitInformation.LimitFlags =
+                JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK;
+            // SAFETY: `info` is a valid JOBOBJECT_EXTENDED_LIMIT_INFORMATION of the size given.
+            unsafe {
+                SetInformationJobObject(
+                    job.0,
+                    JobObjectExtendedLimitInformation,
+                    (&raw const info).cast(),
+                    size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+                )
+            }?;
+            // SAFETY: both handles are valid for the call; `child` owns its process handle.
+            unsafe { AssignProcessToJobObject(job.0, HANDLE(child.as_raw_handle())) }?;
+            Ok(job)
+        }
+
+        pub fn kill(&self) {
+            // SAFETY: `self.0` is a job handle this value owns.
+            let _ = unsafe { TerminateJobObject(self.0, 1) };
+        }
+    }
+
+    impl Drop for Job {
+        fn drop(&mut self) {
+            // SAFETY: closes the handle this value owns; KILL_ON_JOB_CLOSE ends what is left in it.
+            let _ = unsafe { CloseHandle(self.0) };
+        }
+    }
 }
 
 fn read_all_in_thread(mut pipe: impl Read + Send + 'static) -> Receiver<Vec<u8>> {
@@ -1124,8 +1259,7 @@ fn read_all_in_thread(mut pipe: impl Read + Send + 'static) -> Receiver<Vec<u8>>
 /// the child left running in its group is killed once it exits too.
 pub fn run(cmd: Command, stdin: Option<Vec<u8>>, timeout: Duration) -> Finished {
     let started = Instant::now();
-    let mut child = spawn_group(cmd, stdin.is_some());
-    let pid = child.id();
+    let (mut child, group) = spawn_group(cmd, stdin.is_some());
     if let (Some(input), Some(mut pipe)) = (stdin, child.stdin.take()) {
         std::thread::spawn(move || {
             let _ = pipe.write_all(&input);
@@ -1140,7 +1274,7 @@ pub fn run(cmd: Command, stdin: Option<Vec<u8>>, timeout: Duration) -> Finished 
             Ok(Some(status)) => break Some(status),
             Ok(None) if Instant::now() >= deadline => {
                 timed_out = true;
-                kill_group(pid);
+                group.kill();
                 break child.wait().ok();
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(20)),
@@ -1148,7 +1282,7 @@ pub fn run(cmd: Command, stdin: Option<Vec<u8>>, timeout: Duration) -> Finished 
         }
     };
     // Stragglers (an agent subprocess, a tool's child) must not outlive the test.
-    kill_group(pid);
+    group.kill();
     let collect = |rx: Receiver<Vec<u8>>| {
         String::from_utf8_lossy(&rx.recv_timeout(Duration::from_secs(5)).unwrap_or_default())
             .into_owned()
@@ -1166,6 +1300,7 @@ pub fn run(cmd: Command, stdin: Option<Vec<u8>>, timeout: Duration) -> Finished 
 /// killed on drop.
 pub struct Running {
     child: Child,
+    group: Group,
     stdin: Option<ChildStdin>,
     lines: Receiver<String>,
     stderr: Arc<Mutex<Vec<u8>>>,
@@ -1173,7 +1308,7 @@ pub struct Running {
 
 impl Running {
     pub fn spawn(cmd: Command) -> Self {
-        let mut child = spawn_group(cmd, true);
+        let (mut child, group) = spawn_group(cmd, true);
         let stdin = child.stdin.take();
         let stdout = child.stdout.take().expect("stdout piped");
         let (tx, lines) = channel();
@@ -1204,6 +1339,7 @@ impl Running {
         }
         Self {
             child,
+            group,
             stdin,
             lines,
             stderr,
@@ -1252,7 +1388,7 @@ impl Running {
 
 impl Drop for Running {
     fn drop(&mut self) {
-        kill_group(self.child.id());
+        self.group.kill();
         let _ = self.child.wait();
     }
 }

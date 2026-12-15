@@ -7,7 +7,8 @@ full-screen TUI that understands your codebase, edits files, executes shell
 commands, searches the web, and manages long-running tasks — interactively,
 headlessly for scripting/CI, or embedded in editors via the Agent Client
 Protocol (ACP). It also ships **Crok Desktop**, a native macOS client for the
-same harness.
+same harness, and Crok Desktop for Windows. The TUI runs on macOS, Linux and
+Windows (PowerShell).
 
 Crok is a personal fork. It is not an official product of any company. Install
 one of the fork's own [releases](https://github.com/CharryLee0426/crok-build/releases),
@@ -16,6 +17,7 @@ or build it from this checkout.
 [What this fork changes](#what-this-fork-changes) ·
 [Building from source](#building-from-source) ·
 [macOS desktop app](#macos-desktop-app) ·
+[Windows desktop app](#windows-desktop-app) ·
 [Syncing with upstream](#syncing-with-upstream) ·
 [Development](#development) ·
 [License](#license)
@@ -62,16 +64,21 @@ or build it from this checkout.
   [phone-harness](https://github.com/ShawnPana/phone-harness). `/phone-use`, Settings,
   or `[features] phone_use` turns it off. See the
   [phone use guide](crates/codegen/xai-grok-pager/docs/user-guide/29-phone-use.md).
-- **Crok Desktop**, a SwiftUI app for macOS 14+ (see below).
+- **Crok Desktop**, a SwiftUI app for macOS 14+, and **Crok Desktop for Windows**, an
+  Electron app for 64-bit Windows 10 and 11 with the same features (see below).
+- **Linux and PowerShell.** Releases carry the TUI for Linux (x86_64 and aarch64) and
+  Windows, and `crok upgrade` updates either. On Windows the shell tool and the
+  terminal run PowerShell 7 (`pwsh`) when it is installed, else Windows PowerShell;
+  `CROK_SHELL` chooses another shell on any platform.
 
 Model ids, theme ids, the Rust crate names (`xai-grok-*`), and config file names
 are unchanged, so upstream merges stay small.
 
 ## Building from source
 
-macOS and Linux are supported build hosts; Windows builds are best-effort
-and not currently tested from this tree. `make help` lists the build, test and
-install targets.
+macOS, Linux and Windows are supported build hosts; CI builds and tests the TUI on
+Linux (x86_64, aarch64) and Windows. `make help` lists the build, test and install
+targets.
 
 ### Workspace test builds
 
@@ -99,6 +106,15 @@ The test app (`make build-test-desktop`) uses the `dev.chenli.crok.desktop.test`
 bundle identifier, a workspace-local state file, an icon with an orange
 **TESTING** pill, and a build script guard that keeps it from changing the
 global `/usr/local/bin/crok` link.
+
+## Windows desktop app
+
+See the [Windows desktop guide](desktop/windows/README.md) for installing, updating,
+building and testing it. A release carries an installer
+(`Crok-Desktop-<version>-x64-Windows-Setup.exe`, per user, no administrator rights)
+and a portable zip; both bundle the release's `crok.exe`. The app is not
+code-signed, so SmartScreen asks before its first launch. Like the macOS app, it
+installs updates only when you ask (**Check for Updates…** or `crok upgrade`).
 
 ## Remote control
 
@@ -162,8 +178,14 @@ computers and phones, the web app in Chromium).
   ACP over stdio), the TUI in a pseudo-terminal, the fork's modules inside the large upstream crates, and the
   relay's Playwright suite (`relay/tests/e2e/`, against `next dev`).
 
-Run `npm ci` in `relay/` and in `crates/codegen/xai-grok-agento11y/bridge/` first. The Swift (Crok Desktop, iOS)
-and Kotlin (Android) suites run on their own toolchains, as before.
+- `make test-tui-pc` runs the TUI's Linux and PowerShell suites: the upgrader's Linux and Windows assets and
+  installer flow, shell selection, and the binary and its TUI driven through PowerShell (skipped without `pwsh`).
+- `make test-desktop-windows` runs Crok Desktop for Windows' unit (`tests/unit/`), component (`tests/component/`,
+  React in jsdom) and end-to-end (`tests/e2e/`, Playwright driving the built Electron app) suites, against the
+  macOS UI tests' fixture harness.
+
+Run `npm ci` in `relay/`, in `crates/codegen/xai-grok-agento11y/bridge/` and in `desktop/windows/` first. The Swift
+(Crok Desktop, iOS) and Kotlin (Android) suites run on their own toolchains, as before.
 
 ## Continuous integration
 
@@ -171,8 +193,12 @@ The last job of [`.github/workflows/ci.yml`](.github/workflows/ci.yml),
 **All builds**, passes only when every other job succeeded. The
 "Protect main" ruleset requires it with no bypass, so a pull request cannot merge
 while any client fails to compile. A new job only needs adding to that job's
-`needs` list; the ruleset stays as it is. Beyond **Checks**, CI only compiles:
-the Rust, Swift and Kotlin test suites and `cargo clippy` stay local.
+`needs` list; the ruleset stays as it is. Beyond **Checks**, CI mostly compiles:
+the Swift and Kotlin test suites, most Rust suites and `cargo clippy` stay local.
+The exceptions are **TUI (Linux x86_64 and aarch64)** and **TUI (Windows,
+PowerShell)**, which build `crok` and run the
+`make test-tui-pc` suites, and **Desktop (Windows)**, which runs the Windows app's
+typecheck, unit, component and end-to-end tests and packages it.
 
 The ruleset is kept in
 [`.github/rulesets/protect-main.json`](.github/rulesets/protect-main.json).

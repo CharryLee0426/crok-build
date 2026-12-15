@@ -677,15 +677,20 @@ impl LocalTerminalActor {
         env: &HashMap<String, String>,
         tool_call_id: &str,
     ) -> Result<SpawnResult, ComputerError> {
+        // PowerShell (CROK_SHELL/GROK_SHELL=pwsh on macOS/Linux) runs each command on its own: the persistent and
+        // static backends replay bash/zsh state, which PowerShell cannot read.
         #[cfg(unix)]
-        if self.persistent_shell {
+        let posix_shell = xai_grok_config::shell::unix_powershell().is_none();
+
+        #[cfg(unix)]
+        if self.persistent_shell && posix_shell {
             return self
                 .spawn_persistent_command(command, cwd, env, tool_call_id)
                 .await;
         }
 
         #[cfg(unix)]
-        if self.login_shell_capture && login_env_capture_enabled() {
+        if self.login_shell_capture && login_env_capture_enabled() && posix_shell {
             self.ensure_static_shell_initialized(cwd).await;
             return self
                 .spawn_static_command(command, cwd, env, tool_call_id)
@@ -3345,21 +3350,31 @@ fn spawn_shell_command(
     let _ = (&login_env, &search_shadows);
     #[cfg(unix)]
     let mut cmd = {
-        let shell = shell_state::ShellKind::detect();
-        let wrapped_command = {
-            let inject = super::embedded_search_tools::search_injection(search_shadows);
-            if inject.is_empty() {
-                command.to_string()
-            } else {
-                format!("{inject}{command}")
+        let mut cmd = if let Some(pwsh) = xai_grok_config::shell::unix_powershell() {
+            // The search shadows are bash functions; PowerShell finds the real tools on PATH.
+            let inv = xai_grok_config::shell::powershell_invocation(pwsh, command);
+            let mut cmd = tokio::process::Command::new(&inv.program);
+            cmd.args(&inv.args).envs(inv.env);
+            cmd
+        } else {
+            let shell = shell_state::ShellKind::detect();
+            let wrapped_command = {
+                let inject = super::embedded_search_tools::search_injection(search_shadows);
+                if inject.is_empty() {
+                    command.to_string()
+                } else {
+                    format!("{inject}{command}")
+                }
+            };
+            let mut cmd = tokio::process::Command::new(shell.binary_path());
+            // Non-interactive zsh still defaults to NOMATCH; pass via argv like init's -o extendedglob.
+            if matches!(shell, shell_state::ShellKind::Zsh) {
+                cmd.arg("-o").arg("nonomatch");
             }
+            cmd.arg("-c").arg(&wrapped_command);
+            cmd
         };
-        let mut cmd = tokio::process::Command::new(shell.binary_path());
-        // Non-interactive zsh still defaults to NOMATCH; pass via argv like init's -o extendedglob.
-        if matches!(shell, shell_state::ShellKind::Zsh) {
-            cmd.arg("-o").arg("nonomatch");
-        }
-        cmd.arg("-c").arg(&wrapped_command).current_dir(cwd);
+        cmd.current_dir(cwd);
 
         apply_child_env(&mut cmd, shell_env_policy, login_env, env);
 

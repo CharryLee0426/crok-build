@@ -2,7 +2,7 @@
 //! that editors drive crok with: the handshake, a prompt streamed back as `session/update`
 //! notifications, permission requests answered by the client, cancelling a turn mid-stream,
 //! reloading a saved session in a new process, protocol errors, and a clean exit when stdin closes.
-#![cfg(unix)]
+//! Runs on macOS, Linux and Windows (where the agent's shell is PowerShell).
 
 mod common;
 
@@ -351,7 +351,7 @@ fn permission_requests_follow_the_client_answer() {
     assert_eq!(stop, "end_turn");
     assert_eq!(acp.permission_requests.len(), 2, "allow-once asks again");
     assert_eq!(
-        std::fs::read_to_string(&marker).ok().as_deref(),
+        read_lf(&marker).as_deref(),
         Some("marker\n"),
         "an approved command runs in the project"
     );

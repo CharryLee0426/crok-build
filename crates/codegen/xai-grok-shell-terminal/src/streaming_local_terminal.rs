@@ -810,9 +810,10 @@ fn spawn_shell_command(
 ) -> std::io::Result<Box<dyn process_wrap::tokio::ChildWrapper>> {
     #[cfg(unix)]
     {
-        let program = crate::default_shell_path();
-        spawn_with_argv(program, cwd, env, |cmd| {
-            cmd.arg("-c").arg(command);
+        // bash -c, or PowerShell with CROK_SHELL=pwsh.
+        let (program, args) = crate::unix_shell_argv(command, "-c");
+        spawn_with_argv(&program, cwd, env, |cmd| {
+            cmd.args(&args);
         })
     }
     #[cfg(not(unix))]

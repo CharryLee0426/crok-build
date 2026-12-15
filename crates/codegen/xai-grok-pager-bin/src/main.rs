@@ -2513,6 +2513,7 @@ async fn async_main(mut args: PagerArgs) -> Result<()> {
                     allow_new_signature: upgrade.allow_new_signature,
                     verify_dir: upgrade.verify_dir,
                     current_release: env!("CROK_RELEASE_VERSION").to_string(),
+                    ..crok_upgrade::Options::default()
                 })
                 .await;
             }

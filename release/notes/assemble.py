@@ -43,6 +43,9 @@ PLACEHOLDERS = {
     "SDK15": "the macOS SDK the macOS 15 SDK image was linked against",
     "XCODE26": "the Xcode that built the macOS 26 SDK image and the iOS app",
     "XCODE15": "the Xcode that built the macOS 15 SDK image",
+    "LINUX_GLIBC_X86_64": "the glibc the x86_64 Linux crok was built against (it runs on that glibc and later)",
+    "LINUX_GLIBC_AARCH64": "the glibc the aarch64 Linux crok was built against (it runs on that glibc and later)",
+    "WINDOWS_ELECTRON": "the Electron version Crok Desktop for Windows runs on",
 }
 # GitHub refuses a release body over 125,000 characters. Checked with room to spare, and in --check
 # with an allowance for what is only known at release time (the checksums and the filled placeholders).

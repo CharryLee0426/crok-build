@@ -1521,7 +1521,6 @@ pub(crate) fn quit_with_double_ctrl_c(harness: &mut PtyHarness) -> usize {
 
 /// Dump assistant/tool/user messages (skipping the huge system prompt) from every request body.
 /// Lets a failure message show tool args / tool results / user queries without printing megabytes of `{:#?}` bodies.
-#[cfg(unix)]
 pub(crate) fn dump_non_system_messages(bodies: &[serde_json::Value]) -> String {
     let mut out = String::new();
     for (i, b) in bodies.iter().enumerate() {
@@ -1556,7 +1555,6 @@ pub(crate) fn extract_task_id(body: &str) -> Option<String> {
 
 /// Dump an asciinema cast of `harness` into `$GROK_PTY_CAST_DIR/<file_name>` when the env var is set.
 /// Failures are logged, never fatal: the cast is a diagnostic artifact, not part of what the test asserts.
-#[cfg(unix)]
 pub(crate) fn write_cast_if_requested(harness: &PtyHarness, file_name: &str) {
     let Ok(dir) = std::env::var("GROK_PTY_CAST_DIR") else {
         return;

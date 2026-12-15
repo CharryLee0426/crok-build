@@ -1,0 +1,5 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": { "types": ["node", "vite/client", "vitest/globals", "@testing-library/jest-dom"], "noUnusedLocals": false },
+  "include": ["../src/**/*.ts", "../src/**/*.tsx", "../src/**/*.json", "./**/*.ts", "./**/*.tsx", "../playwright.config.ts"]
+}
