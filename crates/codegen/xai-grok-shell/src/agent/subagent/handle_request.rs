@@ -1932,6 +1932,13 @@ pub(crate) async fn run_shell_child(
         cancel_token.clone(),
         goal_tick_cmd_tx(ctx.goal_enabled, ctx.parent_cmd_tx.as_ref()),
     );
+    let live_usage = ctx.parent_cmd_tx.as_ref().map(|parent_cmd_tx| {
+        LiveUsageReporter::spawn(
+            child_handle.chat_state_handle.clone(),
+            format!("{}:{attempt_identity}", child_session_id.0),
+            parent_cmd_tx.clone(),
+        )
+    });
     spawn_timer.record(
         SubagentSpawnPhase::ReadyToFirstTurn,
         session_ready_at.elapsed(),
@@ -2227,6 +2234,10 @@ pub(crate) async fn run_shell_child(
         0
     };
     completion_data.set_telemetry_tokens(telemetry_tokens);
+    // No report may follow the final bill: the parent would count it on top.
+    if let Some(live_usage) = live_usage.as_ref() {
+        live_usage.stop();
+    }
     let fold_acked = capture_and_fold_one_turn_usage(
         &mut result,
         OneTurnUsageInput {
@@ -2235,6 +2246,7 @@ pub(crate) async fn run_shell_child(
             cancellation_may_hide_usage,
             parent_cmd_tx: ctx.parent_cmd_tx.as_ref(),
             parent_prompt_id: request.parent_prompt_id.as_deref(),
+            live_usage_run: live_usage.as_ref().map(LiveUsageReporter::run),
         },
     )
     .await;

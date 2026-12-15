@@ -195,16 +195,49 @@ impl ChatStateHandle {
         attribute_to_prompt: bool,
         incomplete: bool,
     ) -> bool {
+        self.record_subagent_run_usage(None, by_model, attribute_to_prompt, incomplete)
+            .await
+    }
+
+    /// [`Self::record_subagent_usage`] for the final bill of `run`, whose live report
+    /// ([`Self::set_live_subagent_usage`]) is dropped in the same step.
+    pub async fn record_subagent_run_usage(
+        &self,
+        run: Option<String>,
+        by_model: Vec<(String, crate::usage::UsageTotals)>,
+        attribute_to_prompt: bool,
+        incomplete: bool,
+    ) -> bool {
         self.query("RecordSubagentUsage", |reply| {
             ChatStateCommand::RecordSubagentUsage {
                 by_model,
                 attribute_to_prompt,
                 incomplete,
+                run,
                 reply,
             }
         })
         .await
         .is_some()
+    }
+
+    /// Replaces what the still-running subagent `run` reports as spent so far.
+    /// Send-only, so reports and the run's final bill apply in the order they were sent.
+    pub fn set_live_subagent_usage(
+        &self,
+        run: String,
+        by_model: Vec<(String, crate::usage::UsageTotals)>,
+    ) {
+        let _ = self
+            .cmd_tx
+            .send(ChatStateCommand::SetLiveSubagentUsage { run, by_model });
+    }
+
+    /// Keeps what `run` last reported as spent when its final bill never landed. Send-only.
+    pub fn settle_live_subagent_usage(&self, run: String) {
+        let _ = self
+            .cmd_tx
+            .send(ChatStateCommand::SettleLiveSubagentUsage { run });
     }
 
     /// Mark open prompt and/or session ledgers incomplete.
@@ -520,11 +553,25 @@ impl ChatStateHandle {
         .ok_or(())
     }
 
-    /// Fail-closed read of the session bill since it began, earlier agent processes included.
-    /// [`Self::try_get_session_usage`] covers only this process, which per-turn deltas need.
+    /// Fail-closed read of the session bill since it began, earlier agent processes included,
+    /// with what its still-running subagents have spent so far.
+    /// [`Self::try_get_session_usage`] covers only this process and only finished subagents, which
+    /// per-turn deltas and a subagent's own final bill need.
     pub async fn try_get_session_usage_since_start(&self) -> Result<crate::usage::UsageLedger, ()> {
         self.query("GetSessionUsageSinceStart", |reply| {
             ChatStateCommand::GetSessionUsageSinceStart { reply }
+        })
+        .await
+        .ok_or(())
+    }
+
+    /// Fail-closed read of this process's ledger with what its still-running subagents have spent
+    /// so far: what a running subagent reports to its parent.
+    pub async fn try_get_session_usage_with_live_subagents(
+        &self,
+    ) -> Result<crate::usage::UsageLedger, ()> {
+        self.query("GetSessionUsageWithLiveSubagents", |reply| {
+            ChatStateCommand::GetSessionUsageWithLiveSubagents { reply }
         })
         .await
         .ok_or(())
