@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 import XCTest
 @testable import GrokDesktop
@@ -274,24 +275,39 @@ final class SubagentAnswerTests: XCTestCase {
         var reads = 0
         overview.answerRecord = { _, _, _ in reads += 1; return nil }
 
-        // Its answer came with the news: opening it reads nothing, from the disk or the harness.
+        // Its answer came with the news: opening its row reads nothing, from the disk or the harness.
         finishAudit(in: store, task: task)
-        overview.subagentOpened(try XCTUnwrap(agent("audit", in: store)))
+        XCTAssertTrue(overview.expandedSubagents.isEmpty, "rows start closed")
+        overview.toggleSubagent(try XCTUnwrap(agent("audit", in: store)))
+        XCTAssertEqual(overview.expandedSubagents, ["audit"], "the row is open at once")
         XCTAssertEqual(reads, 0)
         XCTAssertTrue(overview.inspectingSubagentIDs.isEmpty, "nothing is being asked for")
 
         // So does one that failed: its reason is here.
         store.updateSubagent(["subagent_id": "failed", "description": "Failed", "status": "failed", "error": "No model answered."], id: task.id)
-        overview.subagentOpened(try XCTUnwrap(agent("failed", in: store)))
+        overview.toggleSubagent(try XCTUnwrap(agent("failed", in: store)))
+        XCTAssertEqual(overview.expandedSubagents, ["audit", "failed"])
         XCTAssertEqual(reads, 0)
         XCTAssertTrue(overview.inspectingSubagentIDs.isEmpty)
 
-        // One whose answer is missing has it from the record before the row is drawn again.
+        // One whose answer is missing has it from the record before its row is drawn open: when the
+        // card hears that the row opened, the answer is already the subagent's.
         store.updateSubagent(["subagent_id": "quiet", "description": "Quiet", "status": "completed"], id: task.id)
         overview.answerRecord = { _, _, agent in agent == "quiet" ? auditAnswer : nil }
-        overview.subagentOpened(try XCTUnwrap(agent("quiet", in: store)))
+        var answersWhenOpened: [String?] = []
+        let watch = overview.$expandedSubagents.dropFirst().sink { [weak store] _ in
+            answersWhenOpened.append(store?.run.subagents.first { $0.id == "quiet" }?.finalAnswer)
+        }
+        defer { watch.cancel() }
+        overview.toggleSubagent(try XCTUnwrap(agent("quiet", in: store)))
+        XCTAssertEqual(answersWhenOpened, [auditAnswer])
         XCTAssertEqual(agent("quiet", in: store)?.finalAnswer, auditAnswer)
         XCTAssertTrue(overview.inspectingSubagentIDs.isEmpty)
+
+        // A second click closes a row, and asks for nothing.
+        overview.toggleSubagent(try XCTUnwrap(agent("audit", in: store)))
+        XCTAssertEqual(overview.expandedSubagents, ["failed", "quiet"])
+        XCTAssertEqual(reads, 0)
     }
 
     func testTheSubagentsPanelTakesARecordedAnswerWithoutAskingTheHarness() throws {
@@ -397,8 +413,9 @@ final class SubagentAnswerTests: XCTestCase {
         let store = makeStore()
         defer { store.shutdown() }
         let (_, task) = openTask(in: store)
+        let overview = store.features.overview
         var reads = 0
-        store.features.overview.answerRecord = { _, _, _ in reads += 1; return nil }
+        overview.answerRecord = { _, _, _ in reads += 1; return nil }
         finishAudit(in: store, task: task)
         let size = CGSize(width: 420, height: 900)
         let window = render(OverviewCardHost(availableHeight: size.height).desktopEnvironment(store), size: size)
@@ -408,11 +425,13 @@ final class SubagentAnswerTests: XCTestCase {
         XCTAssertFalse(closed.contains("Audit findings"), "closed, the row is its title and its figures")
         XCTAssertTrue(replies(in: window, showing: "Audit findings").isEmpty)
 
-        // One click: the answer is in the card. There is no harness here to ask, and nothing is read.
+        // One click: the row is open and the answer is in the card. There is no harness here to
+        // ask, and nothing is read.
         let row = try XCTUnwrap(closed.line(containing: "Audit the tests"))
-        try await click(window, at: row.point) { !self.replies(in: window, showing: "Audit findings").isEmpty }
+        try await clickRow(window, at: row.point, of: "audit", in: overview, opens: true)
+        try await eventually(window, timeout: 2) { !self.replies(in: window, showing: "Audit findings").isEmpty }
         XCTAssertEqual(reads, 0, "the answer was already here")
-        XCTAssertTrue(store.features.overview.inspectingSubagentIDs.isEmpty)
+        XCTAssertTrue(overview.inspectingSubagentIDs.isEmpty)
 
         // It is drawn by the conversation's renderer: the same text a reply of it would hold, with
         // a heading, bold, a list, a table and a code block, and none of their Markdown source.
@@ -423,11 +442,12 @@ final class SubagentAnswerTests: XCTestCase {
             XCTAssertFalse(reply.string.contains(source), "the Markdown source \(source) is shown")
         }
         XCTAssertTrue(reply.string.contains("•\t") || reply.string.contains("◦\t"), "the list has bullets")
+        XCTAssertTrue(reply.string.contains("let verdict = \"ready\""), "the code is there, past where the card scrolls")
         let blocks = textBlocks(in: reply)
         XCTAssertTrue(blocks.contains { $0 is NSTextTableBlock }, "the table is a table")
-        XCTAssertTrue(blocks.contains { !($0 is NSTextTableBlock) && $0.backgroundColor != nil }, "the code sits in a filled block")
+        XCTAssertTrue(blocks.contains { $0 is MarkdownCodeCard }, "the code sits in a code card, as in a reply")
 
-        let opened = try await eventuallyRead(window) { $0.contains("Audit findings") && $0.contains("verdict") }
+        let opened = try await eventuallyRead(window) { $0.contains("Audit findings") && $0.contains("skipped") }
         for text in ["fixtures are ready", "Two suites were read", "ran clean", "Suite", "Verdict", "alpha", "passed", "beta", "skipped", "Read in full"] {
             XCTAssertTrue(opened.contains(text), "the card lacks \(text); it reads:\n\(opened.text)")
         }
@@ -441,15 +461,17 @@ final class SubagentAnswerTests: XCTestCase {
 
         // A second click on the row closes it again.
         let title = try XCTUnwrap(opened.line(containing: "Audit the tests"))
-        try await click(window, at: title.point) { self.replies(in: window, showing: "Audit findings").isEmpty }
+        try await clickRow(window, at: title.point, of: "audit", in: overview, opens: false)
+        try await eventually(window, timeout: 2) { self.replies(in: window, showing: "Audit findings").isEmpty }
     }
 
     func testTheCardShowsWhyASubagentEndedAndWhenNoAnswerWasRecorded() async throws {
         let store = makeStore()
         defer { store.shutdown() }
         let (_, task) = openTask(in: store)
+        let overview = store.features.overview
         store.updateSubagent(["subagent_id": "failed", "description": "Check the licenses", "subagent_type": "review", "status": "failed",
-                              "error": "The model **refused** the request."], id: task.id)
+                              "error": "The model **refused** it."], id: task.id)
         store.updateSubagent(["subagent_id": "quiet", "description": "Survey the renderers", "subagent_type": "explore", "status": "completed"], id: task.id)
         let size = CGSize(width: 420, height: 900)
         let window = render(OverviewCardHost(availableHeight: size.height).desktopEnvironment(store), size: size)
@@ -457,17 +479,14 @@ final class SubagentAnswerTests: XCTestCase {
 
         // A failure's reason is plain text: its asterisks are the model's, not emphasis.
         let closed = try await eventuallyRead(window) { $0.contains("Check the licenses") && $0.contains("Survey the renderers") }
-        try await click(window, at: try XCTUnwrap(closed.line(containing: "Check the licenses")).point) {
-            (try? ScreenText(window).contains("refused")) == true
-        }
+        try await clickRow(window, at: try XCTUnwrap(closed.line(containing: "Check the licenses")).point, of: "failed", in: overview, opens: true)
         let failed = try await eventuallyRead(window) { $0.contains("refused") }
         XCTAssertTrue(replies(in: window, showing: "refused").isEmpty, "a reason is not drawn as Markdown")
         XCTAssertFalse(failed.contains("Read in full"), "there is no answer to read")
 
         // A subagent that completed with no answer anywhere says so, rather than showing nothing.
-        try await click(window, at: try XCTUnwrap(failed.line(containing: "Survey the renderers")).point) {
-            (try? ScreenText(window).contains("No final answer was recorded")) == true
-        }
+        try await clickRow(window, at: try XCTUnwrap(failed.line(containing: "Survey the renderers")).point, of: "quiet", in: overview, opens: true)
+        try await eventuallyRead(window) { $0.contains("No final answer was recorded") }
         try writeSnapshot(window, named: "card-no-answer")
     }
 
@@ -553,7 +572,7 @@ final class SubagentAnswerTests: XCTestCase {
         let store = fixture.store
         let overview = store.features.overview
         overview.subagentCostDelay = 0.2
-        let size = CGSize(width: 1_100, height: 860)
+        let size = CGSize(width: 1_100, height: 960)
         let window = render(ConversationColumn(availableHeight: size.height).desktopEnvironment(store), size: size)
         defer { close(window) }
         // The card's band: the conversation's top-right corner, above the composer.
@@ -586,14 +605,17 @@ final class SubagentAnswerTests: XCTestCase {
 
         // 3. One click on the finished subagent: its answer is in the card, drawn as Markdown. It
         //    came with the news that the subagent finished, so the harness is never asked for it.
-        XCTAssertTrue(store.run.subagents.first?.finalAnswer?.contains("Fixture findings") == true)
+        let child = try XCTUnwrap(store.run.subagents.first)
+        XCTAssertTrue(child.finalAnswer?.contains("Fixture findings") == true)
         let row = try XCTUnwrap(billed.line(containing: "Inspect offline fixtures"))
-        try await click(window, at: row.point) { !self.replies(in: window, showing: "Fixture findings").isEmpty }
+        try await clickRow(window, at: row.point, of: child.id, in: overview, opens: true)
+        try await eventually(window, timeout: 2) { !self.replies(in: window, showing: "Fixture findings").isEmpty }
         let reply = try XCTUnwrap(replies(in: window, showing: "Fixture findings").first)
         XCTAssertFalse(reply.string.contains("##"))
         XCTAssertFalse(reply.string.contains("**"))
+        XCTAssertTrue(reply.string.contains("let verdict = \"ready\""))
         XCTAssertTrue(textBlocks(in: reply).contains { $0 is NSTextTableBlock }, "the answer's table is a table")
-        let answer = try await eventuallyRead(window, in: band) { $0.contains("Fixture findings") && $0.contains("verdict") }
+        let answer = try await eventuallyRead(window, in: band) { $0.contains("Fixture findings") && $0.contains("skipped") }
         for text in ["inspection", "Two fixtures were read", "alpha", "passed", "skipped", "Read in full"] {
             XCTAssertTrue(answer.contains(text), "the card lacks \(text); it reads:\n\(answer.text)")
         }
@@ -713,9 +735,14 @@ final class SubagentAnswerTests: XCTestCase {
         try await eventually(window) { !self.replies(in: window, showing: "Fixture findings").isEmpty }
         let reply = try XCTUnwrap(replies(in: window, showing: "Fixture findings").first)
         XCTAssertFalse(reply.string.contains("##"))
+        XCTAssertFalse(reply.string.contains("**"))
+        XCTAssertTrue(reply.string.contains("let verdict = \"ready\""), "all of the answer is there; the panel scrolls to its end")
         XCTAssertTrue(textBlocks(in: reply).contains { $0 is NSTextTableBlock })
-        let opened = try await eventuallyRead(window) { $0.contains("Fixture findings") && $0.contains("verdict") }
-        XCTAssertTrue(opened.contains("inspection completed"))
+        XCTAssertTrue(textBlocks(in: reply).contains { $0 is MarkdownCodeCard })
+        let opened = try await eventuallyRead(window) { $0.contains("Fixture findings") && $0.contains("skipped") }
+        for text in ["inspection completed", "Two fixtures were read", "ran without errors", "alpha", "passed"] {
+            XCTAssertTrue(opened.contains(text), "the panel lacks \(text); it reads:\n\(opened.text)")
+        }
         XCTAssertTrue(fixture.params(for: "_x.ai/subagent/get").isEmpty, "an answer that is here is not asked for again")
         try writeSnapshot(window, named: "panel-answer")
     }
@@ -793,6 +820,17 @@ final class SubagentAnswerTests: XCTestCase {
         return screen
     }
 
+    /// Clicks a subagent's row in the card and waits for it to be open, or closed. One click moves
+    /// it once: a row that opened and shut again would end as it began.
+    private func clickRow(_ window: NSWindow, at point: CGPoint, of id: String, in overview: OverviewPanelModel, opens: Bool,
+                          file: StaticString = #filePath, line: UInt = #line) async throws {
+        var changes: [[String]] = []
+        let watch = overview.$expandedSubagents.dropFirst().sink { changes.append($0.sorted()) }
+        defer { watch.cancel() }
+        try await click(window, at: point, file: file, line: line) { overview.expandedSubagents.contains(id) == opens }
+        XCTAssertEqual(changes.count, 1, "one click on \(id)'s row at \(point) moved the open rows through \(changes)", file: file, line: line)
+    }
+
     /// Clicks at a point in window coordinates, as the mouse would, and waits for `done`.
     private func click(_ window: NSWindow, at point: CGPoint, file: StaticString = #filePath, line: UInt = #line,
                        until done: () -> Bool) async throws {
@@ -809,6 +847,8 @@ final class SubagentAnswerTests: XCTestCase {
         if try await wait(window, timeout: 2, done) { return }
         // …or straight to the view under the pointer, should the window keep a click for itself.
         let target = content.hitTest(content.superview?.convert(point, from: nil) ?? point) ?? content
+        let lineage = sequence(first: target as NSView, next: \.superview).map { String(describing: type(of: $0)) }.joined(separator: " < ")
+        print("SubagentAnswerTests: a click at \(point) through the window was not enough; it lands on \(lineage)")
         if let down = event(.leftMouseDown) { target.mouseDown(with: down) }
         try await Task.sleep(nanoseconds: 30_000_000)
         if let up = event(.leftMouseUp) { target.mouseUp(with: up) }

@@ -247,6 +247,9 @@ final class OverviewPanelModel: ObservableObject {
     @Published private(set) var loadingPRs = false
     @Published private(set) var refreshingSubagents = false
     @Published private(set) var inspectingSubagentIDs: Set<String> = []
+    /// The subagents whose rows are open in the card. Held here rather than by the card: opening a
+    /// row may read its answer, and the card is drawn again from what this publishes.
+    @Published private(set) var expandedSubagents: Set<String> = []
     @Published private(set) var sendingMessageID: String?
     @Published var subagentNotice: String?
     /// Each task's session cost, as last read.
@@ -526,6 +529,17 @@ final class OverviewPanelModel: ObservableObject {
         Task { await inspectSubagent(agent.id) }
     }
 
+    /// Opens a subagent's row in the card, or closes it, at once. A finished subagent's answer is
+    /// in place before the row is drawn open: it is here already, or the harness's record has it.
+    func toggleSubagent(_ agent: SubagentState) {
+        var expanded = expandedSubagents
+        if expanded.remove(agent.id) == nil {
+            expanded.insert(agent.id)
+            subagentOpened(agent)
+        }
+        Self.withoutAnimation { expandedSubagents = expanded }
+    }
+
     /// Reads a subagent again: a running one's activity, a finished one's outcome and answer.
     func inspectSubagent(_ agentID: String) async {
         guard let store, let id = store.state.selectedConversationID else { return }
@@ -749,7 +763,6 @@ struct OverviewCard: View, Equatable {
     /// The most the card may take; past it, its sections scroll.
     let maxHeight: CGFloat
     @State private var expandedPRs: Set<Int> = []
-    @State private var expandedSubagents: Set<String> = []
     @State private var sectionsHeight: CGFloat = 0
 
     static let width: CGFloat = 320
@@ -1095,21 +1108,12 @@ struct OverviewCard: View, Equatable {
                     ForEach(subagents) { agent in
                         OverviewSubagentRowView(
                             agent: agent,
-                            isExpanded: expandedSubagents.contains(agent.id),
+                            isExpanded: overview.expandedSubagents.contains(agent.id),
                             isStopping: content.stoppingSubagents.contains(agent.id),
                             isInspecting: overview.inspectingSubagentIDs.contains(agent.id),
                             isSendingMessage: overview.sendingMessageID == agent.id,
                             canInteract: canInteract,
-                            onToggle: {
-                                var expanded = expandedSubagents
-                                if expanded.remove(agent.id) == nil {
-                                    expanded.insert(agent.id)
-                                    // A missing answer is read from the harness's record first, so
-                                    // the row opens with it already in place.
-                                    overview.subagentOpened(agent)
-                                }
-                                OverviewPanelModel.withoutAnimation { expandedSubagents = expanded }
-                            },
+                            onToggle: { overview.toggleSubagent(agent) },
                             onInspect: { Task { await overview.inspectSubagent(agent.id) } },
                             onOpenAnswer: { overview.openAnswer(agent.id) },
                             onCopyAnswer: { overview.copyAnswer(agent) },
