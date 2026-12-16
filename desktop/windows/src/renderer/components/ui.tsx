@@ -2,6 +2,7 @@
 // menus, switches and list keyboard navigation. Plain React; colours come from the theme variables.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
+import { t } from "@shared/l10n";
 import { XIcon } from "./icons";
 
 /** A modal sheet like the macOS app's `.sheet`: Esc or a click outside closes it. */
@@ -14,7 +15,7 @@ export function Sheet({ title, onClose, children, width = 560, footer, testID }:
       <div className="sheet" role="dialog" aria-modal="true" aria-label={typeof title === "string" ? title : undefined} style={{ width: `min(${width}px, 92vw)` }} data-testid={testID}>
         <div className="flex items-center gap-2 border-b border-line px-4 py-3">
           <h2 className="min-w-0 flex-1 truncate text-[15px] font-semibold">{title}</h2>
-          <button className="icon-btn" onClick={onClose} aria-label="Close"><XIcon size={16} /></button>
+          <button className="icon-btn" onClick={onClose} aria-label={t("close", "Close")}><XIcon size={16} /></button>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">{children}</div>
         {footer ? <div className="flex items-center justify-end gap-2 border-t border-line px-4 py-3">{footer}</div> : null}

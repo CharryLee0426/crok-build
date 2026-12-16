@@ -2,7 +2,7 @@
 // workflows, subagents, agent definitions, personas, the goal, memory and the saved plan. One sheet;
 // rows come from actions.refreshFeatures, switches and buttons go through toggleFeature/invokeFeature.
 import { useEffect, useMemo, useState } from "react";
-import { panelTitle, type FeaturePanel, type FeatureRow } from "@shared/features";
+import { actionLabel, actionPrompt, panelTitle, type FeaturePanel, type FeatureRow } from "@shared/features";
 import { t } from "@shared/l10n";
 import { renderMarkdown } from "../markdown/markdown";
 import { executeCommand, invokeFeature, loadSavedPlan, refreshFeatures, toggleFeature } from "../store/actions";
@@ -12,9 +12,6 @@ import { RefreshIcon } from "./icons";
 import { Empty, Sheet, Spinner, Toggle } from "./ui";
 
 const close = () => openPanel(null);
-
-/** Actions that need text from the user first, and what to ask. */
-const ARGUMENT_PROMPTS: Record<string, string> = { message: "Message to the subagent", use: "Arguments (optional)", run: "Arguments (optional)" };
 
 const PANEL_HINTS: Partial<Record<FeaturePanel, string>> = {
   mcps: "Servers from your Crok, Claude and Cursor configuration. Turn one off to hide its tools from this task.",
@@ -50,9 +47,9 @@ function RowsPanel({ panel }: { panel: FeaturePanel }) {
     return q ? rows.filter((r) => r.title.toLowerCase().includes(q) || r.subtitle.toLowerCase().includes(q)) : rows;
   }, [rows, query]);
   const act = (row: FeatureRow, action: string) => {
-    const key = action.toLowerCase();
-    if (key in ARGUMENT_PROMPTS) { setAsking({ row, action }); setArgument(""); return; }
-    void invokeFeature(panel, row, action).then(() => { if (key === "inspect") setExpanded(row.id); });
+    // Actions that take text from the person ask for it first (actionPrompt).
+    if (actionPrompt(action) !== null) { setAsking({ row, action }); setArgument(""); return; }
+    void invokeFeature(panel, row, action).then(() => { if (action.toLowerCase() === "inspect") setExpanded(row.id); });
   };
   const submitArgument = () => {
     if (!asking) return;
@@ -85,17 +82,17 @@ function RowsPanel({ panel }: { panel: FeaturePanel }) {
                 </button>
                 {row.actions.map((action) => panel === "agents" && action === "Inspect" && row.detailIsMarkdown ? (
                   // An answer that is here opens at once; only one that is missing is asked for.
-                  <button key={action} className="btn shrink-0" onClick={() => { setExpanded(row.id); openSheet({ kind: "subagentAnswer", id: row.id }); }} data-testid="feature-action">{t("overview_subagent_open_answer", "Read in full")}</button>
+                  <button key={action} className="btn shrink-0" onClick={() => { setExpanded(row.id); openSheet({ kind: "subagentAnswer", id: row.id }); }} data-testid="feature-action" data-action={action}>{t("overview_subagent_open_answer", "Read in full")}</button>
                 ) : (
-                  <button key={action} className="btn shrink-0" disabled={loading} onClick={() => act(row, action)} data-testid="feature-action">{action}</button>
+                  <button key={action} className="btn shrink-0" disabled={loading} onClick={() => act(row, action)} data-testid="feature-action" data-action={action}>{actionLabel(action)}</button>
                 ))}
                 {row.enabled !== null ? <Toggle checked={row.enabled} onChange={() => void toggleFeature(panel, row)} testID="feature-toggle" /> : null}
               </div>
               {asking?.row.id === row.id ? (
                 <div className="mt-2 flex gap-2">
-                  <input autoFocus className="field flex-1" placeholder={ARGUMENT_PROMPTS[asking.action.toLowerCase()]} value={argument} onChange={(e) => setArgument(e.target.value)}
+                  <input autoFocus className="field flex-1" data-testid="feature-action-input" placeholder={actionPrompt(asking.action) ?? ""} value={argument} onChange={(e) => setArgument(e.target.value)}
                     onKeyDown={(e) => { if (e.key === "Enter") submitArgument(); if (e.key === "Escape") { e.stopPropagation(); setAsking(null); } }} />
-                  <button className="btn btn-primary" onClick={submitArgument} disabled={asking.action.toLowerCase() === "message" && !argument.trim()}>{asking.action}</button>
+                  <button className="btn btn-primary" onClick={submitArgument} disabled={asking.action.toLowerCase() === "message" && !argument.trim()} data-testid="feature-action-submit" data-action={asking.action}>{actionLabel(asking.action)}</button>
                 </div>
               ) : null}
               {expanded === row.id && row.detail && row.detailIsMarkdown ? (

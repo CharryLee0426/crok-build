@@ -427,7 +427,7 @@ function SubagentAnswerSheet({ subagentID }: { subagentID: string }) {
       onClose={close} width={820} testID="subagent-answer-sheet"
       footer={<>
         {agent ? <span className="mr-auto text-[12px] text-muted">{subagentMetrics(agent)}</span> : null}
-        <button className="btn" disabled={answer === null} onClick={() => answer !== null && copy(answer)} data-testid="subagent-answer-copy">{copied ? t("copied", "Copied") : "Copy answer"}</button>
+        <button className="btn" disabled={answer === null} onClick={() => answer !== null && copy(answer)} data-testid="subagent-answer-copy">{copied ? t("copied", "Copied") : t("subagent_answer_copy", "Copy answer")}</button>
         <button className="btn btn-primary" onClick={close}>{t("done", "Done")}</button>
       </>}>
       <div className="px-2 py-2">
@@ -454,7 +454,7 @@ function TasksSubagents() {
               <div className="truncate text-[12.5px]"><span className="text-muted">{displayAgentName(agent.agentType) || "Subagent"} · </span>{agent.title}</div>
               <div className="text-[12px] text-muted">{agent.status.replace(/_/g, " ")}{failureReason(agent) ? ` · ${failureReason(agent)!.split("\n")[0]}` : ""}</div>
             </div>
-            {finalAnswer(agent) !== null ? <button className="btn" onClick={() => openSheet({ kind: "subagentAnswer", id: agent.id })} data-testid="tasks-subagent-answer">Answer</button> : null}
+            {finalAnswer(agent) !== null ? <button className="btn" onClick={() => openSheet({ kind: "subagentAnswer", id: agent.id })} data-testid="tasks-subagent-answer">{t("tasks_subagent_answer", "Answer")}</button> : null}
             {subagentIsRunning(agent) ? <button className="btn btn-danger" onClick={() => void invokeFeature("agents", subagentRows([agent])[0], "Stop")}>{t("stop", "Stop")}</button> : null}
           </div>
         ))}
@@ -868,7 +868,7 @@ function QueueSheet() {
               <button className="icon-btn" disabled={index === 0} onClick={() => move(index, -1)} title="Move up">↑</button>
               <button className="icon-btn" disabled={index === queue.length - 1} onClick={() => move(index, 1)} title="Move down">↓</button>
               <button className="btn" onClick={() => edit(index)}>{t("edit", "Edit")}</button>
-              <button className="btn" onClick={() => id && void interject(id, entry.id)}>{t("steer", "Steer")}</button>
+              <button className="btn" onClick={() => id && void interject(id, entry.id)}>{t("followup_steer", "Steer")}</button>
               <button className="icon-btn" onClick={() => id && removeQueued(id, entry.id)} title="Remove"><TrashIcon size={14} /></button>
             </div>
           ))}
@@ -1061,8 +1061,8 @@ function RememberSheet({ initial }: { initial: string }) {
       <div className="mb-2 flex items-center gap-2">
         {enhanced !== null ? (
           <div className="flex gap-1 rounded-lg bg-hover p-0.5 text-[12px]">
-            <button className={`rounded-md px-2 py-0.5 ${!showEnhanced ? "bg-surface" : "text-muted"}`} onClick={() => setShowEnhanced(false)}>Raw</button>
-            <button className={`rounded-md px-2 py-0.5 ${showEnhanced ? "bg-surface" : "text-muted"}`} onClick={() => setShowEnhanced(true)}>Enhanced</button>
+            <button className={`rounded-md px-2 py-0.5 ${!showEnhanced ? "bg-surface" : "text-muted"}`} onClick={() => setShowEnhanced(false)}>{t("remember_raw", "Raw")}</button>
+            <button className={`rounded-md px-2 py-0.5 ${showEnhanced ? "bg-surface" : "text-muted"}`} onClick={() => setShowEnhanced(true)}>{t("remember_enhanced", "Enhanced")}</button>
           </div>
         ) : null}
         <div className="flex-1" />

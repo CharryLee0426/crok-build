@@ -262,7 +262,7 @@ describe("the tables", () => {
 });
 
 describe("call sites (testEveryCallSiteMatchesTheEnglishTable)", () => {
-  const MODULES = ["acp-client", "transcript", "commands", "session", "a2ui", "device-call", "math", "tokens", "l10n"];
+  const MODULES = ["acp-client", "transcript", "commands", "session", "a2ui", "device-call", "math", "tokens", "l10n", "features"];
   const CALL = /\bt(?:Count)?\(\s*"((?:[^"\\]|\\.)*)",\s*"((?:[^"\\]|\\.)*)"/g;
 
   it("names a key whose English is the call's, in each shared module this suite covers", () => {

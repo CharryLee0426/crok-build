@@ -3,6 +3,7 @@
 // action sends, ported from FeaturePanels.swift and ExtensionManagement.swift.
 import type { JsonObject } from "./acp-client";
 import { displayAgentName } from "./agents";
+import { t } from "./l10n";
 import { finalAnswer, type GoalState, type SubagentState } from "./session";
 
 export type FeaturePanel =
@@ -203,6 +204,49 @@ export function actionRequests(panel: FeaturePanel, r: FeatureRow, action: strin
     case "memory:forget":
       return [{ method: "_x.ai/memory/forget", params: { sessionId: session, id: r.id } }];
     default: return [];
+  }
+}
+
+/**
+ * What each action's button says, in the interface language. A row's `actions` hold English ids
+ * ("Use", "Sign in"…) that `actionRequests`, `invokeFeature` and the panels match on and the harness
+ * is sent: only what is shown is translated, so the ids never change with the language.
+ */
+const ACTION_LABELS: Record<string, () => string> = {
+  restart: () => t("feature_action_restart", "Restart"),
+  "sign in": () => t("feature_action_sign_in", "Sign in"),
+  use: () => t("feature_action_use", "Use"),
+  run: () => t("feature_action_run", "Run"),
+  reload: () => t("feature_action_reload", "Reload"),
+  install: () => t("feature_action_install", "Install"),
+  uninstall: () => t("feature_action_uninstall", "Uninstall"),
+  inspect: () => t("feature_action_inspect", "Inspect"),
+  forget: () => t("feature_action_forget", "Forget"),
+  message: () => t("feature_action_message", "Message"),
+  stop: () => t("feature_action_stop", "Stop"),
+  status: () => t("feature_action_status", "Status"),
+  pause: () => t("feature_action_pause", "Pause"),
+  resume: () => t("feature_action_resume", "Resume"),
+  clear: () => t("feature_action_clear", "Clear"),
+};
+
+/** Every action id a row can offer, as the rows spell them. */
+export const FEATURE_ACTIONS: readonly string[] = [
+  "Restart", "Sign in", "Use", "Run", "Reload", "Install", "Uninstall", "Inspect", "Forget", "Message", "Stop", "Status", "Pause", "Resume", "Clear",
+];
+
+/** An action's button label in the interface language; an id the app does not know is shown as it is. */
+export function actionLabel(action: string): string {
+  const key = action.toLowerCase();
+  return Object.hasOwn(ACTION_LABELS, key) ? ACTION_LABELS[key]!() : action;
+}
+
+/** What to ask for before an action that takes text from the person, in the interface language; null when it takes none. */
+export function actionPrompt(action: string): string | null {
+  switch (action.toLowerCase()) {
+    case "message": return t("feature_action_message_prompt", "Message to the subagent");
+    case "use": case "run": return t("feature_action_arguments_prompt", "Arguments (optional)");
+    default: return null;
   }
 }
 

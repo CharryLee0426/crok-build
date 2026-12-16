@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator } from "@playwright/test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -6,7 +6,8 @@ import { launch, openProject, sendPrompt, waitForIdle, type Launched } from "./a
 
 // What the app calls the default agent and where its guides live. The harness reports the build agents by their
 // canonical ids (grok-build, grok-build-plan); the app shows them as crok-build and never as grok-build. `/docs`
-// opens the guides on crok.chenli.dev in the interface language.
+// opens the guides on crok.chenli.dev in the interface language. And in that language (Japanese here), the
+// extension panels' buttons say their actions in Japanese while the harness still gets each action's English id.
 
 let crok: Launched;
 
@@ -63,4 +64,98 @@ test("/docs opens the guides in the interface language", async () => {
   await expect.poll(opened).toEqual(["https://crok.chenli.dev/docs/ja", "https://crok.chenli.dev/docs/ja?q=hooks"]);
   await sendPrompt(page, "/guides サブエージェント");
   await expect.poll(async () => (await opened()).at(-1)).toBe(`https://crok.chenli.dev/docs/ja?q=${encodeURIComponent("サブエージェント")}`);
+});
+
+// Every label an extension panel's row or footer button shows in English. None may show in a Japanese window.
+const ENGLISH_ACTION_LABELS = [
+  "Restart", "Sign in", "Use", "Run", "Reload", "Install", "Uninstall", "Inspect", "Forget", "Message", "Stop", "Status", "Pause",
+  "Resume", "Clear", "Refresh", "Done", "Read in full", "Marketplace", "Add a note",
+];
+
+/** Checks that a panel's buttons say their actions in Japanese, and returns the actions' English ids. */
+async function expectJapaneseActions(panel: Locator): Promise<string[]> {
+  const actions = panel.getByTestId("feature-action");
+  await expect(actions.first()).toBeVisible();
+  const ids: string[] = [];
+  for (const action of await actions.all()) {
+    const id = (await action.getAttribute("data-action")) ?? "";
+    const label = ((await action.textContent()) ?? "").trim();
+    expect(label, `the ${id} button`).not.toBe("");
+    expect(label, `the ${id} button says it in Japanese`).not.toMatch(/[A-Za-z]/);
+    ids.push(id);
+  }
+  const labels = (await panel.getByRole("button").allTextContents()).map((text) => text.trim());
+  for (const english of ENGLISH_ACTION_LABELS) expect(labels, `no button says ${english}`).not.toContain(english);
+  await expect(panel.getByTestId("feature-refresh")).toHaveText("更新");
+  await expect(panel.getByRole("button", { name: "閉じる" })).toBeVisible();
+  return ids;
+}
+
+test("the extension panels show no English action labels", async () => {
+  const { page } = crok;
+  const panel = page.getByTestId("feature-panel");
+  const panels: Array<[string, string[]]> = [
+    ["/skills", ["Use"]],
+    ["/config-agents", ["Inspect"]],
+    ["/personas", ["Inspect"]],
+    ["/mcps", ["Restart"]],
+  ];
+  for (const [command, ids] of panels) {
+    await sendPrompt(page, command);
+    await expect(panel, command).toBeVisible();
+    expect(new Set(await expectJapaneseActions(panel)), command).toEqual(new Set(ids));
+    await page.keyboard.press("Escape");
+    await expect(panel).toBeHidden();
+  }
+});
+
+test("a skill's Use asks in Japanese and still runs the skill", async () => {
+  const { page } = crok;
+  const panel = page.getByTestId("feature-panel");
+  await sendPrompt(page, "/skills");
+  await expect(panel).toBeVisible();
+  const use = panel.getByTestId("feature-row").first().getByTestId("feature-action");
+  await expect(use).toHaveText("使用");
+  await use.click();
+  await expect(panel.getByTestId("feature-action-input")).toHaveAttribute("placeholder", "引数（任意）");
+  await expect(panel.getByTestId("feature-action-submit")).toHaveText("使用");
+  await panel.getByTestId("feature-action-input").fill("最新の差分");
+  await panel.getByTestId("feature-action-submit").click();
+  // The English "Use" leaves the skill's command in the prompt, as in English.
+  await expect(panel).toBeHidden();
+  await expect(page.getByTestId("prompt-input")).toHaveValue(/^\/\S*code-review 最新の差分$/);
+  await page.getByTestId("prompt-input").fill("");
+});
+
+test("a running subagent's buttons are Japanese and still reach the harness", async () => {
+  const { page } = crok;
+  const panel = page.getByTestId("feature-panel");
+  await sendPrompt(page, "fixture:subagents fixture:wait");
+  await expect(page.getByTestId("stop-button")).toBeVisible();
+  await page.getByTestId("subagent-strip").click();
+  await expect(panel).toBeVisible();
+  await expect(panel.getByTestId("feature-action")).toHaveCount(3);
+  expect(await expectJapaneseActions(panel)).toEqual(["Inspect", "Message", "Stop"]);
+  await expect(panel.getByTestId("feature-action")).toHaveText(["確認", "メッセージ", "停止"]);
+
+  await panel.locator('[data-testid="feature-action"][data-action="Message"]').click();
+  await expect(panel.getByTestId("feature-action-input")).toHaveAttribute("placeholder", "サブエージェントへのメッセージ");
+  await expect(panel.getByTestId("feature-action-submit")).toHaveText("メッセージ");
+  await expect(panel.getByTestId("feature-action-submit")).toBeDisabled();
+  await panel.getByTestId("feature-action-input").fill("進み具合は？");
+  await panel.getByTestId("feature-action-submit").click();
+  await expect(panel.getByTestId("feature-action-input")).toBeHidden();
+  await expect(panel.getByTestId("feature-error")).toBeHidden();
+
+  // 停止 sends the English "Stop": the harness cancels the subagent, and its row offers only 確認 (Inspect).
+  await panel.locator('[data-testid="feature-action"][data-action="Stop"]').click();
+  await expect(panel.getByTestId("feature-action")).toHaveCount(1);
+  await expect(panel.getByTestId("feature-action")).toHaveAttribute("data-action", "Inspect");
+  await expect(panel.getByTestId("feature-action")).toHaveText("確認");
+  await expect(panel.getByTestId("feature-row")).toContainText("cancelled");
+
+  await page.keyboard.press("Escape");
+  await expect(panel).toBeHidden();
+  await page.getByTestId("stop-button").click();
+  await waitForIdle(page);
 });

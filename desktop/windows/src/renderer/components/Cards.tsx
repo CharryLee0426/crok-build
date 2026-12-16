@@ -104,7 +104,7 @@ export function QuestionCard({ request, conversationID }: { request: QuestionReq
         ))}
       </div>
       <div className="flex justify-end gap-2 px-3 pb-3">
-        <button className="btn" onClick={() => answer(request, null, conversationID)}>{t("skip", "Skip")}</button>
+        <button className="btn" onClick={() => answer(request, null, conversationID)}>{t("question_skip", "Skip")}</button>
         <button className="btn btn-primary" disabled={!ready} onClick={() => answer(request, questionResponse(request.questions, selections, notes), conversationID)} data-testid="question-submit">
           {t("submit", "Submit")}
         </button>

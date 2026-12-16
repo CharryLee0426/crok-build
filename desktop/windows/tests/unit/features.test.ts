@@ -1,10 +1,11 @@
 // Extension panels: the rows each `_x.ai/<panel>/list` answer becomes and the requests each switch and
 // button sends (macOS FeaturePanels.swift, ExtensionManagement.swift; ExtensionFeatureTests).
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import {
-  actionRequests, FEATURE_PANELS, featureRows, goalRows, hookEventLabel, listMethod, noticeFrom, panelTitle, SESSIONLESS_PANELS, subagentRows,
-  toggleRequest, useDraft, type FeatureRow,
+  actionLabel, actionPrompt, actionRequests, FEATURE_ACTIONS, FEATURE_PANELS, featureRows, goalRows, hookEventLabel, listMethod, noticeFrom, panelTitle,
+  SESSIONLESS_PANELS, subagentRows, toggleRequest, useDraft, type FeatureRow,
 } from "@shared/features";
+import { LANGUAGE_CODES, setLanguage, textIn } from "@shared/l10n";
 import type { GoalState, SubagentState } from "@shared/session";
 
 const row = (r: Partial<FeatureRow> & { id: string }): FeatureRow => ({ title: r.id, subtitle: "", detail: "", enabled: null, actions: [], payload: {}, ...r });
@@ -198,5 +199,100 @@ describe("useDraft and noticeFrom", () => {
     expect(noticeFrom({ message: "  " })).toBeNull();
     expect(noticeFrom({ message: 3 })).toBeNull();
     expect(noticeFrom({})).toBeNull();
+  });
+});
+
+describe("action labels", () => {
+  afterEach(() => setLanguage("auto"));
+
+  /** Every action any row can offer, from rows built the way each panel builds them. */
+  const offered = (): string[] => {
+    const goal = (status: string): GoalState => ({ id: "g", objective: "Ship", status, phase: "working", tokensUsed: 0, elapsedMS: 0, detail: "" });
+    const agent = (status: string): SubagentState => ({ id: status, title: "", agentType: "explore", status, toolCalls: 0, tokensUsed: 0, turns: 0, detail: "" });
+    const rows = [
+      ...featureRows("mcps", { servers: [{ name: "m", session: { authRequired: true } }] }),
+      ...featureRows("skills", { skills: [{ name: "s" }] }),
+      ...featureRows("plugins", { plugins: [{ name: "p" }] }),
+      ...featureRows("hooks", { hooks: [{ name: "h" }] }),
+      ...featureRows("workflows", { workflows: [{ name: "w" }] }),
+      ...featureRows("marketplace", { plugins: [{ name: "a", installed: true }, { name: "b" }] }),
+      ...featureRows("personas", { personas: ["r"] }),
+      ...featureRows("agentDefinitions", { agents: ["explore"] }),
+      ...featureRows("memory", { memories: [{ text: "note" }] }),
+      ...subagentRows([agent("running"), agent("completed")]),
+      ...goalRows(goal("active")), ...goalRows(goal("paused")),
+    ];
+    return [...new Set(rows.flatMap((r) => r.actions))];
+  };
+
+  it("cover every action a row offers", () => {
+    const actions = offered();
+    expect(actions.length).toBeGreaterThanOrEqual(14);
+    for (const action of actions) expect(FEATURE_ACTIONS, action).toContain(action);
+  });
+
+  it("say the action's own English in English", () => {
+    setLanguage("en");
+    for (const action of FEATURE_ACTIONS) expect(actionLabel(action)).toBe(action);
+  });
+
+  it("come from the catalog in every language, and are not English in Chinese or Japanese", () => {
+    for (const code of LANGUAGE_CODES) {
+      setLanguage(code);
+      for (const action of FEATURE_ACTIONS) {
+        const key = `feature_action_${action.toLowerCase().replace(/ /g, "_")}`;
+        expect(textIn(key, code), `${code} lacks ${key}`).toBeTruthy();
+        expect(actionLabel(action), `${code} ${action}`).toBe(textIn(key, code));
+        if (code === "zh-Hans" || code === "ja") expect(actionLabel(action), `${code} ${action}`).not.toMatch(/[A-Za-z]/);
+      }
+    }
+  });
+
+  it("translate the labels the panels show", () => {
+    setLanguage("ja");
+    expect(actionLabel("Use")).toBe("使用");
+    expect(actionLabel("Inspect")).toBe("確認");
+    expect(actionLabel("Sign in")).toBe("サインイン");
+    setLanguage("zh-Hans");
+    expect(actionLabel("Use")).toBe("使用");
+    expect(actionLabel("Restart")).toBe("重新启动");
+    setLanguage("es");
+    expect(actionLabel("Uninstall")).toBe("Desinstalar");
+    setLanguage("fr");
+    expect(actionLabel("Forget")).toBe("Oublier");
+    setLanguage("de");
+    expect(actionLabel("Resume")).toBe("Fortsetzen");
+  });
+
+  it("read an id in any case, and show one the app does not know as it is", () => {
+    setLanguage("de");
+    expect(actionLabel("INSPECT")).toBe(actionLabel("Inspect"));
+    expect(actionLabel("sign in")).toBe("Anmelden");
+    expect(actionLabel("Deploy")).toBe("Deploy");
+    expect(actionLabel("toString"), "not an object's built-in name").toBe("toString");
+    expect(actionLabel("")).toBe("");
+  });
+
+  it("leave the ids the rows hold and the requests they send in English", () => {
+    setLanguage("en");
+    const english = { rows: offered(), requests: actionRequests("mcps", row({ id: "linear" }), "Sign in", "s") };
+    for (const code of LANGUAGE_CODES) {
+      setLanguage(code);
+      expect(offered(), code).toEqual(english.rows);
+      expect(actionRequests("mcps", row({ id: "linear" }), "Sign in", "s"), code).toEqual(english.requests);
+      expect(subagentRows([{ id: "a", title: "", agentType: "explore", status: "running", toolCalls: 0, tokensUsed: 0, turns: 0, detail: "" }])[0].actions, code)
+        .toEqual(["Inspect", "Message", "Stop"]);
+    }
+  });
+
+  it("ask for text before Message, Use and Run only, in the interface language", () => {
+    setLanguage("en");
+    expect(actionPrompt("Message")).toBe("Message to the subagent");
+    expect(actionPrompt("Use")).toBe("Arguments (optional)");
+    expect(actionPrompt("run")).toBe("Arguments (optional)");
+    for (const action of ["Inspect", "Stop", "Restart", "Deploy"]) expect(actionPrompt(action), action).toBeNull();
+    setLanguage("ja");
+    expect(actionPrompt("Message")).toBe("サブエージェントへのメッセージ");
+    expect(actionPrompt("Use")).toBe("引数（任意）");
   });
 });
