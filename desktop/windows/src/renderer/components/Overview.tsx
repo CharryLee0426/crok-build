@@ -1,6 +1,7 @@
 // The Overview card (macOS OverviewPanel): it floats over the conversation's top-right corner with what
 // the task has cost, the project's changes, its pull requests and the task's subagents.
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { displayAgentName } from "@shared/agents";
 import { t } from "@shared/l10n";
 import { changeSummary, costFromUsageFile, costFromUsageResponse, costHeadline, costPrecise, mayUndercount, mergeCost, type ChangeSummary, type SessionCost } from "@shared/overview";
 import { repoWebURL, type PullRequestInfo, type PullRequestSnapshot } from "@shared/pull-requests";
@@ -282,7 +283,7 @@ function SubagentRow({ agent, taskID }: { agent: SubagentState; taskID: string }
       await inspect();
     })();
   };
-  const parts = [agent.agentType, agent.turns ? `${agent.turns} turns` : "", agent.toolCalls ? `${agent.toolCalls} tools` : ""].filter(Boolean);
+  const parts = [displayAgentName(agent.agentType), agent.turns ? `${agent.turns} turns` : "", agent.toolCalls ? `${agent.toolCalls} tools` : ""].filter(Boolean);
   const send = () => { if (!message.trim()) return; void invokeFeature("agents", row, "Message", message.trim()); setMessage(""); };
   return (
     <div className="rounded-md px-1 py-1 hover:bg-hover" data-testid="overview-subagent">

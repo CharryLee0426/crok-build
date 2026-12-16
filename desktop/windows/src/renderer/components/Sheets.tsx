@@ -9,6 +9,7 @@ import {
 } from "@shared/doctor";
 import { graphWidth, layoutGraph, laneColor } from "@shared/git-graph";
 import type { GitCommit } from "@shared/ipc";
+import { displayAgentName } from "@shared/agents";
 import { t } from "@shared/l10n";
 import type { MemoryNoteMode } from "@shared/memory-notes";
 import { REWIND_MODES, previewSummary, rewindModeTitle, type RewindMode, type RewindPoint, type RewindPreview } from "@shared/rewind";
@@ -420,7 +421,7 @@ function SubagentAnswerSheet({ subagentID }: { subagentID: string }) {
   const [copied, copy] = useCopy();
   const answer = agent ? finalAnswer(agent) : null;
   const reason = agent ? failureReason(agent) : null;
-  const subtitle = agent ? `${agent.agentType || "Subagent"} · ${agent.status.replace(/_/g, " ")}` : "The subagent is no longer in this task.";
+  const subtitle = agent ? `${displayAgentName(agent.agentType) || "Subagent"} · ${agent.status.replace(/_/g, " ")}` : "The subagent is no longer in this task.";
   return (
     <SheetFrame title={<span>{agent?.title ?? "Subagent"} <span className="text-[12.5px] font-normal text-muted" data-testid="subagent-answer-subtitle">{subtitle}</span></span>}
       onClose={close} width={820} testID="subagent-answer-sheet"
@@ -450,7 +451,7 @@ function TasksSubagents() {
         {ordered.map((agent) => (
           <div key={agent.id} className="flex items-start gap-3 px-3 py-2" data-testid="tasks-subagent">
             <div className="min-w-0 flex-1">
-              <div className="truncate text-[12.5px]"><span className="text-muted">{agent.agentType || "Subagent"} · </span>{agent.title}</div>
+              <div className="truncate text-[12.5px]"><span className="text-muted">{displayAgentName(agent.agentType) || "Subagent"} · </span>{agent.title}</div>
               <div className="text-[12px] text-muted">{agent.status.replace(/_/g, " ")}{failureReason(agent) ? ` · ${failureReason(agent)!.split("\n")[0]}` : ""}</div>
             </div>
             {finalAnswer(agent) !== null ? <button className="btn" onClick={() => openSheet({ kind: "subagentAnswer", id: agent.id })} data-testid="tasks-subagent-answer">Answer</button> : null}

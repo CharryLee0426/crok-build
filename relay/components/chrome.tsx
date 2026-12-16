@@ -6,6 +6,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
+import { docsPath } from "@/lib/docs/manifest";
 import { LANG_NAMES, LANGS } from "@/lib/i18n";
 import type { LangChoice } from "@/lib/i18n";
 import { useI18n } from "./I18nProvider";
@@ -165,13 +166,18 @@ export function LanguageSelect({ className = "" }: { className?: string }) {
 }
 
 export function Footer({ className = "" }: { className?: string }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   return (
     <footer
       className={`flex flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-6 text-xs text-faint sm:px-6 ${className}`}
     >
       <span>{t("footer_note")}</span>
-      <LanguageSelect />
+      <span className="flex items-center gap-4">
+        <Link href={docsPath(lang)} className="hover:text-fg">
+          {t("docs_title")}
+        </Link>
+        <LanguageSelect />
+      </span>
     </footer>
   );
 }

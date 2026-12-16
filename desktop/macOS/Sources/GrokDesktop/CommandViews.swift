@@ -60,6 +60,7 @@ struct FeatureBrowser: View {
         guard !search.isEmpty else { return store.featureRows }
         return store.featureRows.filter {
             $0.title.localizedCaseInsensitiveContains(search) || $0.subtitle.localizedCaseInsensitiveContains(search)
+                || (panel == .agentDefinitions && AgentCatalog.displayName($0.title).localizedCaseInsensitiveContains(search))
                 || $0.detail.localizedCaseInsensitiveContains(search)
         }
     }

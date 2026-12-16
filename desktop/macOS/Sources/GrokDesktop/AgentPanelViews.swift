@@ -18,9 +18,9 @@ struct AgentDefinitionsPanelView: View {
             if !store.featureRows.isEmpty {
                 HStack(spacing: 6) {
                     Image(systemName: "sparkle").font(.system(size: 11)).foregroundStyle(Theme.accent).accessibilityHidden(true)
-                    Text("New sessions start with ").foregroundStyle(Theme.muted) + Text(resolvedDefault).fontWeight(.medium) + Text(extensions.agentConfig.configuredDefault == nil ? " (the harness default)." : ".").foregroundStyle(Theme.muted)
-                }.font(.system(size: 12))
-                if let configured = extensions.agentConfig.configuredDefault, configured != resolvedDefault {
+                    Text("New sessions start with ").foregroundStyle(Theme.muted) + Text(AgentCatalog.displayName(resolvedDefault)).fontWeight(.medium) + Text(extensions.agentConfig.configuredDefault == nil ? " (the harness default)." : ".").foregroundStyle(Theme.muted)
+                }.font(.system(size: 12)).accessibilityIdentifier("agentDefinitions.defaultLine")
+                if let configured = extensions.agentConfig.configuredDefault, AgentCatalog.canonicalName(configured) != resolvedDefault, configured != resolvedDefault {
                     Label("config.toml names '\(configured)', which wasn't found.", systemImage: "exclamationmark.triangle").font(.system(size: 12)).foregroundStyle(.orange)
                 }
             }
@@ -30,6 +30,8 @@ struct AgentDefinitionsPanelView: View {
 
     private func card(_ row: FeatureRow) -> some View {
         let name = row.payload["name"] as? String ?? row.title
+        let shownName = AgentCatalog.displayName(name)
+        let isConfiguredDefault = extensions.agentConfig.configuredDefault.map(AgentCatalog.canonicalName) == name
         let scope = row.payload["scope"] as? String ?? ""
         let isActive = extensions.activeAgent == name
         let content = row.payload["content"] as? String
@@ -38,7 +40,7 @@ struct AgentDefinitionsPanelView: View {
             HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(spacing: 6) {
-                        Text(name).font(.system(size: 14, weight: .semibold)).textSelection(.enabled)
+                        Text(shownName).font(.system(size: 14, weight: .semibold)).textSelection(.enabled)
                         ExtensionBadge(text: scope)
                         if name == resolvedDefault { ExtensionBadge(text: "Default", symbol: "star.fill", tone: .accent) }
                         if isActive { ExtensionBadge(text: "Active in this task", symbol: "circle.fill", tone: .accent) }
@@ -54,12 +56,12 @@ struct AgentDefinitionsPanelView: View {
                             if content == nil { store.invokeFeature(row, panel: .agentDefinitions, action: "Inspect") }
                         }
                     }.disabled(disabled && content == nil).help("View the agent definition")
-                    Button(extensions.agentConfig.configuredDefault == name ? "Clear default" : "Set as default") {
+                    Button(isConfiguredDefault ? "Clear default" : "Set as default") {
                         extensions.toggleDefaultAgent(row, available: available)
                     }.disabled(disabled)
                     Toggle("Enabled", isOn: Binding(get: { row.enabled ?? true }, set: { _ in store.toggleFeature(row, panel: .agentDefinitions) }))
                         .toggleStyle(.switch).labelsHidden().controlSize(.small).disabled(disabled)
-                        .help("Whether new sessions can use '\(name)'").accessibilityLabel("Enable \(name)")
+                        .help("Whether new sessions can use '\(shownName)'").accessibilityLabel("Enable \(shownName)")
                 }.buttonStyle(SubtleButtonStyle()).font(.system(size: 12, weight: .medium))
             }
             if showing, let content { AgentDefinitionBox(text: content) }

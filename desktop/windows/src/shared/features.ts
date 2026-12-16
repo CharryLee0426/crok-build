@@ -2,6 +2,7 @@
 // definitions, personas, goals and memory. The rows each harness response becomes and the requests each
 // action sends, ported from FeaturePanels.swift and ExtensionManagement.swift.
 import type { JsonObject } from "./acp-client";
+import { displayAgentName } from "./agents";
 import { finalAnswer, type GoalState, type SubagentState } from "./session";
 
 export type FeaturePanel =
@@ -128,7 +129,7 @@ export function featureRows(panel: FeaturePanel, result: JsonObject, commands: {
     }
     case "agentDefinitions":
       return (Array.isArray(result.agents) ? result.agents : []).filter((n): n is string => typeof n === "string").map((name) =>
-        row({ id: `bundled:${name}`, title: name, subtitle: "Bundled", actions: ["Inspect"], enabled: true, payload: { kind: "agents", name, scope: "bundled" } }));
+        row({ id: `bundled:${name}`, title: displayAgentName(name), subtitle: "Bundled", actions: ["Inspect"], enabled: true, payload: { kind: "agents", name, scope: "bundled" } }));
     case "memory":
       return objects(result.memories ?? result.entries ?? result.notes).map((item, index) => {
         const text = s(item.text) ?? s(item.content) ?? s(item.summary) ?? "";
@@ -142,7 +143,7 @@ export function featureRows(panel: FeaturePanel, result: JsonObject, commands: {
 export function subagentRows(subagents: readonly SubagentState[]): FeatureRow[] {
   return subagents.map((agent) => row({
     id: agent.id, title: agent.title || agent.id,
-    subtitle: [agent.agentType, agent.status, `${agent.toolCalls} tools`, `${agent.tokensUsed} tokens`].filter(Boolean).join(" · "),
+    subtitle: [displayAgentName(agent.agentType), agent.status, `${agent.toolCalls} tools`, `${agent.tokensUsed} tokens`].filter(Boolean).join(" · "),
     detail: agent.detail, actions: agent.status === "running" ? ["Inspect", "Message", "Stop"] : ["Inspect"],
     payload: { address: agent.address ?? null },
     ...(finalAnswer(agent) !== null ? { detailIsMarkdown: true } : {}),

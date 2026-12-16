@@ -27,6 +27,8 @@ export interface LaunchOptions {
   git?: boolean;
   /** Keep the state of an earlier launch (pass its home). */
   home?: string;
+  /** The project folder's name ("project" by default). */
+  projectName?: string;
 }
 
 function electronBinary(): string {
@@ -37,7 +39,7 @@ function electronBinary(): string {
 
 export async function launch(options: LaunchOptions = {}): Promise<Launched> {
   const home = options.home ?? fs.mkdtempSync(path.join(os.tmpdir(), "crok-e2e-"));
-  const project = path.join(home, "project");
+  const project = path.join(home, options.projectName ?? "project");
   fs.mkdirSync(project, { recursive: true });
   for (const [name, text] of Object.entries(options.files ?? { "README.md": "# Fixture project\n" })) {
     fs.mkdirSync(path.dirname(path.join(project, name)), { recursive: true });

@@ -365,6 +365,43 @@ final class ExtensionFeatureTests: XCTestCase {
         XCTAssertEqual(AgentConfigWriter.resolvedDefault(configured: "codex", available: [], environment: [:]), "codex")
     }
 
+    func testBuildAgentsAreShownAsCrokBuild() {
+        XCTAssertEqual(AgentCatalog.displayName("grok-build"), "crok-build")
+        XCTAssertEqual(AgentCatalog.displayName("grok-build-plan"), "crok-build-plan")
+        XCTAssertEqual(AgentCatalog.displayName("grok-build-plan-no-subagents"), "crok-build-plan-no-subagents")
+        XCTAssertEqual(AgentCatalog.displayName("grok-build-orchestrator"), "crok-build-orchestrator")
+        for name in AgentCatalog.resolvableBuiltins {
+            let shown = AgentCatalog.displayName(name)
+            XCTAssertFalse(shown.contains("grok"), "\(name) is shown as \(shown)")
+            XCTAssertEqual(AgentCatalog.canonicalName(shown), name, "what is shown names the same agent")
+        }
+        // Names that are not the harness's Build agents are shown as they are.
+        for name in ["explore", "general-purpose", "release-captain", "tools:reviewer", "grok-build-mine", "grok-builder", ""] {
+            XCTAssertEqual(AgentCatalog.displayName(name), name)
+        }
+        XCTAssertEqual(AgentCatalog.canonicalName("crok-build-mine"), "crok-build-mine")
+        XCTAssertEqual(AgentCatalog.canonicalName("explore"), "explore")
+        XCTAssertFalse(AgentCatalog.builtins.map { AgentCatalog.displayName($0.name) }.contains { $0.contains("grok") })
+    }
+
+    func testResolvedDefaultAcceptsTheShownCrokBuildNames() {
+        XCTAssertEqual(AgentConfigWriter.resolvedDefault(configured: "crok-build", available: [], environment: [:]), "grok-build")
+        XCTAssertEqual(AgentConfigWriter.resolvedDefault(configured: "crok-build-plan", available: [], environment: [:]), "grok-build-plan")
+        XCTAssertEqual(AgentConfigWriter.resolvedDefault(configured: nil, available: [], environment: ["CROK_AGENT": "crok-build"]), "grok-build")
+        XCTAssertEqual(AgentConfigWriter.resolvedDefault(configured: nil, available: [], environment: ["CROK_AGENT": "crok_build_concise"]), "grok-build-concise")
+        // A person's own agent literally named crok-build keeps its name.
+        XCTAssertEqual(AgentConfigWriter.resolvedDefault(configured: "crok-build", available: ["crok-build"], environment: [:]), "crok-build")
+        XCTAssertEqual(AgentCatalog.displayName(AgentConfigWriter.resolvedDefault(configured: nil, available: [], environment: [:])), "crok-build-plan")
+    }
+
+    func testSubagentRowShowsTheCrokBuildName() {
+        var agent = SubagentState(id: "a1")
+        agent.update(["subagent_type": "grok-build", "status": "running", "description": "Fix it"])
+        XCTAssertEqual(agent.row.subtitle, "crok-build · running")
+        agent.update(["subagent_type": "explore"])
+        XCTAssertEqual(agent.row.subtitle, "explore · running")
+    }
+
     // MARK: Wire payloads
 
     func testActionPayloadShapes() throws {

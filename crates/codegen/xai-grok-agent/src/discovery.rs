@@ -269,6 +269,13 @@ fn by_name_in_cwd_with_home(
     if let Some(def) = load_project_definition_by_name(name, cwd) {
         return Some(def);
     }
+    // A built-in's shown name (`crok-build`) finds a project file that shadows the built-in's id (`grok-build`).
+    let id = crate::config::canonical_agent_name(name);
+    if id != name
+        && let Some(def) = load_project_definition_by_name(id, cwd)
+    {
+        return Some(def);
+    }
 
     by_name_with_home(name, home, grok_home)
 }
@@ -1002,6 +1009,46 @@ mod tests {
         let def = def.unwrap();
         assert_eq!(def.name, "grok-build");
         assert_eq!(def.scope, AgentScope::BuiltIn);
+    }
+
+    #[test]
+    fn crok_build_names_find_the_build_builtins() {
+        let tmp = tempfile::tempdir().unwrap();
+        for (shown, id) in [
+            ("crok-build", "grok-build"),
+            ("crok-build-plan", "grok-build-plan"),
+            ("crok-build-concise", "grok-build-concise"),
+        ] {
+            let def = by_name(shown).unwrap_or_else(|| panic!("{shown} resolves"));
+            assert_eq!(def.name, id);
+            let def = by_name_in_cwd(shown, tmp.path()).unwrap();
+            assert_eq!(def.name, id);
+            assert_eq!(def.scope, AgentScope::BuiltIn);
+        }
+    }
+
+    #[test]
+    fn crok_build_name_finds_a_project_file_shadowing_grok_build() {
+        let tmp = tempfile::tempdir().unwrap();
+        let agents_dir = tmp.path().join(".grok").join("agents");
+        fs::create_dir_all(&agents_dir).unwrap();
+        write_agent_file(&agents_dir, "grok-build.md", "grok-build", "Custom build");
+
+        let def = by_name_in_cwd("crok-build", tmp.path()).unwrap();
+        assert_eq!(def.scope, AgentScope::Project);
+        assert_eq!(def.description, "Custom build");
+    }
+
+    #[test]
+    fn a_project_agent_literally_named_crok_build_wins_over_the_alias() {
+        let tmp = tempfile::tempdir().unwrap();
+        let agents_dir = tmp.path().join(".grok").join("agents");
+        fs::create_dir_all(&agents_dir).unwrap();
+        write_agent_file(&agents_dir, "crok-build.md", "crok-build", "Mine");
+
+        let def = by_name_in_cwd("crok-build", tmp.path()).unwrap();
+        assert_eq!(def.name, "crok-build");
+        assert_eq!(def.description, "Mine");
     }
 
     // ── all_subagents / merge_subagents tests ───────────────────────

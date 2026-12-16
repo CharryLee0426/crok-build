@@ -2,12 +2,13 @@
 
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { docsPath } from "@/lib/docs/manifest";
 import type { MessageKey } from "@/lib/i18n";
 import type { ProjectGroup, SessionRow } from "@/lib/types";
 import { AccountAvatar, ComputerAvatar } from "./avatars";
 import { Footer } from "./chrome";
 import { useI18n } from "./I18nProvider";
-import { BoltIcon, ChevronDownIcon, ComputerIcon, PhoneIcon, SearchIcon, ShieldIcon, SparkIcon } from "./icons";
+import { BoltIcon, BookIcon, ChevronDownIcon, ComputerIcon, PhoneIcon, SearchIcon, ShieldIcon, SparkIcon } from "./icons";
 import { ForumRow } from "./left/rows";
 import { ButtonLink, Code, CrokLogo } from "./ui";
 
@@ -107,7 +108,7 @@ function Step({ n, title, children }: { n: number; title: string; children: Reac
 
 /** `/` for visitors who are not signed in: what remote control is, how to start, and the way in. */
 export function Landing() {
-  const { t, tx } = useI18n();
+  const { t, tx, lang } = useI18n();
   const groups = demoGroups(t);
   const cmd = <Code>crok remote login</Code>;
   return (
@@ -116,9 +117,15 @@ export function Landing() {
         <Link href="/" className="flex items-center">
           <CrokLogo size={26} name={t("app_name")} />
         </Link>
-        <ButtonLink href="/sign-in" size="sm" tone="secondary">
-          {t("sign_in")}
-        </ButtonLink>
+        <nav className="flex items-center gap-2">
+          <Link href={docsPath(lang)} className="inline-flex items-center gap-1.5 px-2 text-sm font-medium text-muted hover:text-fg">
+            <BookIcon size={16} />
+            {t("docs_nav")}
+          </Link>
+          <ButtonLink href="/sign-in" size="sm" tone="secondary">
+            {t("sign_in")}
+          </ButtonLink>
+        </nav>
       </header>
 
       <main className="flex-1">

@@ -379,6 +379,13 @@ export const ReadIcon = (p: IconProps) => (
     <path d="m8.5 11.3 2.4 2.4 4.6-4.7" />
   </Icon>
 );
+export const BookIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M4.5 5.5A1.5 1.5 0 0 1 6 4h12.5v13H6a1.5 1.5 0 0 0-1.5 1.5v-13Z" />
+    <path d="M4.5 18.5A1.5 1.5 0 0 0 6 20h12.5v-3" />
+    <path d="M8.5 8h6" />
+  </Icon>
+);
 export const ReorderIcon = (p: IconProps) => (
   <Icon {...p}>
     <path d="M8 19V5M4.5 8.5 8 5l3.5 3.5M16 5v14M12.5 15.5 16 19l3.5-3.5" />

@@ -458,7 +458,7 @@ Browse the built-in How-to Guides, open the online Build docs, or jump straight 
 ```
 
 - Bare `/docs` (or `/docs how-to`) opens the How-to Guides picker.
-- `/docs web` opens https://docs.x.ai/build/overview in your browser.
+- `/docs web` opens the online docs at https://crok.chenli.dev/docs in your browser, in the interface language: these guides, translated into English, 简体中文, 日本語, Español, Français and Deutsch, with screenshots.
 - `/docs <title>` opens a specific guide by case-insensitive title match.
 
 ### `/tutorial`

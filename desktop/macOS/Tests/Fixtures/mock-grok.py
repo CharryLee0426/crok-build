@@ -50,6 +50,77 @@ import time
 import urllib.parse
 import zlib
 
+# CROK_FIXTURE_DOCS=1 (or a language code: en, zh-Hans, ja, es, fr, de) is for the online docs' screenshots (desktop/windows/tests/screenshots): what the fixture shows
+# reads like a real project instead of "fixture", and the default reply answers the screenshots' prompt. The protocol,
+# the ids the app sends back and every test (which never set it) are unchanged.
+DOCS_LANG = {"": "", "1": "en"}.get(os.environ.get("CROK_FIXTURE_DOCS", ""), os.environ.get("CROK_FIXTURE_DOCS", ""))
+DOCS_MODE = bool(DOCS_LANG)
+# The plan's two steps and the reply, in the interface language the screenshot is taken in.
+DOCS_PLAN = {
+    "en": ("Find the settings page and its theme state", "Add the switch and a test"),
+    "zh-Hans": ("找到设置页面及其主题状态", "添加开关和测试"),
+    "ja": ("設定ページとテーマの状態を確認する", "スイッチとテストを追加する"),
+    "es": ("Buscar la página de ajustes y su estado de tema", "Añadir el interruptor y una prueba"),
+    "fr": ("Trouver la page des réglages et l'état du thème", "Ajouter l'interrupteur et un test"),
+    "de": ("Einstellungsseite und Theme-Zustand finden", "Schalter und Test hinzufügen"),
+}
+DOCS_CODE = '```tsx\n<Switch checked={theme === "dark"} onChange={toggleTheme} label="Dark mode" />\n```'
+DOCS_ANSWERS = {
+    "en": ("## Dark mode is in\n\nI added a **Dark mode** switch to the Appearance section of the settings page.\n\n"
+           "- `useTheme()` keeps the choice in `localStorage` and follows the system until you pick one\n"
+           "- The switch sets `data-theme` on `<html>`, so every page picks up the dark palette\n"
+           "- A new test turns it on, reloads, and checks it stays on\n\n" + DOCS_CODE + "\n\nAll 214 tests pass."),
+    "zh-Hans": ("## 深色模式已加好\n\n我在设置页面的“外观”部分加了一个 **深色模式** 开关。\n\n"
+                "- `useTheme()` 把选择保存在 `localStorage` 里，在你选择之前跟随系统\n"
+                "- 开关会设置 `<html>` 上的 `data-theme`，所有页面都会使用深色配色\n"
+                "- 新增的测试会打开它、刷新页面，并检查它保持开启\n\n" + DOCS_CODE + "\n\n214 个测试全部通过。"),
+    "ja": ("## ダークモードを追加しました\n\n設定ページの「外観」セクションに **ダークモード** のスイッチを追加しました。\n\n"
+           "- `useTheme()` は選択を `localStorage` に保存し、選ぶまではシステムの設定に従います\n"
+           "- スイッチが `<html>` の `data-theme` を設定するので、すべてのページがダークの配色になります\n"
+           "- 新しいテストでオンにして再読み込みし、オンのままか確認します\n\n" + DOCS_CODE + "\n\n214 件のテストがすべて通りました。"),
+    "es": ("## El modo oscuro ya está\n\nAñadí un interruptor de **Modo oscuro** en la sección Apariencia de la página de ajustes.\n\n"
+           "- `useTheme()` guarda la elección en `localStorage` y sigue al sistema hasta que elijas uno\n"
+           "- El interruptor pone `data-theme` en `<html>`, así que todas las páginas usan la paleta oscura\n"
+           "- Una prueba nueva lo activa, recarga y comprueba que sigue activado\n\n" + DOCS_CODE + "\n\nLas 214 pruebas pasan."),
+    "fr": ("## Le mode sombre est en place\n\nJ'ai ajouté un interrupteur **Mode sombre** dans la section Apparence de la page des réglages.\n\n"
+           "- `useTheme()` garde le choix dans `localStorage` et suit le système tant que vous n'en avez pas choisi\n"
+           "- L'interrupteur définit `data-theme` sur `<html>`, donc toutes les pages prennent la palette sombre\n"
+           "- Un nouveau test l'active, recharge la page et vérifie qu'il reste activé\n\n" + DOCS_CODE + "\n\nLes 214 tests passent."),
+    "de": ("## Der Dunkelmodus ist da\n\nIch habe im Bereich „Darstellung“ der Einstellungsseite einen Schalter **Dunkelmodus** hinzugefügt.\n\n"
+           "- `useTheme()` speichert die Wahl in `localStorage` und folgt dem System, bis Sie eine treffen\n"
+           "- Der Schalter setzt `data-theme` auf `<html>`, sodass jede Seite die dunkle Palette übernimmt\n"
+           "- Ein neuer Test schaltet ihn ein, lädt neu und prüft, dass er eingeschaltet bleibt\n\n" + DOCS_CODE + "\n\nAlle 214 Tests bestehen."),
+}
+DOCS_ANSWER = DOCS_ANSWERS.get(DOCS_LANG, DOCS_ANSWERS["en"])
+DOCS_TEXT = [
+    ("Grok Build (fixture)", "GLM-5.3"),
+    ("Grok Fast (fixture)", "GLM-5.3 Flash"),
+    ("Explore the desktop harness (fixture)", "Fix the flaky login test"),
+    ("Preview desktop fixture", "Read src/settings/SettingsPage.tsx"),
+    ("Inspect the fixture", DOCS_PLAN.get(DOCS_LANG, DOCS_PLAN["en"])[0]),
+    ("Summarize the result", DOCS_PLAN.get(DOCS_LANG, DOCS_PLAN["en"])[1]),
+    ("Review a change using the offline skill", "Review a change for bugs, style and missing tests"),
+    ("Review with an offline plugin skill", "Review a change against the team's checklist"),
+    ("Offline review skill", "Review a change"),
+    ("Fixture review", "Code review"),
+    ("Plugin review", "Team review"),
+    ("/fixture/skills/review/SKILL.md", "~/.crok/skills/code-review/SKILL.md"),
+    ("/fixture/plugins/review/SKILL.md", "~/.crok/plugins/team-tools/skills/review/SKILL.md"),
+    ("fixture-tools", "team-tools"),
+    ("fixture-review", "code-review"),
+    ("Fixture files", "GitHub"),
+    ("fixture-files", "github"),
+    ("/fixture/never-executed", "github-mcp-server"),
+    ("Read offline fixture data", "Search issues and pull requests"),
+    ("read_fixture", "search_issues"),
+    ("Inspect fixture context usage", "Show context usage"),
+    ("Compact fixture context", "Compact the conversation"),
+    ("Clear fixture context", "Clear the conversation"),
+    ("Set or manage a fixture goal", "Set or manage a goal"),
+    ("Manage fixture MCP servers", "Manage MCP servers"),
+    ("Offline fixture completed. No commands were executed and no files were changed.", "Read 84 lines."),
+]
+
 
 def fixture_png(width, height, hue):
     """A small gradient PNG, so image fixtures show something recognizable without Pillow."""
@@ -638,7 +709,11 @@ Final paragraph.
     def emit(self, message):
         with self.output_lock:
             try:
-                sys.stdout.write(json.dumps({"jsonrpc": "2.0", **message}, ensure_ascii=False) + "\n")
+                line = json.dumps({"jsonrpc": "2.0", **message}, ensure_ascii=False)
+                if DOCS_MODE:
+                    for before, after in DOCS_TEXT:
+                        line = line.replace(before, after)
+                sys.stdout.write(line + "\n")
                 sys.stdout.flush()
             except BrokenPipeError:
                 os._exit(0)
@@ -1090,6 +1165,8 @@ Final paragraph.
                 return
             self.update(session_id, {"sessionUpdate": "tool_call_update", "toolCallId": tool_id, "status": "completed", "content": [{"type": "content", "content": {"type": "text", "text": detail}}]})
             answer = "## Ready to build\n\nThis is an **offline test fixture**, connected over the same ACP transport as Crok Build.\n\n- Streamed conversation and tool activity\n- Project-scoped tasks and session history\n- Native approvals, model selection, and workspace changes\n\n```swift\nlet nextStep = \"Build something useful\"\n```\n\nThe installed app uses its bundled Crok runtime automatically."
+            if DOCS_MODE:
+                answer = DOCS_ANSWER
             if attachments:
                 names = ", ".join(block.get("name") or block.get("mimeType", "image") for block in attachments)
                 answer += "\n\nReceived {} attachment(s): {}.".format(len(attachments), names)
@@ -1297,8 +1374,8 @@ Final paragraph.
             else:
                 self.result(request_id, {"result": {"kind": "accepted", "messageId": "fixture-steering-message"}})
         elif method == "_x.ai/bundle/status":
-            self.result(request_id, {"result": {"hasCache": True, "version": "fixture-1", "agents": ["fixture-explorer"],
-                "personas": ["fixture-researcher"], "roles": [], "skills": [],
+            self.result(request_id, {"result": {"hasCache": True, "version": "fixture-1", "agents": ["grok-build", "grok-build-plan", "general-purpose", "explore", "plan", "browser-use"] if DOCS_MODE else ["fixture-explorer"],
+                "personas": ["researcher"] if DOCS_MODE else ["fixture-researcher"], "roles": [], "skills": [],
                 "personaDetails": [{"name": "fixture-researcher", "description": "Investigate offline fixture data", "hasInputs": False, "hasOutputs": False}]}})
         elif method == "_x.ai/bundle/entry/get":
             if (params.get("kind"), params.get("name")) not in [("agent", "fixture-explorer"), ("persona", "fixture-researcher")]:

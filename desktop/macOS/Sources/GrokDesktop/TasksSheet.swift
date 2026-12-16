@@ -108,7 +108,7 @@ private struct TasksBoardView: View, Equatable {
                 section("Subagents", count: subagents.count, symbol: "person.2") {
                     ForEach(subagents) { agent in
                         TasksItemRow(status: agent.status, tone: tone(forStatus: agent.status), spinning: agent.isRunning,
-                                     kind: agent.agentType.isEmpty ? "Subagent" : agent.agentType, title: agent.title, detail: agent.detail, elapsed: nil) {
+                                     kind: agent.agentType.isEmpty ? "Subagent" : AgentCatalog.displayName(agent.agentType), title: agent.title, detail: agent.detail, elapsed: nil) {
                             if agent.hasAnswer {
                                 Button("Answer") { openAnswer(agent.id) }
                             }

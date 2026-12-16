@@ -10,8 +10,8 @@ Remote control lets you follow and steer the sessions running on this computer f
 - see the session's info: model, thinking level, folder, branch, tokens, cost and context.
 
 It goes through a **relay** you run yourself: a Convex deployment with a small web app on Vercel (sign-in with GitHub or
-Google through Clerk). Setting one up is described in [`relay/README.md`](../../../../../relay/README.md) in the
-repository; how it works, in [`relay/DESIGN.md`](../../../../../relay/DESIGN.md).
+Google through Clerk). Its code is in [`relay/`](../../../../../relay) in the
+repository.
 
 Signing in here is **optional** and **separate from model-provider sign-in**: it links this computer to your
 remote-control account and has nothing to do with model keys. Until you sign in, nothing leaves this computer.
@@ -69,7 +69,7 @@ The footer shows **● remote** while the link is up (**○ remote** while it co
 enabled = true                                  # mirror sessions while signed in (default)
 ```
 
-`CROK_REMOTE_CONTROL=0` turns it off for one run. Only to run a relay of your own (`relay/README.md`): `[remote] url` or
+`CROK_REMOTE_CONTROL=0` turns it off for one run. Only to run a relay of your own (`relay/`): `[remote] url` or
 `CROK_REMOTE_URL` replaces the built-in one.
 
 ## Checking

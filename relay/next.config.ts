@@ -41,6 +41,8 @@ export default function config(phase: string): NextConfig {
     // `*.dev.tsx` routes (the /preview gallery with fake data) exist only under `next dev`; builds never see them.
     pageExtensions: phase === PHASE_DEVELOPMENT_SERVER ? ["dev.tsx", "tsx", "ts"] : ["tsx", "ts"],
     env: { CROK_WEB_VERSION: webVersion() },
+    // The online docs read their Markdown at request time (lib/docs/content.ts): ship it with the docs' functions.
+    outputFileTracingIncludes: { "/docs/**": ["./content/docs/**/*"] },
     async headers() {
       return [{ source: "/:path*", headers: securityHeaders }];
     },

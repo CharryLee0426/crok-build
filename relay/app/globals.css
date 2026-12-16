@@ -622,3 +622,136 @@ html.reordering * {
   user-select: none !important;
   -webkit-user-select: none !important;
 }
+
+/*
+ * The online docs (/docs, components/docs). The guides use the chat's Markdown styles (`.md`) at reading size, with
+ * room between sections, anchors that appear on hover, and screenshots as framed figures.
+ */
+.docs-prose {
+  font-size: 15.5px;
+  line-height: 1.7;
+  overflow-x: visible;
+}
+.docs-prose > * + * {
+  margin-top: 1em;
+}
+.docs-prose h2 {
+  font-size: 1.45em;
+  margin-top: 2.2em;
+  padding-bottom: 0.35em;
+  border-bottom: 1px solid var(--line);
+}
+.docs-prose h3 {
+  font-size: 1.18em;
+  margin-top: 1.8em;
+}
+.docs-prose h4 {
+  font-size: 1.02em;
+  margin-top: 1.5em;
+}
+.docs-prose :is(h2, h3, h4, h5, h6) {
+  scroll-margin-top: 5.5rem;
+}
+.docs-prose .footnotes li {
+  scroll-margin-top: 5.5rem;
+}
+.docs-prose .docs-anchor {
+  margin-left: 0.4em;
+  color: var(--faint);
+  text-decoration: none;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.docs-prose .docs-heading:hover .docs-anchor,
+.docs-prose .docs-anchor:focus-visible {
+  opacity: 1;
+}
+.docs-prose .docs-anchor:hover {
+  color: var(--accent-text);
+}
+.docs-prose :is(h2, h3, h4):target {
+  color: var(--accent-text);
+}
+.docs-prose blockquote {
+  border-left-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--fg);
+  border-radius: 0 10px 10px 0;
+  padding: 0.6em 0.9em;
+}
+.docs-prose hr {
+  margin: 2em 0;
+}
+.docs-prose table {
+  font-size: 0.9em;
+}
+.docs-prose .docs-figure {
+  margin: 1.4em 0;
+}
+.docs-prose .docs-figure-link {
+  /* As wide as the screenshot (a phone-width one stays narrow), at most the column. */
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  margin-inline: auto;
+  text-decoration: none;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--canvas);
+  box-shadow: var(--shadow);
+}
+.docs-prose .docs-figure img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+.docs-prose figcaption {
+  margin-top: 0.6em;
+  font-size: 0.86em;
+  color: var(--muted);
+  text-align: center;
+}
+.docs-prose a.docs-external::after {
+  content: "↗";
+  margin-left: 0.1em;
+  font-size: 0.8em;
+  text-decoration: none;
+  display: inline-block;
+}
+.docs-nav-link {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  border-radius: 8px;
+  padding: 0.35rem 0.6rem;
+  color: var(--muted);
+}
+.docs-nav-link:hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+.docs-nav-link[aria-current="page"] {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-weight: 550;
+}
+.docs-nav-badge {
+  flex-shrink: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  padding: 0 0.25rem;
+  font-size: 10px;
+  line-height: 1.5;
+  color: var(--faint);
+}
+.docs-pager-link {
+  display: block;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 0.8rem 1rem;
+}
+.docs-pager-link:hover {
+  border-color: var(--accent);
+  background: var(--hover);
+}

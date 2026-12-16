@@ -101,7 +101,7 @@ struct SubagentAnswerSheet: View {
 
     private func subtitle(_ agent: SubagentState?) -> String {
         guard let agent else { return "The subagent is no longer in this task." }
-        let kind = agent.agentType.isEmpty ? "Subagent" : agent.agentType
+        let kind = agent.agentType.isEmpty ? "Subagent" : AgentCatalog.displayName(agent.agentType)
         return "\(kind) · \(agent.status.replacingOccurrences(of: "_", with: " "))"
     }
 

@@ -231,7 +231,7 @@ struct SubagentState: Identifiable, Equatable {
     var metricsSummary: String { "\(turns) turns · \(toolCalls) tool calls · \(tokensUsed) tokens" }
 
     var row: FeatureRow {
-        FeatureRow(id: id, title: title, subtitle: "\(agentType) · \(status)",
+        FeatureRow(id: id, title: title, subtitle: "\(AgentCatalog.displayName(agentType)) · \(status)",
             detail: detail.isEmpty ? metricsSummary : detail,
             actions: status == "running" ? ["Inspect", "Stop"] + (address == nil ? [] : ["Message"]) : ["Inspect"],
             detailIsMarkdown: finalAnswer != nil)

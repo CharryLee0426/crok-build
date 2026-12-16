@@ -17,7 +17,7 @@ use ratatui::style::{Modifier, Style};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use unicode_width::UnicodeWidthStr;
-use xai_grok_agent::config::{AgentDefinition, AgentScope, BuiltinAgentName};
+use xai_grok_agent::config::{AgentDefinition, AgentScope, BuiltinAgentName, display_agent_name};
 use xai_grok_i18n::{tl, tlf, tlm};
 use xai_grok_shell::agent::config::AgentSelectionConfig;
 use xai_grok_tools::implementations::skills::discovery::extract_first_paragraph;
@@ -65,6 +65,13 @@ pub struct AgentListEntry {
     pub is_builtin: bool,
     pub expanded: bool,
     pub definition: AgentDefinition,
+}
+impl AgentListEntry {
+    /// The name the modal shows: built-in `grok-build*` agents read `crok-build*`; `name` stays the id
+    /// that config.toml and the harness use.
+    pub fn display_name(&self) -> std::borrow::Cow<'_, str> {
+        display_agent_name(&self.name)
+    }
 }
 /// Kind of inline message shown in the agents modal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -923,7 +930,7 @@ fn synthesize_agent_markdown(entry: &AgentListEntry) -> String {
             "*{}*\n",
             tlf(
                 "{name} uses the base system prompt with no additional instructions.",
-                &[("name", &entry.name)],
+                &[("name", &entry.display_name())],
             ),
         )
     }
@@ -955,7 +962,9 @@ impl AgentsModalState {
             .iter()
             .enumerate()
             .filter(|(_, e)| {
-                e.name.to_lowercase().contains(&q) || e.description.to_lowercase().contains(&q)
+                e.name.to_lowercase().contains(&q)
+                    || e.display_name().to_lowercase().contains(&q)
+                    || e.description.to_lowercase().contains(&q)
             })
             .map(|(i, _)| i)
             .collect()
@@ -1466,6 +1475,7 @@ fn render_agents_tab(
                 .filter(|&(is_shown, ..)| is_shown)
                 .map(|(_, text, style, gap)| RowTag { text, style, gap })
                 .collect();
+                let shown_name = entry.display_name();
                 let row = ListRow {
                     expand: Some(entry.expanded),
                     status: if entry.enabled {
@@ -1473,7 +1483,7 @@ fn render_agents_tab(
                     } else {
                         RowStatus::Disabled
                     },
-                    name: &entry.name,
+                    name: &shown_name,
                     tags: &tags,
                     detail: None,
                     is_selected,
@@ -2163,7 +2173,11 @@ fn handle_agents_tab_key(state: &mut AgentsModalState, key: &KeyEvent) -> Agents
         KeyCode::Enter | KeyCode::Char('o') => {
             if let Some(entry) = state.agents.get(state.selected) {
                 if let Some(ref path) = entry.source_path {
-                    let title = format!("{} \u{00b7} {}", entry.name, tl("prompt extension"));
+                    let title = format!(
+                        "{} \u{00b7} {}",
+                        entry.display_name(),
+                        tl("prompt extension")
+                    );
                     return AgentsModalOutcome::ViewAgent {
                         title,
                         source_path: Some(path.clone()),
@@ -2171,7 +2185,11 @@ fn handle_agents_tab_key(state: &mut AgentsModalState, key: &KeyEvent) -> Agents
                     };
                 }
                 if entry.definition.prompt_body.is_some() {
-                    let title = format!("{} \u{00b7} {}", entry.name, tl("prompt extension"));
+                    let title = format!(
+                        "{} \u{00b7} {}",
+                        entry.display_name(),
+                        tl("prompt extension")
+                    );
                     return AgentsModalOutcome::ViewAgent {
                         title,
                         source_path: None,
@@ -2210,12 +2228,12 @@ fn handle_agents_tab_key(state: &mut AgentsModalState, key: &KeyEvent) -> Agents
                         state.message = Some(if is_already_default {
                             AgentsModalMessage::info(tlf(
                                 "Cleared: new sessions use '{name}'",
-                                &[("name", &state.default_agent)],
+                                &[("name", &display_agent_name(&state.default_agent))],
                             ))
                         } else {
                             AgentsModalMessage::info(tlf(
                                 "New sessions will start with '{name}'",
-                                &[("name", &state.default_agent)],
+                                &[("name", &display_agent_name(&state.default_agent))],
                             ))
                         });
                     }
@@ -2236,12 +2254,12 @@ fn handle_agents_tab_key(state: &mut AgentsModalState, key: &KeyEvent) -> Agents
                         state.message = Some(AgentsModalMessage::info(if new_enabled {
                             tlf(
                                 "Enabled '{name}' — applies to new sessions",
-                                &[("name", &name)],
+                                &[("name", &display_agent_name(&name))],
                             )
                         } else {
                             tlf(
                                 "Disabled '{name}' — applies to new sessions",
-                                &[("name", &name)],
+                                &[("name", &display_agent_name(&name))],
                             )
                         }));
                     }
@@ -3458,5 +3476,54 @@ mod tests {
             .find(|e| e.name == "my-plugin:reviewer")
             .expect("disabled plugin agent stays visible in the list");
         assert!(!entry.enabled);
+    }
+    #[test]
+    fn builtin_build_agents_are_shown_as_crok_build() {
+        let plugin_root = tempfile::tempdir().unwrap();
+        let registry = plugin_registry_with_reviewer(plugin_root.path());
+        let cwd = tempfile::tempdir().unwrap();
+        let entries = build_agent_list(cwd.path(), &HashMap::new(), Some(&registry));
+        let build = entries
+            .iter()
+            .find(|e| e.name == "grok-build")
+            .expect("the default agent keeps its id for config.toml and the harness");
+        assert_eq!(build.display_name(), "crok-build");
+        for entry in &entries {
+            assert!(
+                !entry.display_name().contains("grok-build"),
+                "{} is shown as {}",
+                entry.name,
+                entry.display_name()
+            );
+        }
+        let reviewer = entries
+            .iter()
+            .find(|e| e.name == "my-plugin:reviewer")
+            .expect("plugin agent listed");
+        assert_eq!(reviewer.display_name(), "my-plugin:reviewer");
+    }
+    #[test]
+    fn agent_search_finds_build_agents_by_the_name_shown() {
+        let cwd = tempfile::tempdir().unwrap();
+        let mut state = AgentsModalState::new(
+            cwd.path(),
+            &HashMap::new(),
+            &BundleState::default(),
+            None,
+            None,
+            None,
+        );
+        for query in ["crok-build", "grok-build"] {
+            state.set_search_query(query);
+            let names: Vec<String> = state
+                .filtered_indices()
+                .into_iter()
+                .map(|i| state.agents[i].name.clone())
+                .collect();
+            assert!(
+                names.iter().any(|n| n == "grok-build"),
+                "{query} finds the build agent: {names:?}"
+            );
+        }
     }
 }

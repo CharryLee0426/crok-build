@@ -10,7 +10,8 @@ import {
   actionRequests, featureRows, goalRows, listMethod, noticeFrom, SESSIONLESS_PANELS, subagentRows, toggleRequest, useDraft,
   type FeaturePanel, type FeatureRow,
 } from "@shared/features";
-import { parseLanguage, t } from "@shared/l10n";
+import { onlineDocsURL } from "@shared/docs";
+import { parseLanguage, resolvedCode, t } from "@shared/l10n";
 import { nextTheme, parseTheme, themeName, unknownThemeMessage } from "@shared/themes";
 import { parseDoctorRequest } from "@shared/doctor";
 import { modeForListedPaths, rememberContext, type MemoryNoteMode } from "@shared/memory-notes";
@@ -164,8 +165,7 @@ export function executeCommand(name: string, args = ""): void {
 }
 
 function docsURL(topic: string): string {
-  const base = "https://github.com/CharryLee0426/crok-build";
-  return topic ? `${base}/search?q=${encodeURIComponent(topic)}&type=code` : `${base}#readme`;
+  return onlineDocsURL(resolvedCode(), topic);
 }
 
 function debugReport(): string {

@@ -49,6 +49,23 @@ enum AgentCatalog {
         "codex", "opencode", "general-purpose", "explore", "plan", "browser-use", "grok-build-orchestrator",
     ]
 
+    /// The name a person sees for an agent. The harness's Build agents keep their upstream ids
+    /// (`grok-build`, `grok-build-plan`, …) in config.toml and sessions; this fork shows them as
+    /// `crok-build…`, as the terminal does. Every other name, a person's own `grok-build-mine`
+    /// included, is shown as it is.
+    static func displayName(_ name: String) -> String {
+        guard name.hasPrefix("grok-build"), resolvableBuiltins.contains(name) else { return name }
+        return "crok" + name.dropFirst("grok".count)
+    }
+
+    /// The id of an agent named the way it is shown: `crok-build-plan` is `grok-build-plan`, as the
+    /// harness also accepts. Other names are returned unchanged.
+    static func canonicalName(_ name: String) -> String {
+        guard name.hasPrefix("crok-build") else { return name }
+        let id: String = "grok" + name.dropFirst("crok".count)
+        return resolvableBuiltins.contains(id) ? id : name
+    }
+
     static func entries(cwd: URL, home: URL = AgentCatalog.userHome, grokHome: URL = GrokPaths.home,
                         bundledNames: [String] = [], pluginAgents: [(plugin: String, agent: String)] = []) -> [AgentDefinitionEntry] {
         var entries = builtins.map { AgentDefinitionEntry(name: $0.name, description: $0.description, scope: .builtIn) }
@@ -208,14 +225,20 @@ enum AgentConfigWriter {
     /// the harness default `grok-build-plan`.
     static func resolvedDefault(configured: String?, available: [String], environment: [String: String] = ProcessInfo.processInfo.environment) -> String {
         let known = Set(available).union(AgentCatalog.resolvableBuiltins)
-        if let configured, known.contains(configured) { return configured }
+        /// A name as written, else the built-in its shown name (`crok-build`) stands for.
+        func resolve(_ name: String) -> String? {
+            if known.contains(name) { return name }
+            let id = AgentCatalog.canonicalName(name)
+            return known.contains(id) ? id : nil
+        }
+        if let configured, let name = resolve(configured) { return name }
         switch environment["CROK_AGENT"]?.trimmingCharacters(in: .whitespaces) {
         case "browser-use"?, "browser_use"?: return "browser-use"
-        case "grok-build-concise"?, "grok_build_concise"?: return "grok-build-concise"
+        case "grok-build-concise"?, "grok_build_concise"?, "crok-build-concise"?, "crok_build_concise"?: return "grok-build-concise"
         case let value? where value.hasPrefix("/"):
             let text = (try? String(contentsOfFile: value, encoding: .utf8)) ?? ""
             return AgentCatalog.frontMatter(text)?.name ?? "grok-build-plan"
-        case let value? where !value.isEmpty: return known.contains(value) ? value : "grok-build-plan"
+        case let value? where !value.isEmpty: return resolve(value) ?? "grok-build-plan"
         default: return "grok-build-plan"
         }
     }

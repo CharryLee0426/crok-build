@@ -1667,7 +1667,7 @@ private struct OverviewSubagentRowView: View {
                                     .lineLimit(isExpanded ? 3 : 1)
                                     .multilineTextAlignment(.leading)
                                 if !agent.agentType.isEmpty {
-                                    Text(agent.agentType)
+                                    Text(AgentCatalog.displayName(agent.agentType))
                                         .font(.system(size: 10, weight: .medium))
                                         .foregroundStyle(Theme.muted)
                                         .padding(.horizontal, 5).padding(.vertical, 1)

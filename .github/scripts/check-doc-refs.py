@@ -30,9 +30,13 @@ ROOT = pathlib.Path(subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=
                                    check=True, capture_output=True, text=True).stdout.strip())
 
 # The fork's documents. Everything else that is Markdown is upstream's, a record, or a fixture.
+# relay/content/docs/<lang>/ holds the online docs: the terminal's user guide (upstream's, under crates/)
+# and its translations. Their links are the guide's, relative to its folder in the crate, and their
+# paths are examples in a reader's project (`bin/verify.sh`); the relay's docs tests check that every
+# link resolves on the site. relay/content/docs/TRANSLATING.md is the fork's and is checked here.
 OWN = re.compile(
     r"^(?:[^/]+\.md"  # the root's
-    r"|relay/(?!scripts/markdown-showcase\.md).+\.md"
+    r"|relay/(?!scripts/markdown-showcase\.md|content/docs/[^/]+/).+\.md"
     r"|mobile/(?!.*/demo/).+\.md"
     r"|desktop/.+\.md"
     r"|release/[^/]+\.md"
@@ -43,6 +47,7 @@ OWN = re.compile(
 )
 # Where citations are looked for: everything but records, upstream's documents and this script.
 CITING = (".", ":(exclude)release/notes", ":(exclude,glob)**/CHANGELOG.md", ":(exclude,glob)crates/**/*.md",
+          ":(exclude,glob)relay/content/docs/*/*.md",
           ":(exclude)third_party", ":(exclude).github/scripts/check-doc-refs.py")
 PATH_WORD = re.compile(r"^[A-Za-z0-9_.@+\-/]+$")
 FENCE = re.compile(r"^\s*(```|~~~)")

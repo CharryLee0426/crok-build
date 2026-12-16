@@ -3,6 +3,7 @@
 // ApprovalCard, QuestionCard, PlanCard and AgentPanelViews).
 import { useMemo, useState } from "react";
 import { deviceTitle } from "@shared/device-call";
+import { displayAgentName } from "@shared/agents";
 import { t } from "@shared/l10n";
 import { goalIsActive, isAnswered, orderSubagents, PERMISSION_NAMES, questionResponse, type A2ATeam, type GoalState, type PlanEntry, type SubagentState } from "@shared/session";
 import { formatCount } from "@shared/tokens";
@@ -163,7 +164,7 @@ export function SubagentStrip({ subagents }: { subagents: SubagentState[] }) {
     <button className="card flex w-full items-center gap-2 px-3 py-2 text-left text-[13px]" onClick={() => openPanel("agents")} data-testid="subagent-strip">
       {running ? <Spinner size={12} /> : <ChipIcon size={14} className="text-muted" />}
       <span className="flex-1">{t("overview_summary_subagents", "Subagents: {running} running of {total}", { running, total: ordered.length })}</span>
-      <span className="truncate text-xs text-muted">{ordered.slice(0, 3).map((s) => s.title || s.agentType).join(" · ")}</span>
+      <span className="truncate text-xs text-muted">{ordered.slice(0, 3).map((s) => s.title || displayAgentName(s.agentType)).join(" · ")}</span>
     </button>
   );
 }
