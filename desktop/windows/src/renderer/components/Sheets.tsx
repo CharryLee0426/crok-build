@@ -92,7 +92,7 @@ function useLoad<T>(load: () => Promise<T>, deps: unknown[] = []): { value: T | 
   return { ...state, reload: () => setRevision((r) => r + 1) };
 }
 
-function Loading({ text = "Loading…" }: { text?: string }) {
+function Loading({ text = t("loading", "Loading…") }: { text?: string }) {
   return <div className="flex items-center justify-center gap-2 py-10 text-[13px] text-muted"><Spinner /> {text}</div>;
 }
 
@@ -181,7 +181,7 @@ function ResumeSheet() {
   const nav = useListNavigation(rows, open);
   const importAll = async () => {
     setImporting(true);
-    try { const added = await syncHistory(); setBanner(added ? `✓ Added ${added} session${added === 1 ? "" : "s"} to the sidebar` : "Every session is already in the sidebar.", "success"); }
+    try { const added = await syncHistory(); setBanner(added === 1 ? t("resume_import_added_one", "✓ Added 1 session to the sidebar") : added ? t("resume_import_added", "✓ Added {count} sessions to the sidebar", { count: added }) : t("resume_import_none", "Every session is already in the sidebar."), "success"); }
     catch (e) { setBanner(errorText(e), "error"); }
     setImporting(false);
   };
@@ -225,13 +225,13 @@ function UsageSheet({ initialTab }: { initialTab: UsageTab }) {
   useEffect(() => { void refreshAccounts(); }, []);
   const task = selectedTask();
   const connected = Object.entries(statuses).filter(([, s]) => s?.state === "connected");
-  const auth = connected.length ? { method: connected.map(([id]) => id).join(", "), note: connected[0][1]?.identity } : { method: "Not signed in" };
+  const auth = connected.length ? { method: connected.map(([id]) => id).join(", "), note: connected[0][1]?.identity } : { method: t("session_not_signed_in", "Not signed in") };
   const rows = info.value ? sessionInfoRows(info.value, task?.title ?? null, harness?.version ?? null, auth) : [];
   return (
     <SheetFrame title={t("usage_title", "Usage")} onClose={close} width={680} testID="usage-sheet">
       <div className="mb-3 flex gap-1 rounded-lg bg-hover p-1" role="tablist">
         {USAGE_TABS.map((entry) => (
-          <button key={entry.id} role="tab" aria-selected={tab === entry.id} className={`flex-1 rounded-md px-3 py-1 text-[13px] ${tab === entry.id ? "bg-surface font-medium shadow-sm" : "text-muted"}`} onClick={() => setTab(entry.id)} data-testid={`usage-tab-${entry.id}`}>{entry.title}</button>
+          <button key={entry.id} role="tab" aria-selected={tab === entry.id} className={`flex-1 rounded-md px-3 py-1 text-[13px] ${tab === entry.id ? "bg-surface font-medium shadow-sm" : "text-muted"}`} onClick={() => setTab(entry.id)} data-testid={`usage-tab-${entry.id}`}>{entry.title()}</button>
         ))}
       </div>
       {tab === "context" ? (
@@ -241,7 +241,7 @@ function UsageSheet({ initialTab }: { initialTab: UsageTab }) {
           <div data-testid="usage-summary">
             {usage.value.emptyMessage ? <div className="card p-3 text-[13px] text-muted">{usage.value.emptyMessage}</div> : (
               <>
-                <Section title={t("usage_since_start", "Since the session started")} right={<button className="icon-btn" title="Copy" onClick={() => copy(usageText(usage.value!))}>{copied ? <CheckIcon size={14} /> : <CopyIcon size={14} />}</button>}>
+                <Section title={t("usage_since_start", "Since the session started")} right={<button className="icon-btn" title={t("copy", "Copy")} onClick={() => copy(usageText(usage.value!))}>{copied ? <CheckIcon size={14} /> : <CopyIcon size={14} />}</button>}>
                   <Rows rows={usage.value.rows} />
                 </Section>
                 {usage.value.models.length ? <Section title={t("usage_by_model", "By model")}><Rows rows={usage.value.models} /></Section> : null}
@@ -252,7 +252,7 @@ function UsageSheet({ initialTab }: { initialTab: UsageTab }) {
         ) : null
       ) : (
         info.loading ? <Loading /> : info.error ? <ErrorBox text={info.error} retry={info.reload} /> : (
-          <Section title={t("session_title", "Session")} right={<button className="icon-btn" title="Copy" onClick={() => copy(copyText(rows))}>{copied ? <CheckIcon size={14} /> : <CopyIcon size={14} />}</button>}>
+          <Section title={t("session_title", "Session")} right={<button className="icon-btn" title={t("copy", "Copy")} onClick={() => copy(copyText(rows))}>{copied ? <CheckIcon size={14} /> : <CopyIcon size={14} />}</button>}>
             <Rows rows={rows} />
           </Section>
         )
@@ -267,10 +267,10 @@ function ContextView({ info }: { info: SessionInfo }) {
   const compact = autoCompactLine(c);
   const total = Math.max(1, c.total);
   const bars = [
-    { label: "System prompt", tokens: window.system, color: "var(--c-accent)" },
-    { label: "Messages", tokens: window.messages, color: "var(--c-green)" },
-    { label: "Tools & overhead", tokens: window.overhead, color: "var(--c-link)" },
-    { label: "Free", tokens: window.free, color: "var(--c-line)" },
+    { label: t("context_system_prompt", "System prompt"), tokens: window.system, color: "var(--c-accent)" },
+    { label: t("context_messages", "Messages"), tokens: window.messages, color: "var(--c-green)" },
+    { label: t("context_tools_overhead", "Tools & overhead"), tokens: window.overhead, color: "var(--c-link)" },
+    { label: t("context_free", "Free"), tokens: window.free, color: "var(--c-line)" },
   ];
   return (
     <div data-testid="context-view">
@@ -311,7 +311,7 @@ function ContextView({ info }: { info: SessionInfo }) {
 
 function ShortcutsSheet() {
   return (
-    <SheetFrame title={t("shortcuts_title", "Keyboard Shortcuts")} onClose={close} width={620} testID="shortcuts-sheet">
+    <SheetFrame title={t("keyboard_shortcuts", "Keyboard Shortcuts")} onClose={close} width={620} testID="shortcuts-sheet">
       {SHORTCUT_GROUPS.map((group) => (
         <Section key={group.title} title={group.title}>
           <div className="card divide-y divide-line">
@@ -355,7 +355,7 @@ function RewindSheet() {
   useEffect(() => {
     setPreview(null); setError(null);
     if (!selected) return;
-    if (mode !== "conversation_only" && !selected.hasFileChanges) { setError("This checkpoint does not have file snapshots. Choose conversation only."); return; }
+    if (mode !== "conversation_only" && !selected.hasFileChanges) { setError(t("rewind_no_file_snapshots", "This checkpoint does not have file snapshots. Choose conversation only.")); return; }
     let live = true;
     setBusy(true);
     previewRewind(selected, mode).then((p) => { if (live) setPreview(p); }, (e) => { if (live) setError(errorText(e)); }).finally(() => { if (live) setBusy(false); });
@@ -391,7 +391,7 @@ function RewindSheet() {
               <label key={m} className="flex items-center gap-1.5 text-[13px]"><input type="radio" checked={mode === m} onChange={() => setMode(m)} />{rewindModeTitle(m)}</label>
             ))}
           </div>
-          {error ? <ErrorBox text={error} /> : busy && !preview ? <Loading text="Previewing…" /> : preview ? <div className={`card whitespace-pre-wrap p-3 text-[12.5px] ${preview.conflicts.length ? "text-bad" : ""}`} data-testid="rewind-preview">{previewSummary(preview)}</div> : null}
+          {error ? <ErrorBox text={error} /> : busy && !preview ? <Loading text={t("rewind_previewing", "Previewing…")} /> : preview ? <div className={`card whitespace-pre-wrap p-3 text-[12.5px] ${preview.conflicts.length ? "text-bad" : ""}`} data-testid="rewind-preview">{previewSummary(preview)}</div> : null}
         </>
       )}
     </SheetFrame>
@@ -421,9 +421,9 @@ function SubagentAnswerSheet({ subagentID }: { subagentID: string }) {
   const [copied, copy] = useCopy();
   const answer = agent ? finalAnswer(agent) : null;
   const reason = agent ? failureReason(agent) : null;
-  const subtitle = agent ? `${displayAgentName(agent.agentType) || "Subagent"} · ${agent.status.replace(/_/g, " ")}` : "The subagent is no longer in this task.";
+  const subtitle = agent ? `${displayAgentName(agent.agentType) || t("subagent", "Subagent")} · ${agent.status.replace(/_/g, " ")}` : t("subagent_gone", "The subagent is no longer in this task.");
   return (
-    <SheetFrame title={<span>{agent?.title ?? "Subagent"} <span className="text-[12.5px] font-normal text-muted" data-testid="subagent-answer-subtitle">{subtitle}</span></span>}
+    <SheetFrame title={<span>{agent?.title ?? t("subagent", "Subagent")} <span className="text-[12.5px] font-normal text-muted" data-testid="subagent-answer-subtitle">{subtitle}</span></span>}
       onClose={close} width={820} testID="subagent-answer-sheet"
       footer={<>
         {agent ? <span className="mr-auto text-[12px] text-muted">{subagentMetrics(agent)}</span> : null}
@@ -433,7 +433,7 @@ function SubagentAnswerSheet({ subagentID }: { subagentID: string }) {
       <div className="px-2 py-2">
         {answer !== null ? <div className="md select-text text-[14px]" data-testid="subagent-answer">{renderMarkdown(answer)}</div>
           : reason !== null ? <div className="select-text whitespace-pre-wrap text-[14px]" data-testid="subagent-failure">{reason}</div>
-          : <div className="text-[14px] text-muted">This subagent has no final answer yet.</div>}
+          : <div className="text-[14px] text-muted">{t("subagent_no_answer", "This subagent has no final answer yet.")}</div>}
       </div>
     </SheetFrame>
   );
@@ -451,7 +451,7 @@ function TasksSubagents() {
         {ordered.map((agent) => (
           <div key={agent.id} className="flex items-start gap-3 px-3 py-2" data-testid="tasks-subagent">
             <div className="min-w-0 flex-1">
-              <div className="truncate text-[12.5px]"><span className="text-muted">{displayAgentName(agent.agentType) || "Subagent"} · </span>{agent.title}</div>
+              <div className="truncate text-[12.5px]"><span className="text-muted">{displayAgentName(agent.agentType) || t("subagent", "Subagent")} · </span>{agent.title}</div>
               <div className="text-[12px] text-muted">{agent.status.replace(/_/g, " ")}{failureReason(agent) ? ` · ${failureReason(agent)!.split("\n")[0]}` : ""}</div>
             </div>
             {finalAnswer(agent) !== null ? <button className="btn" onClick={() => openSheet({ kind: "subagentAnswer", id: agent.id })} data-testid="tasks-subagent-answer">{t("tasks_subagent_answer", "Answer")}</button> : null}
@@ -472,7 +472,7 @@ function TasksSheet() {
     setBusy(null);
   };
   return (
-    <SheetFrame title={t("tasks_title", "Background tasks")} onClose={close} width={640} testID="tasks-sheet"
+    <SheetFrame title={t("overview_background_work", "Background tasks")} onClose={close} width={640} testID="tasks-sheet"
       footer={<><button className="btn" onClick={tasks.reload}><RefreshIcon size={14} />{t("refresh", "Refresh")}</button><button className="btn btn-primary" onClick={close}>{t("done", "Done")}</button></>}>
       <TasksSubagents />
       {tasks.loading ? <Loading /> : tasks.error ? <ErrorBox text={tasks.error} retry={tasks.reload} /> : !tasks.value?.length ? <Empty title={t("tasks_empty", "No background tasks")} /> : (
@@ -537,7 +537,7 @@ function DoctorSheet({ args }: { args: string }) {
   const recommended = new Set((report?.findings ?? []).map((f) => f.automaticFix?.handle).filter(Boolean));
   const tone = (status: DesktopCheck["status"]) => (status === "ok" ? "text-good" : status === "problem" ? "text-bad" : status === "warning" ? "text-[orange]" : "text-muted");
   return (
-    <SheetFrame title={<span>{t("doctor_title", "Doctor")} <span className="text-[12.5px] font-normal text-muted">{loading ? "Checking…" : reportSummary(report)}</span></span>} onClose={close} width={720} testID="doctor-sheet"
+    <SheetFrame title={<span>{t("doctor_title", "Doctor")} <span className="text-[12.5px] font-normal text-muted">{loading ? t("doctor_checking", "Checking…") : reportSummary(report)}</span></span>} onClose={close} width={720} testID="doctor-sheet"
       footer={<><button className="btn" disabled={loading} onClick={() => setRevision((r) => r + 1)}><RefreshIcon size={14} />{t("doctor_again", "Check again")}</button><button className="btn btn-primary" onClick={close}>{t("done", "Done")}</button></>}>
       {showFixes ? (
         <Section title={t("doctor_fixes", "Automatic fixes")}>
@@ -546,7 +546,7 @@ function DoctorSheet({ args }: { args: string }) {
             {DOCTOR_FIXES.map((fix) => (
               <div key={fix.handle} className={`flex items-center gap-3 px-3 py-2 ${highlighted?.handle === fix.handle ? "bg-hover" : ""}`}>
                 <div className="min-w-0 flex-1">
-                  <div className="text-[13px] font-medium">{fix.label}{recommended.has(fix.handle) ? <span className="chip ml-2">Recommended here</span> : null}</div>
+                  <div className="text-[13px] font-medium">{fix.label}{recommended.has(fix.handle) ? <span className="chip ml-2">{t("doctor_recommended", "Recommended here")}</span> : null}</div>
                   <div className="mono text-[11px] text-muted">{fixCommand(fix)}</div>
                 </div>
                 <button className="btn" onClick={() => runFix(fix)}>{t("doctor_run_terminal", "Run in Terminal")}</button>
@@ -569,13 +569,13 @@ function DoctorSheet({ args }: { args: string }) {
         </div>
       </Section>
       <Section title={`${t("doctor_findings", "Findings")}${report ? ` (${report.findings.length})` : ""}`}>
-        {loading && !report ? <Loading text="Checking your environment…" /> : error ? <ErrorBox text={`crok doctor could not run: ${error}`} retry={() => setRevision((r) => r + 1)} /> : report && !report.findings.length ? (
+        {loading && !report ? <Loading text={t("doctor_checking_environment", "Checking your environment…")} /> : error ? <ErrorBox text={t("doctor_failed", "crok doctor could not run: {error}", { error })} retry={() => setRevision((r) => r + 1)} /> : report && !report.findings.length ? (
           <div className="card p-3 text-[13px] text-good">✓ {t("doctor_no_issues", "No issues found.")}</div>
         ) : report ? (
           <div className="flex flex-col gap-2">
             {report.findings.map((f) => (
               <div key={f.id} className="card p-3 text-[13px]" data-testid="doctor-finding">
-                <div className="flex items-center gap-2"><span className={`chip ${f.isIssue ? "text-bad" : ""}`}>{f.isIssue ? "Issue" : "Recommendation"}</span><span className="mono text-[11.5px] text-muted">{f.id}</span></div>
+                <div className="flex items-center gap-2"><span className={`chip ${f.isIssue ? "text-bad" : ""}`}>{f.isIssue ? t("doctor_issue", "Issue") : t("doctor_recommendation", "Recommendation")}</span><span className="mono text-[11.5px] text-muted">{f.id}</span></div>
                 {f.message ? <div className="mt-1 select-text">{f.message}</div> : null}
                 {f.fix ? <div className="mt-1 select-text text-[12.5px] text-muted">{f.fix}{f.configPath ? ` (${f.configPath})` : ""}</div> : null}
                 {f.note ? <div className="mt-1 text-[12px] text-muted">{f.note}</div> : null}
@@ -635,7 +635,7 @@ function FeedbackSheet({ initial }: { initial: string }) {
 
 function ReleaseNotesSheet() {
   const notes = useLoad(() => bridge().web.releaseNotes());
-  const subtitle = notes.value ? [notes.value.version ? `Crok Build ${notes.value.version}` : "Crok Build", notes.value.source === "remote" ? "from x.ai" : notes.value.source === "cache" ? "saved copy — couldn't reach x.ai" : ""].filter(Boolean).join(" · ") : "";
+  const subtitle = notes.value ? [notes.value.version ? `Crok Build ${notes.value.version}` : "Crok Build", notes.value.source === "remote" ? t("release_notes_from_remote", "from x.ai") : notes.value.source === "cache" ? t("release_notes_from_cache", "saved copy — couldn't reach x.ai") : ""].filter(Boolean).join(" · ") : "";
   return (
     <SheetFrame title={<span>{t("release_notes", "Release Notes")} <span className="text-[12.5px] font-normal text-muted">{subtitle}</span></span>} onClose={close} width={780} testID="release-notes-sheet"
       footer={<><button className="btn" disabled={notes.loading} onClick={notes.reload}><RefreshIcon size={14} />{t("reload", "Reload")}</button><button className="btn btn-primary" onClick={close}>{t("done", "Done")}</button></>}>
@@ -655,9 +655,9 @@ function AboutSheet() {
     <SheetFrame title={t("about_title", "About Crok Desktop")} onClose={close} width={460} testID="about-sheet">
       <div className="flex flex-col items-center gap-1 py-4 text-center">
         <div className="text-[22px] font-semibold">Crok Desktop</div>
-        <div className="text-[13px] text-muted" data-testid="about-version">Version {APP_VERSION}</div>
+        <div className="text-[13px] text-muted" data-testid="about-version">{t("about_version", "Version {version}", { version: APP_VERSION })}</div>
         <div className="text-[12px] text-muted">{info?.platform === "win32" ? "Windows" : info?.platform} · {info?.arch}</div>
-        <div className="mt-3 select-text text-[12px] text-muted">Runtime: {harness?.version ?? "unknown"}<br />{harness?.path ?? ""}</div>
+        <div className="mt-3 select-text text-[12px] text-muted">{t("about_runtime", "Runtime: {version}", { version: harness?.version ?? t("about_runtime_unknown", "unknown") })}<br />{harness?.path ?? ""}</div>
         <div className="mt-4 flex gap-2">
           <button className="btn" onClick={() => void bridge().shell.openExternal("https://github.com/CharryLee0426/crok-build")}><ExternalIcon size={14} />GitHub</button>
           <button className="btn" onClick={() => { openSheet({ kind: "releaseNotes" }); }}>{t("release_notes", "Release Notes")}</button>
@@ -673,7 +673,7 @@ function UpdateSheet() {
   return (
     <SheetFrame title={t("software_update", "Software Update")} onClose={close} width={480} testID="update-sheet"
       footer={<>
-        <button className="btn" disabled={busy} onClick={() => void checkForUpdates()}>{t("check_again", "Check again")}</button>
+        <button className="btn" disabled={busy} onClick={() => void checkForUpdates()}>{t("check_again", "Check Again")}</button>
         {phase.kind === "available" ? <button className="btn btn-primary" onClick={() => void installUpdate()}>{t("update_install", "Download and install")}</button> : null}
         {phase.kind === "waitingToQuit" ? <button className="btn btn-primary" onClick={() => void quitForUpdate()}>{t("update_restart", "Restart to update")}</button> : null}
       </>}>
@@ -698,7 +698,7 @@ function ThemeSheet() {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => { ref.current?.focus(); }, []);
   return (
-    <SheetFrame title={t("theme_title", "Theme")} onClose={cancel} width={480} testID="theme-sheet">
+    <SheetFrame title={t("theme", "Theme")} onClose={cancel} width={480} testID="theme-sheet">
       <p className="mb-2 text-[12px] text-muted">{t("theme_hint", "↑↓ to preview, Enter to apply, Esc to cancel.")}</p>
       <div ref={ref} tabIndex={0} className="flex flex-col gap-1 outline-none" onKeyDown={onKeyDown}>
         {THEME_IDS.map((id) => (
@@ -765,11 +765,11 @@ function FindSheet({ initial }: { initial: string }) {
   return (
     <SheetFrame title={t("find_title", "Find in conversation")} onClose={close} width={640} testID="find-sheet">
       <SearchField value={query} onChange={setQuery} placeholder={t("find_placeholder", "Search this task")} onKeyDown={nav.onKeyDown} testID="find-input" />
-      {query.trim() && !matches.length ? <Empty title={t("find_none", "No matches")} /> : null}
+      {query.trim() && !matches.length ? <Empty title={t("no_matches", "No matches")} /> : null}
       <div className="flex flex-col gap-0.5">
         {matches.map((m, index) => (
           <button key={m.message.id} className={`row-hover flex gap-2 rounded-md px-3 py-1.5 text-left text-[12.5px] ${index === nav.index ? "bg-hover" : ""}`} onMouseEnter={() => nav.setIndex(index)} onClick={() => scrollTo(m.message.id)} data-testid="find-result">
-            <span className="w-16 shrink-0 text-muted">{m.message.kind === "user" ? "You" : m.message.kind === "assistant" ? "Crok" : m.message.kind}</span>
+            <span className="w-16 shrink-0 text-muted">{m.message.kind === "user" ? t("history_you", "You") : m.message.kind === "assistant" ? "Crok" : m.message.kind}</span>
             <span className="min-w-0 flex-1 truncate">{m.snippet}</span>
           </button>
         ))}
@@ -864,12 +864,12 @@ function QueueSheet() {
         <div className="card divide-y divide-line">
           {queue.map((entry, index) => (
             <div key={entry.id} className="flex items-center gap-2 px-3 py-2" data-testid="queue-entry">
-              <span className="min-w-0 flex-1 truncate text-[13px]">{entry.text || `${entry.attachments.length} attachment(s)`}</span>
-              <button className="icon-btn" disabled={index === 0} onClick={() => move(index, -1)} title="Move up">↑</button>
-              <button className="icon-btn" disabled={index === queue.length - 1} onClick={() => move(index, 1)} title="Move down">↓</button>
+              <span className="min-w-0 flex-1 truncate text-[13px]">{entry.text || t("queue_attachments", "{count} attachment(s)", { count: entry.attachments.length })}</span>
+              <button className="icon-btn" disabled={index === 0} onClick={() => move(index, -1)} title={t("queue_move_up", "Move up")}>↑</button>
+              <button className="icon-btn" disabled={index === queue.length - 1} onClick={() => move(index, 1)} title={t("queue_move_down", "Move down")}>↓</button>
               <button className="btn" onClick={() => edit(index)}>{t("edit", "Edit")}</button>
               <button className="btn" onClick={() => id && void interject(id, entry.id)}>{t("followup_steer", "Steer")}</button>
-              <button className="icon-btn" onClick={() => id && removeQueued(id, entry.id)} title="Remove"><TrashIcon size={14} /></button>
+              <button className="icon-btn" onClick={() => id && removeQueued(id, entry.id)} title={t("remove", "Remove")}><TrashIcon size={14} /></button>
             </div>
           ))}
         </div>
@@ -884,7 +884,7 @@ function TutorialSheet() {
   const [index, setIndex] = useState(0);
   const topic = TUTORIAL_TOPICS[index];
   return (
-    <SheetFrame title={t("tutorial_title", "Tutorial")} onClose={close} width={900} testID="tutorial-sheet"
+    <SheetFrame title={t("tutorial", "Tutorial")} onClose={close} width={900} testID="tutorial-sheet"
       footer={<>
         {topic.goDeeper ? <button className="btn" onClick={() => { close(); executeCommand("docs", topic.goDeeper!); }}>{t("tutorial_deeper", "Go deeper")}: {topic.goDeeper}</button> : null}
         <div className="flex-1" />
@@ -935,8 +935,8 @@ function GitGraphSheet() {
     if (!project) return;
     const local = branch.replace(/^origin\//, "");
     const result = await bridge().git.checkout(project.path, local, false);
-    if (result.code !== 0) setBanner(result.stderr.trim() || `Could not check out ${local}`, "error");
-    else { setBanner(`✓ Switched to ${local}`, "success"); useStore.setState((s) => ({ workspaceRevision: s.workspaceRevision + 1 })); }
+    if (result.code !== 0) setBanner(result.stderr.trim() || t("git_checkout_failed", "Could not check out {branch}", { branch: local }), "error");
+    else { setBanner(t("git_switched", "✓ Switched to {branch}", { branch: local }), "success"); useStore.setState((s) => ({ workspaceRevision: s.workspaceRevision + 1 })); }
   };
   const selectedCommit = commits.find((c) => c.hash === selected);
   return (
@@ -959,7 +959,7 @@ function GitGraphSheet() {
               {rows.map((row, r) => (
                 <button key={row.commit.hash} className={`row-hover absolute left-0 right-0 flex items-center gap-2 pr-2 text-left text-[12.5px] ${selected === row.commit.hash ? "bg-hover" : ""}`}
                   style={{ top: r * ROW, height: ROW, paddingLeft: width + 4 }} onClick={() => setSelected(row.commit.hash)} data-testid="git-commit">
-                  {row.commit.refs.map((ref) => <span key={ref} className="chip shrink-0 text-[10.5px]" onDoubleClick={() => { const name = ref.replace(/^HEAD -> /, ""); if (!name.startsWith("tag:") && name !== "HEAD") void checkout(name); }} title="Double-click to check out">{ref}</span>)}
+                  {row.commit.refs.map((ref) => <span key={ref} className="chip shrink-0 text-[10.5px]" onDoubleClick={() => { const name = ref.replace(/^HEAD -> /, ""); if (!name.startsWith("tag:") && name !== "HEAD") void checkout(name); }} title={t("git_graph_checkout_hint", "Double-click to check out")}>{ref}</span>)}
                   <span className="min-w-0 flex-1 truncate">{row.commit.subject}</span>
                   <span className="w-28 shrink-0 truncate text-[11.5px] text-muted">{row.commit.author}</span>
                   <span className="w-20 shrink-0 text-right text-[11.5px] text-muted">{relativeTime(row.commit.date)}</span>
@@ -972,7 +972,7 @@ function GitGraphSheet() {
             <div className="flex w-[44%] min-w-0 flex-col rounded-md border border-line">
               <div className="flex items-center gap-2 border-b border-line px-3 py-2">
                 <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{selectedCommit.subject}</span>
-                <button className="icon-btn" title="Copy hash" onClick={() => copy(selectedCommit.hash)}>{copied ? <CheckIcon size={14} /> : <CopyIcon size={14} />}</button>
+                <button className="icon-btn" title={t("git_graph_copy_hash", "Copy hash")} onClick={() => copy(selectedCommit.hash)}>{copied ? <CheckIcon size={14} /> : <CopyIcon size={14} />}</button>
               </div>
               <pre className="mono min-h-0 flex-1 select-text overflow-auto whitespace-pre p-3 text-[11.5px]" data-testid="git-commit-detail">{detail.split("\n").map((line, i) => (
                 <div key={i} className={line.startsWith("+") && !line.startsWith("+++") ? "text-good" : line.startsWith("-") && !line.startsWith("---") ? "text-bad" : line.startsWith("@@") ? "text-link" : ""}>{line || " "}</div>
@@ -1006,7 +1006,7 @@ function DashboardSheet() {
   const open = (id: string) => { selectTask(id); close(); };
   return (
     <SheetFrame title={t("dashboard_title", "Dashboard")} onClose={close} width={760} testID="dashboard-sheet">
-      {!groups.length ? <Empty title={t("dashboard_empty", "No tasks yet")} /> : groups.map(({ group, tasks }) => (
+      {!groups.length ? <Empty title={t("no_tasks_yet", "No tasks yet")} /> : groups.map(({ group, tasks }) => (
         <Section key={group} title={`${groupTitle(group)} · ${tasks.length}`}>
           <div className="card divide-y divide-line" data-testid={`dashboard-group-${group}`}>
             {tasks.map((task) => {
@@ -1066,8 +1066,8 @@ function RememberSheet({ initial }: { initial: string }) {
           </div>
         ) : null}
         <div className="flex-1" />
-        {enhancing ? <span className="flex items-center gap-1 text-[12px] text-muted"><Spinner size={12} />Enhancing…</span> : null}
-        <button className="btn" disabled={!canEnhance} onClick={() => void enhance()} title={canEnhanceMemoryNote() ? undefined : "Send a prompt first: enhancing needs the task's session."}>{t("remember_enhance", "Enhance")}</button>
+        {enhancing ? <span className="flex items-center gap-1 text-[12px] text-muted"><Spinner size={12} />{t("remember_enhancing", "Enhancing…")}</span> : null}
+        <button className="btn" disabled={!canEnhance} onClick={() => void enhance()} title={canEnhanceMemoryNote() ? undefined : t("remember_enhance_needs_session", "Send a prompt first: enhancing needs the task's session.")}>{t("remember_enhance", "Enhance")}</button>
       </div>
       <textarea autoFocus className="field h-44 w-full resize-none" value={current} placeholder={t("remember_placeholder", "What should Crok remember?")} data-testid="remember-input"
         onChange={(e) => { if (showEnhanced) setEnhanced(e.target.value); else setRaw(e.target.value); }} />

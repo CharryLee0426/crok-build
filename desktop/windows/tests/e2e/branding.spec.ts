@@ -94,19 +94,39 @@ async function expectJapaneseActions(panel: Locator): Promise<string[]> {
 test("the extension panels show no English action labels", async () => {
   const { page } = crok;
   const panel = page.getByTestId("feature-panel");
-  const panels: Array<[string, string[]]> = [
-    ["/skills", ["Use"]],
-    ["/config-agents", ["Inspect"]],
-    ["/personas", ["Inspect"]],
-    ["/mcps", ["Restart"]],
+  // Each panel's actions, then its title and the hint under it (null: the panel has none).
+  const panels: Array<[string, string[], string, string | null]> = [
+    ["/skills", ["Use"], "スキル", "Crokが使えるスキルです。「使用」を押すと、そのスキルでプロンプトを始められます。"],
+    ["/config-agents", ["Inspect"], "エージェント定義", null],
+    ["/personas", ["Inspect"], "ペルソナ", null],
+    ["/mcps", ["Restart"], "MCPサーバー", "Crok、Claude、Cursorの設定にあるサーバーです。オフにしたサーバーのツールは、このタスクから見えなくなります。"],
   ];
-  for (const [command, ids] of panels) {
+  for (const [command, ids, title, hint] of panels) {
     await sendPrompt(page, command);
     await expect(panel, command).toBeVisible();
     expect(new Set(await expectJapaneseActions(panel)), command).toEqual(new Set(ids));
+    await expect(panel.getByRole("heading", { level: 2 }), command).toHaveText(title);
+    if (hint) await expect(panel.getByTestId("feature-hint"), command).toHaveText(hint);
+    else await expect(panel.getByTestId("feature-hint"), command).toHaveCount(0);
     await page.keyboard.press("Escape");
     await expect(panel).toBeHidden();
   }
+});
+
+test("the side panel's tabs and Git buttons are Japanese", async () => {
+  const { page } = crok;
+  const side = page.getByTestId("side-panel");
+  if (!(await side.count())) await page.getByTestId("toggle-side-panel").click();
+  await expect(side).toBeVisible();
+  const tabs: Array<[string, string]> = [["files", "ファイル"], ["changes", "変更"], ["terminal", "ターミナル"], ["browser", "ブラウザ"], ["sideChat", "サイドチャット"]];
+  for (const [id, title] of tabs) await expect(page.getByTestId(`side-tab-${id}`), id).toHaveAttribute("title", title);
+  await page.getByTestId("side-tab-changes").click();
+  const changes = page.getByTestId("changes-tab");
+  await expect(changes.getByRole("button", { name: "プル", exact: true })).toBeVisible();
+  await expect(changes.getByRole("button", { name: "プッシュ", exact: true })).toBeVisible();
+  await expect(changes.getByTestId("commit-button")).toHaveText("コミット");
+  await page.getByTestId("close-side-panel").click();
+  await expect(side).toHaveCount(0);
 });
 
 test("a skill's Use asks in Japanese and still runs the skill", async () => {

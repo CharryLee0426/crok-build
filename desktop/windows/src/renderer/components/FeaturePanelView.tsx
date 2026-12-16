@@ -13,16 +13,20 @@ import { Empty, Sheet, Spinner, Toggle } from "./ui";
 
 const close = () => openPanel(null);
 
-const PANEL_HINTS: Partial<Record<FeaturePanel, string>> = {
-  mcps: "Servers from your Crok, Claude and Cursor configuration. Turn one off to hide its tools from this task.",
-  skills: "Skills Crok can use. Use one to start a prompt with it.",
-  plugins: "Installed plugins. Find more in the marketplace (/marketplace).",
-  marketplace: "Plugins you can install from the configured marketplaces.",
-  hooks: "Commands that run around tool calls, prompts and sessions.",
-  workflows: "Saved multi-step workflows. Run one to start it in this task.",
-  agents: "Subagents this task started.",
-  memory: "What Crok remembers between sessions. /remember adds a note.",
-};
+/** The line under a panel's title, in the interface language. */
+function panelHint(panel: FeaturePanel): string | null {
+  switch (panel) {
+    case "mcps": return t("panel_hint_mcps", "Servers from your Crok, Claude and Cursor configuration. Turn one off to hide its tools from this task.");
+    case "skills": return t("panel_hint_skills", "Skills Crok can use. Use one to start a prompt with it.");
+    case "plugins": return t("panel_hint_plugins", "Installed plugins. Find more in the marketplace (/marketplace).");
+    case "marketplace": return t("panel_hint_marketplace", "Plugins you can install from the configured marketplaces.");
+    case "hooks": return t("panel_hint_hooks", "Commands that run around tool calls, prompts and sessions.");
+    case "workflows": return t("panel_hint_workflows", "Saved multi-step workflows. Run one to start it in this task.");
+    case "agents": return t("panel_hint_agents", "Subagents this task started.");
+    case "memory": return t("panel_hint_memory", "What Crok remembers between sessions. /remember adds a note.");
+    default: return null;
+  }
+}
 
 export function FeaturePanelView() {
   const panel = useStore((s) => s.featurePanel);
@@ -65,7 +69,7 @@ function RowsPanel({ panel }: { panel: FeaturePanel }) {
         <button className="btn" disabled={loading} onClick={() => void refreshFeatures(panel)} data-testid="feature-refresh"><RefreshIcon size={14} />{t("refresh", "Refresh")}</button>
         <button className="btn btn-primary" onClick={close}>{t("done", "Done")}</button>
       </>}>
-      {PANEL_HINTS[panel] ? <p className="mb-2 text-[12.5px] text-muted">{PANEL_HINTS[panel]}</p> : null}
+      {panelHint(panel) ? <p className="mb-2 text-[12.5px] text-muted" data-testid="feature-hint">{panelHint(panel)}</p> : null}
       {rows.length > 6 ? <input className="field mb-3 w-full" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("filter", "Filter")} data-testid="feature-filter" /> : null}
       {notice ? <div className="card mb-3 p-2.5 text-[12.5px]" data-testid="feature-notice">{notice}</div> : null}
       {error ? <div className="card mb-3 select-text whitespace-pre-wrap p-2.5 text-[12.5px] text-bad" data-testid="feature-error">{error}</div> : null}
@@ -122,7 +126,7 @@ function PlanPanel() {
   };
   useEffect(load, []);
   return (
-    <Sheet title={t("plan_title", "Plan")} onClose={close} width={760} testID="plan-panel"
+    <Sheet title={t("plan", "Plan")} onClose={close} width={760} testID="plan-panel"
       footer={<><button className="btn" onClick={load}><RefreshIcon size={14} />{t("reload", "Reload")}</button><button className="btn btn-primary" onClick={close}>{t("done", "Done")}</button></>}>
       {plan.length ? <div className="mb-3"><PlanCard plan={plan} /></div> : null}
       {saved.loading ? <div className="flex justify-center py-8"><Spinner /></div> : saved.error ? (

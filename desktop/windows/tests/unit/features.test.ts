@@ -11,6 +11,8 @@ import type { GoalState, SubagentState } from "@shared/session";
 const row = (r: Partial<FeatureRow> & { id: string }): FeatureRow => ({ title: r.id, subtitle: "", detail: "", enabled: null, actions: [], payload: {}, ...r });
 
 describe("panels", () => {
+  afterEach(() => setLanguage("auto"));
+
   it("are titled like the Mac's and list through the harness's methods", () => {
     expect(FEATURE_PANELS).toHaveLength(12);
     expect(panelTitle("mcps")).toBe("MCP servers");
@@ -31,6 +33,22 @@ describe("panels", () => {
     expect(hookEventLabel("PreToolUse")).toBe("Before a tool runs");
     expect(hookEventLabel("SessionEnd")).toBe("When a session ends");
     expect(hookEventLabel("CustomEvent")).toBe("CustomEvent");
+  });
+
+  it("title every panel and name hook events in the interface language", () => {
+    setLanguage("ja");
+    expect(panelTitle("skills")).toBe("スキル");
+    expect(panelTitle("mcps")).toBe("MCPサーバー");
+    expect(panelTitle("plan")).toBe("プラン");
+    expect(hookEventLabel("PreToolUse")).toBe("ツールの実行前");
+    expect(hookEventLabel("CustomEvent"), "an event the app does not know keeps the harness's name").toBe("CustomEvent");
+    setLanguage("de");
+    expect(panelTitle("memory")).toBe("Gedächtnis");
+    expect(hookEventLabel("SessionStart")).toBe("Wenn eine Sitzung beginnt");
+    for (const code of LANGUAGE_CODES.filter((c) => c !== "en")) {
+      setLanguage(code);
+      for (const panel of FEATURE_PANELS) expect(panelTitle(panel).trim(), `${code} ${panel}`).not.toBe("");
+    }
   });
 });
 

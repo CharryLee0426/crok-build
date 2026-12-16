@@ -1,6 +1,7 @@
 // Ports AdvancedCommandTests (rewind) from the macOS app: checkpoints from `_x.ai/rewind/points` and
 // the dry-run preview from `_x.ai/rewind/execute` with force:false.
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect } from "vitest";
+import { setLanguage } from "@shared/l10n";
 import {
   parseRewindPoints, parseRewindPreview, previewSummary, REWIND_MODES, rewindFailure, rewindModeTitle, samePreview,
   type RewindPoint,
@@ -111,5 +112,28 @@ describe("rewind failure", () => {
       error: "Conflicts", conflicts: [{ path: "a.swift", conflict_type: "modified_externally" }, { path: "b.swift" }, { conflict_type: "deleted" }],
     })).toBe("Conflicts\n\nConflicting files:\na.swift (modified externally)\nb.swift");
     expect(rewindFailure({ conflicts: "nope" })).toBe("The harness could not restore this checkpoint.");
+  });
+});
+
+describe("rewind in the interface language", () => {
+  afterEach(() => setLanguage("auto"));
+
+  it("names the modes and summarises the preview in Japanese", () => {
+    setLanguage("ja");
+    expect(REWIND_MODES.map(rewindModeTitle)).toEqual(["会話とファイル", "会話のみ", "ファイルのみ"]);
+    const conversation = parseRewindPreview({ ...dryRun, mode: "conversation_only" }, point, "conversation_only");
+    expect(previewSummary(conversation)).toBe([
+      "会話のみをプロンプト 4 の前の状態に戻します。",
+      "この時点以降のプロンプトは会話から削除されます。",
+      "プレビューの準備ができました。「復元」で適用します。",
+    ].join("\n\n"));
+  });
+
+  it("keeps the files and the harness's own error as they are", () => {
+    setLanguage("fr");
+    const files = parseRewindPreview({ ...dryRun, mode: "files_only", clean_files: ["a.ts"] }, point, "files_only");
+    expect(previewSummary(files)).toContain("Fichiers à restaurer :\na.ts");
+    expect(rewindFailure({ error: "disk full", conflicts: [{ path: "b.ts" }] })).toBe("disk full\n\nFichiers en conflit :\nb.ts");
+    expect(rewindFailure({})).toBe("Le harnais n'a pas pu restaurer ce point de contrôle.");
   });
 });

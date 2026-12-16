@@ -1,6 +1,7 @@
 // /usage, /context and /session-info: one sheet with the terminal's three tabs (macOS UsageSheet).
 // `_x.ai/session/info` gives the session, its model and the context window; `_x.ai/session/usage`
 // the token and cost totals since the session started.
+import { t } from "./l10n";
 import { formatRateValue } from "./tokens";
 
 type Obj = Record<string, unknown>;
@@ -12,8 +13,10 @@ const uint = (v: unknown): number => {
 const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v : null);
 
 export type UsageTab = "context" | "usage" | "session";
-export const USAGE_TABS: { id: UsageTab; title: string }[] = [
-  { id: "context", title: "Context" }, { id: "usage", title: "Usage" }, { id: "session", title: "Session" },
+export const USAGE_TABS: { id: UsageTab; title: () => string }[] = [
+  { id: "context", title: () => t("usage_tab_context", "Context") },
+  { id: "usage", title: () => t("usage_title", "Usage") },
+  { id: "session", title: () => t("session_title", "Session") },
 ];
 
 export interface ContextCategory { label: string; tokens: number; detail: string | null }

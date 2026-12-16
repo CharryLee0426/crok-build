@@ -36,6 +36,7 @@ describe("the extension panels' buttons", () => {
     expect(actions.map((b) => b.textContent)).toEqual(["確認", "メッセージ", "停止"]);
     expect(screen.getByTestId("feature-refresh")).toHaveTextContent("更新");
     expect(screen.getByRole("button", { name: "完了" })).toBeVisible();
+    expect(screen.getByTestId("feature-hint")).toHaveTextContent("このタスクが開始したサブエージェントです。");
   });
 
   it("show no English action label in the skills or agent definitions panels", () => {

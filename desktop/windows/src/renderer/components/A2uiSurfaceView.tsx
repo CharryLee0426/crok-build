@@ -327,7 +327,7 @@ function A2uiNode({
           onClick={() => dispatchAction(comp.id, comp.action, scope)}
           className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-medium transition ${cls}`}
         >
-          {comp.child ? renderChild(comp.child) : label || "Action"}
+          {comp.child ? renderChild(comp.child) : label || t("a2ui_action", "Action")}
         </button>
       );
     }
@@ -679,7 +679,7 @@ function A2uiImage({ url, alt, cover }: { url: string; alt: string; cover: boole
     setFailed(false);
     setShown(data);
   };
-  const label = alt || "Image";
+  const label = alt || t("a2ui_image", "Image");
   if (shown) {
     return (
       <img src={shown} alt={label} data-testid="a2ui-image"
@@ -704,7 +704,7 @@ function A2uiImage({ url, alt, cover }: { url: string; alt: string; cover: boole
   // A file that is not there, bytes that are no image, or an address of some other kind.
   return (
     <div className="inline-flex items-center gap-2 rounded-lg bg-sidebar/60 p-2.5 text-[12px] text-muted" aria-label={label} data-testid="a2ui-image-unavailable">
-      <ImageIcon size={14} />{alt || "Image unavailable"}
+      <ImageIcon size={14} />{alt || t("a2ui_image_unavailable", "Image unavailable")}
     </div>
   );
 }

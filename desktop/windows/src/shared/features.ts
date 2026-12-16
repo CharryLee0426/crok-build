@@ -12,13 +12,21 @@ export type FeaturePanel =
 
 export const FEATURE_PANELS: FeaturePanel[] = ["mcps", "skills", "agents", "agentDefinitions", "goals", "workflows", "plugins", "marketplace", "hooks", "memory", "personas", "plan"];
 
+/** A panel's title in the interface language. */
 export function panelTitle(panel: FeaturePanel): string {
   switch (panel) {
-    case "mcps": return "MCP servers";
-    case "agents": return "Subagents";
-    case "agentDefinitions": return "Agent definitions";
-    case "goals": return "Goal";
-    default: return panel.charAt(0).toUpperCase() + panel.slice(1);
+    case "mcps": return t("panel_mcps", "MCP servers");
+    case "skills": return t("panel_skills", "Skills");
+    case "agents": return t("overview_subagents", "Subagents");
+    case "agentDefinitions": return t("panel_agent_definitions", "Agent definitions");
+    case "goals": return t("goal", "Goal");
+    case "workflows": return t("panel_workflows", "Workflows");
+    case "plugins": return t("panel_plugins", "Plugins");
+    case "marketplace": return t("marketplace", "Marketplace");
+    case "hooks": return t("panel_hooks", "Hooks");
+    case "memory": return t("panel_memory", "Memory");
+    case "personas": return t("overview_personas_short", "Personas");
+    case "plan": return t("plan", "Plan");
   }
 }
 
@@ -60,12 +68,19 @@ export function listMethod(panel: FeaturePanel): string | null {
 /** Panels that list without a task session; a helper harness answers them. */
 export const SESSIONLESS_PANELS: FeaturePanel[] = ["skills", "personas", "agentDefinitions"];
 
-const HOOK_EVENTS: Record<string, string> = {
-  PreToolUse: "Before a tool runs", PostToolUse: "After a tool runs", UserPromptSubmit: "When a prompt is sent",
-  Stop: "When the agent stops", SubagentStop: "When a subagent stops", SessionStart: "When a session starts",
-  SessionEnd: "When a session ends", Notification: "On a notification", PreCompact: "Before compaction",
+/** When each hook event fires, in words and in the interface language; the harness's own name for an event this list lacks. */
+const HOOK_EVENTS: Record<string, () => string> = {
+  PreToolUse: () => t("hook_event_pre_tool_use", "Before a tool runs"),
+  PostToolUse: () => t("hook_event_post_tool_use", "After a tool runs"),
+  UserPromptSubmit: () => t("hook_event_user_prompt_submit", "When a prompt is sent"),
+  Stop: () => t("hook_event_stop", "When the agent stops"),
+  SubagentStop: () => t("hook_event_subagent_stop", "When a subagent stops"),
+  SessionStart: () => t("hook_event_session_start", "When a session starts"),
+  SessionEnd: () => t("hook_event_session_end", "When a session ends"),
+  Notification: () => t("hook_event_notification", "On a notification"),
+  PreCompact: () => t("hook_event_pre_compact", "Before compaction"),
 };
-export const hookEventLabel = (event: string) => HOOK_EVENTS[event] ?? event;
+export const hookEventLabel = (event: string) => (Object.hasOwn(HOOK_EVENTS, event) ? HOOK_EVENTS[event]!() : event);
 
 export function featureRows(panel: FeaturePanel, result: JsonObject, commands: { name: string; skillPath?: string }[] = []): FeatureRow[] {
   switch (panel) {

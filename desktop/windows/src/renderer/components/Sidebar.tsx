@@ -233,13 +233,13 @@ export function TaskRow({ task, openMenu, showProject }: { task: Conversation; o
   const running = run?.isRunning || isWorkingElsewhere(task);
   const attention = (run?.approvals.length ?? 0) + (run?.questions.length ?? 0) > 0;
   const entries: MenuEntry[] = [
-    { id: "rename", label: t("rename", "Rename…"), onSelect: () => openSheet({ kind: "rename", id: task.id }) },
+    { id: "rename", label: t("rename", "Rename"), onSelect: () => openSheet({ kind: "rename", id: task.id }) },
     { id: "pin", label: task.isPinned ? t("unpin", "Unpin") : t("pin", "Pin"), onSelect: () => togglePin(task.id) },
     { id: "archive", label: task.isArchived ? t("unarchive", "Unarchive") : t("archive", "Archive"), onSelect: () => archiveTask(task.id, !task.isArchived) },
     ...(task.sessionID ? [{ id: "copy-session", label: t("copy_session_id", "Copy Session ID"), onSelect: () => void navigator.clipboard.writeText(task.sessionID ?? "") }] : []),
     {
       id: "delete", label: t("delete", "Delete…"), danger: true, separatorBefore: true,
-      onSelect: () => void bridge().dialog.confirm(t("delete_task_confirm", "Delete \"{title}\"?", { title: task.title }), t("delete_task_detail", "The task is removed from Crok Desktop."), [t("delete", "Delete"), t("cancel", "Cancel")]).then((choice) => { if (choice === 0) deleteTask(task.id); }),
+      onSelect: () => void bridge().dialog.confirm(t("delete_task_confirm", "Delete \"{title}\"?", { title: task.title }), t("delete_task_detail", "The task is removed from Crok Desktop."), [t("delete_task_button", "Delete"), t("cancel", "Cancel")]).then((choice) => { if (choice === 0) deleteTask(task.id); }),
     },
   ];
   return (

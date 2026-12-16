@@ -2,10 +2,10 @@
  * The interface language (l10n.ts), held to L10n.swift with the cases of L10nTests: parsing the choice,
  * mapping the system locale, lookups and their English fallbacks, placeholders, and the tables (copied
  * from the Mac's): every language has every key with the same placeholders, and every `t("key",
- * "English")` in the shared modules this suite covers names a key whose English is the same.
+ * "English")` in the app's source names a key whose English is the same.
  */
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { readdirSync, readFileSync } from "node:fs";
+import { join, relative, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   currentLanguage,
@@ -262,21 +262,36 @@ describe("the tables", () => {
 });
 
 describe("call sites (testEveryCallSiteMatchesTheEnglishTable)", () => {
-  const MODULES = ["acp-client", "transcript", "commands", "session", "a2ui", "device-call", "math", "tokens", "l10n", "features"];
+  const SRC = resolve(__dirname, "../../src");
+  const sources = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
+    entry.isDirectory() ? sources(join(dir, entry.name)) : /\.tsx?$/.test(entry.name) ? [join(dir, entry.name)] : []);
+  const files = sources(SRC).map((path) => ({ name: relative(SRC, path), text: readFileSync(path, "utf8") }));
   const CALL = /\bt(?:Count)?\(\s*"((?:[^"\\]|\\.)*)",\s*"((?:[^"\\]|\\.)*)"/g;
+  const KEY = /\bt(?:Count)?\(\s*"((?:[^"\\]|\\.)*)"/g;
 
-  it("names a key whose English is the call's, in each shared module this suite covers", () => {
+  it("names a key whose English is the call's, in every source file", () => {
     let seen = 0;
-    for (const name of MODULES) {
-      const source = readFileSync(resolve(__dirname, `../../src/shared/${name}.ts`), "utf8");
-      for (const match of source.matchAll(CALL)) {
+    for (const { name, text } of files) {
+      for (const match of text.matchAll(CALL)) {
         const key = JSON.parse(`"${match[1]}"`) as string;
         const en = JSON.parse(`"${match[2]}"`) as string;
-        expect(textIn(key, "en"), `${name}.ts: ${key}`).toBe(en);
+        expect(textIn(key, "en"), `${name}: ${key}`).toBe(en);
         seen++;
       }
     }
-    expect(seen).toBeGreaterThan(50);
+    expect(seen).toBeGreaterThan(700);
+  });
+
+  // With "give every language the same keys", this means no literal call falls back to English.
+  it("names only keys the tables hold, so every language has the text", () => {
+    const missing = files.flatMap(({ name, text }) =>
+      [...text.matchAll(KEY)].map((m) => JSON.parse(`"${m[1]}"`) as string).filter((key) => textIn(key, "en") === undefined).map((key) => `${name}: ${key}`));
+    expect(missing).toEqual([]);
+  });
+
+  it("reads the renderer as well as the shared modules", () => {
+    const names = files.map((f) => f.name.replaceAll("\\", "/"));
+    for (const name of ["shared/features.ts", "renderer/components/Settings.tsx", "renderer/components/Sheets.tsx", "renderer/components/SidePanel.tsx"]) expect(names).toContain(name);
   });
 });
 

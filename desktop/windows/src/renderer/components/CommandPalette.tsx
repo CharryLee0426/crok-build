@@ -14,7 +14,7 @@ export function CommandPalette({ mode }: { mode: "commands" | "tasks" }) {
   useEscape(close);
   return (
     <div className="overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}>
-      <div className="sheet w-[min(620px,92vw)]" role="dialog" aria-label={mode === "commands" ? t("command_palette", "Command palette") : t("search_tasks", "Search tasks")} data-testid="palette" data-mode={mode}>
+      <div className="sheet w-[min(620px,92vw)]" role="dialog" aria-label={mode === "commands" ? t("command_palette", "Command palette") : t("search_tasks", "Search Tasks")} data-testid="palette" data-mode={mode}>
         {mode === "commands" ? <Commands onClose={close} /> : <Tasks onClose={close} />}
       </div>
     </div>

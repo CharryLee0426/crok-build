@@ -157,7 +157,7 @@ function UserMessage({ entry }: { entry: Message }) {
   const [copied, copy] = useCopy();
   return (
     <div className="group flex flex-col items-end">
-      {entry.remoteFrom !== undefined ? <div className="mb-1 text-[11px] text-muted">{t("remote_from", "From {sender}", { sender: entry.remoteFrom || t("another_device", "another device") })}</div> : null}
+      {entry.remoteFrom !== undefined ? <div className="mb-1 text-[11px] text-muted">{entry.remoteFrom ? t("remote_from", "from {name}", { name: entry.remoteFrom }) : t("remote_from_unnamed", "from your phone or the web")}</div> : null}
       {entry.attachments?.length ? <Attachments attachments={entry.attachments} align="end" /> : null}
       {entry.text ? (
         <div className="selectable max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-hover px-3.5 py-2 text-[14px]" data-testid="user-message">{entry.text}</div>
@@ -214,7 +214,7 @@ function ThoughtMessage({ entry, active }: { entry: Message; active: boolean }) 
       <button className="flex items-center gap-1.5 text-muted hover:text-ink" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
         {open ? <ChevronDownIcon size={13} /> : <ChevronRightIcon size={13} />}
         <BrainIcon size={14} />
-        <span className={active ? "shimmer" : ""}>{active ? t("thinking", "Thinking…") : t("thought", "Thought")}</span>
+        <span className={active ? "shimmer" : ""}>{active ? t("thinking", "Thinking") : t("thought", "Thought")}</span>
       </button>
       {open ? <div className="md mt-1 border-l-2 border-line pl-3 text-muted">{content}</div> : null}
     </div>

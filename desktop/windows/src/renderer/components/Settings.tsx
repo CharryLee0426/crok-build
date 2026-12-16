@@ -74,8 +74,8 @@ function General() {
         <p className="py-2 text-xs text-muted">{themeSummary(theme)}</p>
       </Group>
       <Group title={t("conversation", "Conversation")}>
-        <Toggle label={t("compact_mode", "Compact mode")} detail={t("compact_mode_detail", "Less space between messages.")} checked={prefs.compactConversation} onChange={(v) => void setPreferences({ compactConversation: v })} />
-        <Toggle label={t("timestamps", "Timestamps")} detail={t("timestamps_detail", "Show when each message was sent.")} checked={prefs.timestamps} onChange={(v) => void setPreferences({ timestamps: v })} />
+        <Toggle label={t("compact_mode", "Compact mode")} detail={t("display_compact_detail", "Less space between messages.")} checked={prefs.compactConversation} onChange={(v) => void setPreferences({ compactConversation: v })} />
+        <Toggle label={t("display_timestamps", "Timestamps")} detail={t("display_timestamps_detail", "Show when each message was sent.")} checked={prefs.timestamps} onChange={(v) => void setPreferences({ timestamps: v })} />
         <Toggle label={t("timeline", "Timeline")} detail={t("timeline_detail", "A rail of the task's prompts beside the conversation.")} checked={prefs.timeline} onChange={(v) => void setPreferences({ timeline: v })} />
       </Group>
       <Group title={t("window", "Window")}>
@@ -289,7 +289,7 @@ function Runtime() {
           <button className="btn" onClick={() => info && void bridge().shell.openPath(info.crokHome)}>{t("open", "Open")}</button>
         </div>
       </Group>
-      <Group title={t("software_update", "Software update")}>
+      <Group title={t("software_update", "Software Update")}>
         <div className="flex items-center gap-3 py-3" data-testid="update-row" data-phase={update.kind}>
           <span className="min-w-0 flex-1">
             <span className="block text-[13px]">Crok Desktop {APP_VERSION}</span>
@@ -307,8 +307,8 @@ export function updateText(phase: ReturnType<typeof useAccounts.getState>["updat
   switch (phase.kind) {
     case "idle": return t("update_idle", "Check whether a newer Crok Desktop is available.");
     case "checking": return t("update_checking", "Checking for updates…");
-    case "upToDate": return t("update_up_to_date", "Crok Desktop is up to date.");
-    case "available": return t("update_available", "Crok Desktop {version} is available.", { version: phase.check.latest });
+    case "upToDate": return t("update_up_to_date", "Crok Desktop {version} is the latest version.", { version: APP_VERSION });
+    case "available": return t("update_available", "Crok Desktop {latest} is available. You have {current}.", { latest: phase.check.latest, current: phase.check.current });
     case "downloading": return phase.fraction != null ? t("update_downloading_percent", "Downloading… {percent}%", { percent: Math.round(phase.fraction * 100) }) : t("update_downloading", "Downloading…");
     case "installing": return phase.message || t("update_installing", "Installing…");
     case "waitingToQuit": return t("update_waiting", "The update installs when Crok Desktop quits. Finish or stop running tasks, then quit.");

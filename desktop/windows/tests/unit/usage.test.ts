@@ -1,5 +1,6 @@
 // Ports AccountFeatureTests (context, session usage and session info) from the macOS app.
 import { describe, it, expect } from "vitest";
+import { setLanguage } from "@shared/l10n";
 import {
   autoCompactLine, contextStats, contextSummary, contextWindow, copyText, cost, duration, groupThousands, modelName,
   parseContext, parseSessionInfo, parseSessionUsage, percentOfWindow, sessionInfoRows, showsCompactTip, tokens, tokensBig,
@@ -40,7 +41,13 @@ describe("usage formatting", () => {
   });
 
   it("offers the terminal's three tabs", () => {
-    expect(USAGE_TABS.map((tab) => tab.title)).toEqual(["Context", "Usage", "Session"]);
+    expect(USAGE_TABS.map((tab) => tab.title())).toEqual(["Context", "Usage", "Session"]);
+    setLanguage("ja");
+    try {
+      expect(USAGE_TABS.map((tab) => tab.title())).toEqual(["コンテキスト", "使用量", "セッション"]);
+    } finally {
+      setLanguage("auto");
+    }
   });
 });
 
