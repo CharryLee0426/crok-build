@@ -135,6 +135,11 @@ async fn run() -> Result<()> {
         Some(project.path()),
     )
     .context("spawn crok in a PTY")?;
+    // ConPTY asks the terminal where the cursor is (ESC[6n) as it starts and draws nothing until it
+    // hears back, so on Windows the harness answers like a real terminal.
+    if cfg!(windows) {
+        tui.set_respond_to_queries(true);
+    }
 
     tui.wait_for_text("Quit", Duration::from_secs(30))
         .context("welcome screen")?;
