@@ -49,11 +49,23 @@ function recorder(): Recorder {
 
 const hosts: HarnessHost[] = [];
 const homes: string[] = [];
-afterEach(() => {
+const pids: number[] = [];
+
+/** Whether a process is still running: signal 0 checks without sending anything. */
+function running(pid: number): boolean {
+  try { process.kill(pid, 0); return true; } catch { return false; }
+}
+
+afterEach(async () => {
   for (const host of hosts.splice(0)) host.stopAll();
-  // Windows keeps a stopped process's folder busy until it has exited, so the removal retries.
-  for (const home of homes.splice(0)) fs.rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
-});
+  // Windows keeps a folder busy while a process runs in it, and taskkill ends the fixture a moment after
+  // stopAll returns: wait for the started harnesses to exit (or 10 seconds) before removing their homes.
+  const deadline = Date.now() + 10_000;
+  for (const pid of pids.splice(0)) {
+    while (running(pid) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  for (const home of homes.splice(0)) await fs.promises.rm(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+}, 20_000);
 
 function start(events: Recorder) {
   const host = new HarnessHost(events);
@@ -61,6 +73,7 @@ function start(events: Recorder) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "crok-host-"));
   homes.push(home);
   const started = host.start({ executable: FIXTURE, args: ["agent", "stdio"], cwd: home, env: { CROK_HOME: path.join(home, ".crok"), CROK_DESKTOP_PYTHON: PYTHON } });
+  if (started.pid) pids.push(started.pid);
   return { host, ...started, home };
 }
 
