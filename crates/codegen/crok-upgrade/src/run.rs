@@ -693,7 +693,8 @@ mod tests {
         let target = Target::App {
             bundle: dir.path().join("Crok Desktop.app"),
         };
-        let error = wanted_asset(&target, &semver::Version::new(9, 9, 9))
+        // As on a Mac: Crok Desktop for Windows takes its installer whatever the folder holds.
+        let error = wanted_asset_on("macos", &target, &semver::Version::new(9, 9, 9))
             .err()
             .expect("no image");
         assert!(error.to_string().contains("names no executable"), "{error}");

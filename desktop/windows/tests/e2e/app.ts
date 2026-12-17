@@ -83,6 +83,11 @@ function gitInit(dir: string): void {
   const { execFileSync } = require("node:child_process") as typeof import("node:child_process");
   const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, stdio: "ignore", env: { ...process.env, GIT_AUTHOR_NAME: "Crok E2E", GIT_AUTHOR_EMAIL: "e2e@example.invalid", GIT_COMMITTER_NAME: "Crok E2E", GIT_COMMITTER_EMAIL: "e2e@example.invalid" } });
   git("init", "-q", "-b", "main");
+  // The app commits from the Changes tab with the repository's own identity: a CI runner has none of its own.
+  git("config", "user.name", "Crok E2E");
+  git("config", "user.email", "e2e@example.invalid");
+  // Keep the fixture's LF files as they are, whatever the machine's core.autocrlf says.
+  git("config", "core.autocrlf", "false");
   git("add", "-A");
   git("commit", "-q", "-m", "Initial commit");
 }
