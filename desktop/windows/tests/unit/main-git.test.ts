@@ -149,20 +149,21 @@ describe.skipIf(!hasGit)("against a repository", () => {
   });
 
   it("takes paths literally, so a file named like a glob never selects others", async () => {
+    // "[kx]eep.txt" is a glob that selects keep.txt; Windows allows no "*" in a file name.
     fs.writeFileSync(path.join(repo, "keep.txt"), "keep\n");
-    fs.writeFileSync(path.join(repo, "*.txt"), "odd name\n");
-    await git.discard(repo, ["*.txt"]);
-    expect(fs.existsSync(path.join(repo, "*.txt"))).toBe(false);
+    fs.writeFileSync(path.join(repo, "[kx]eep.txt"), "odd name\n");
+    await git.discard(repo, ["[kx]eep.txt"]);
+    expect(fs.existsSync(path.join(repo, "[kx]eep.txt"))).toBe(false);
     expect(fs.existsSync(path.join(repo, "keep.txt")), "another untracked file is left alone").toBe(true);
-    fs.writeFileSync(path.join(repo, "*.txt"), "odd name\n");
-    await git.stage(repo, ["*.txt"], true);
+    fs.writeFileSync(path.join(repo, "[kx]eep.txt"), "odd name\n");
+    await git.stage(repo, ["[kx]eep.txt"], true);
     expect((await git.status(repo)).files).toEqual([
-      { path: "*.txt", index: "A", worktree: " " },
+      { path: "[kx]eep.txt", index: "A", worktree: " " },
       { path: "keep.txt", index: "?", worktree: "?" },
     ]);
-    expect(await git.diff(repo, "*.txt", true)).toContain("+odd name");
-    await git.stage(repo, ["*.txt"], false);
-    await git.discard(repo, ["*.txt", "keep.txt"]);
+    expect(await git.diff(repo, "[kx]eep.txt", true)).toContain("+odd name");
+    await git.stage(repo, ["[kx]eep.txt"], false);
+    await git.discard(repo, ["[kx]eep.txt", "keep.txt"]);
     expect((await git.status(repo)).files).toEqual([]);
   });
 

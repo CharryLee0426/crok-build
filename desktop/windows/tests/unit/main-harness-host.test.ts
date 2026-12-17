@@ -51,7 +51,8 @@ const hosts: HarnessHost[] = [];
 const homes: string[] = [];
 afterEach(() => {
   for (const host of hosts.splice(0)) host.stopAll();
-  for (const home of homes.splice(0)) fs.rmSync(home, { recursive: true, force: true });
+  // Windows keeps a stopped process's folder busy until it has exited, so the removal retries.
+  for (const home of homes.splice(0)) fs.rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 });
 
 function start(events: Recorder) {

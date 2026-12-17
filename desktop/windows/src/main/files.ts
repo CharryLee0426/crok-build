@@ -37,8 +37,10 @@ export async function readText(file: string, maxBytes = 2 * 1024 * 1024): Promis
   try {
     const handle = await fs.promises.open(file, "r");
     try {
-      const { size } = await handle.stat();
-      const length = Math.min(size, maxBytes);
+      const stat = await handle.stat();
+      // Windows opens a folder for reading as it does a file, and reads nothing from it.
+      if (!stat.isFile()) return null;
+      const length = Math.min(stat.size, maxBytes);
       const buffer = Buffer.alloc(length);
       await handle.read(buffer, 0, length, 0);
       if (buffer.subarray(0, Math.min(length, 8000)).includes(0)) return null; // binary

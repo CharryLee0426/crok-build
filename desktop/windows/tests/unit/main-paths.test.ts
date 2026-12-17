@@ -78,10 +78,12 @@ describe("locating the harness", () => {
   });
 
   it("checks real files with the default check", () => {
-    const binary = path.join(root, "bin", "crok");
+    // The host's own platform: the check looks at real files, and a Windows folder (C:\...) is no Unix PATH entry.
+    const platform = process.platform === "win32" ? "win32" : "linux";
+    const binary = path.join(root, "bin", exeName("crok", platform));
     fs.mkdirSync(path.dirname(binary));
     fs.writeFileSync(binary, "#!/bin/sh\n");
-    const input: LocateInput = { env: { PATH: path.join(root, "bin") }, platform: "linux", cwd: root, home: root };
+    const input: LocateInput = { env: { PATH: path.join(root, "bin") }, platform, cwd: root, home: root };
     if (process.platform !== "win32") {
       fs.chmodSync(binary, 0o644);
       expect(locateHarness(input).source, "a file that is not executable is skipped").toBe("none");

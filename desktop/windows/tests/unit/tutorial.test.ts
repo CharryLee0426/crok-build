@@ -25,7 +25,8 @@ describe("TUTORIAL_TOPICS", () => {
 
   it("matches the terminal's pages", () => {
     for (const topic of TUTORIAL_TOPICS) {
-      const source = fs.readFileSync(path.join(pager, "tutorial", `${topic.id}.md`), "utf8");
+      // A Windows checkout may turn the page's line endings into CRLF; the generated copy keeps LF.
+      const source = fs.readFileSync(path.join(pager, "tutorial", `${topic.id}.md`), "utf8").replace(/\r\n/g, "\n");
       // scripts/gen-tutorial.py keeps the page as it is, ending in exactly one newline.
       expect(topic.content, `regenerate with scripts/gen-tutorial.py: ${topic.id}`).toBe(source.replace(/\n+$/, "") + "\n");
     }
