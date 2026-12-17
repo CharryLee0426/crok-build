@@ -10,6 +10,14 @@ fn git_stdout(args: &[&str]) -> Option<String> {
         .map(|s| s.trim().to_string())
 }
 fn main() {
+    // Windows gives a program's main thread 1 MiB of stack, where Linux and macOS give 8 MiB, and
+    // `crok agent stdio` overflowed it on Windows before answering its first request. Ask the MSVC
+    // linker for the same 8 MiB the other systems give.
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
+        && std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc")
+    {
+        println!("cargo:rustc-link-arg-bins=/STACK:8388608");
+    }
     println!("cargo:rerun-if-env-changed=GROK_VERSION");
     println!("cargo:rerun-if-env-changed=CROK_VERSION");
     let mut watch_paths = Vec::new();
