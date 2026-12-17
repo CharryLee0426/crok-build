@@ -6,7 +6,7 @@ with the macOS app's conversation, cards, commands, sheets, side panel, settings
 
 ## Install
 
-From version 2.2.3, a [release](https://github.com/CharryLee0426/crok-build/releases) carries two
+From version 2.3.0, a [release](https://github.com/CharryLee0426/crok-build/releases) carries two
 Windows builds of the app for 64-bit Windows 10 and 11:
 
 - `Crok-Desktop-<version>-x64-Windows-Setup.exe`, the installer. It installs for the current

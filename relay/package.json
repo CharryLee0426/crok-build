@@ -1,6 +1,6 @@
 {
   "name": "crok-relay",
-  "version": "2.2.2",
+  "version": "2.3.0",
   "private": true,
   "description": "Crok remote control: the Convex relay backend and the web app (Next.js on Vercel, Clerk sign-in).",
   "scripts": {

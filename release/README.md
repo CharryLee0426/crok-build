@@ -85,7 +85,7 @@ to sign.
 may use, so pull requests and other branches never see it. Set it up, or update it, with
 [`ci-secrets.sh`](ci-secrets.sh) on the Mac that publishes releases; `--help` lists the secrets.
 
-**Linux and Windows.** From version 2.2.3 (`release_has_pc_builds` in [`lib.sh`](lib.sh)), a
+**Linux and Windows.** From version 2.3.0 (`release_has_pc_builds` in [`lib.sh`](lib.sh)), a
 release also carries the TUI for Linux, `crok-<version>-x86_64-unknown-linux-gnu.tar.gz` and
 `crok-<version>-aarch64-unknown-linux-gnu.tar.gz` (built on Ubuntu runners by
 [`build-tui-linux.sh`](../.github/scripts/release/build-tui-linux.sh)), the TUI for Windows,
