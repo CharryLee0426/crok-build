@@ -658,10 +658,20 @@ where
 )]
 #[strum(serialize_all = "kebab-case")]
 pub enum BuiltinAgentName {
+    // The `grok-build*` names stay the ids that config files, sessions and models carry; this fork shows them
+    // as `crok-build*` (see [`display_agent_name`]) and accepts that spelling wherever a name is parsed.
+    #[strum(to_string = "grok-build", serialize = "crok-build")]
     GrokBuild,
+    #[strum(to_string = "grok-build-concise", serialize = "crok-build-concise")]
     GrokBuildConcise,
+    #[strum(to_string = "grok-build-plan", serialize = "crok-build-plan")]
     GrokBuildPlan,
+    #[strum(
+        to_string = "grok-build-plan-no-subagents",
+        serialize = "crok-build-plan-no-subagents"
+    )]
     GrokBuildPlanNoSubagents,
+    #[strum(to_string = "grok-build-ask-user", serialize = "crok-build-ask-user")]
     GrokBuildAskUser,
     Codex,
     Opencode,
@@ -669,8 +679,36 @@ pub enum BuiltinAgentName {
     Explore,
     Plan,
     BrowserUse,
-    #[strum(serialize = "grok-build-orchestrator")]
+    #[strum(
+        to_string = "grok-build-orchestrator",
+        serialize = "crok-build-orchestrator"
+    )]
     GrokBuildOrchestrator,
+}
+/// The prefix of the built-in Build agents' ids (`grok-build`, `grok-build-plan`, …).
+const BUILD_AGENT_ID_PREFIX: &str = "grok-build";
+/// The prefix this fork shows for them, and accepts in their place.
+const BUILD_AGENT_DISPLAY_PREFIX: &str = "crok-build";
+/// The name to show a person for the agent `name`: a built-in `grok-build*` agent reads `crok-build*`.
+///
+/// Every other name, a user's own `grok-build-mine` included, is shown as it is.
+pub fn display_agent_name(name: &str) -> std::borrow::Cow<'_, str> {
+    use std::str::FromStr;
+    match name.strip_prefix(BUILD_AGENT_ID_PREFIX) {
+        Some(rest) if BuiltinAgentName::from_str(name).is_ok() => {
+            std::borrow::Cow::Owned(format!("{BUILD_AGENT_DISPLAY_PREFIX}{rest}"))
+        }
+        _ => std::borrow::Cow::Borrowed(name),
+    }
+}
+/// The id of the agent a person named `name`: a built-in's shown name (`crok-build-plan`) becomes its id
+/// (`grok-build-plan`); every other name is returned unchanged.
+pub fn canonical_agent_name(name: &str) -> &str {
+    use std::str::FromStr;
+    match BuiltinAgentName::from_str(name) {
+        Ok(builtin) => builtin.into(),
+        Err(_) => name,
+    }
 }
 /// Resolves via `BuiltinAgentName` and delegates to [`AgentDefinition::is_strict_harness`].
 /// Unknown names return `false`: never enforce a harness we can't verify.
@@ -2586,6 +2624,103 @@ description: Test default tool config
             let parsed = BuiltinAgentName::from_str(s).unwrap();
             assert_eq!(parsed, expected, "from_str failed for: {s}");
             assert_eq!(parsed.as_ref(), s, "as_ref failed for: {s}");
+        }
+    }
+    #[test]
+    fn crok_build_names_parse_to_the_build_builtins() {
+        use std::str::FromStr;
+        for (shown, expected) in [
+            ("crok-build", BuiltinAgentName::GrokBuild),
+            ("crok-build-concise", BuiltinAgentName::GrokBuildConcise),
+            ("crok-build-plan", BuiltinAgentName::GrokBuildPlan),
+            (
+                "crok-build-plan-no-subagents",
+                BuiltinAgentName::GrokBuildPlanNoSubagents,
+            ),
+            ("crok-build-ask-user", BuiltinAgentName::GrokBuildAskUser),
+            (
+                "crok-build-orchestrator",
+                BuiltinAgentName::GrokBuildOrchestrator,
+            ),
+        ] {
+            let parsed = BuiltinAgentName::from_str(shown).unwrap();
+            assert_eq!(parsed, expected, "from_str failed for: {shown}");
+            // The id stays the upstream one, so config files, sessions and models keep resolving.
+            assert!(
+                parsed.as_ref().starts_with("grok-build"),
+                "{shown} keeps its id"
+            );
+            assert_eq!(parsed.to_string(), parsed.as_ref());
+            let as_static: &'static str = parsed.into();
+            assert_eq!(as_static, parsed.as_ref());
+            assert_eq!(parsed.definition().name, parsed.as_ref());
+        }
+    }
+    #[test]
+    fn display_agent_name_shows_build_builtins_as_crok_build() {
+        use strum::IntoEnumIterator;
+        assert_eq!(display_agent_name("grok-build"), "crok-build");
+        assert_eq!(display_agent_name("grok-build-plan"), "crok-build-plan");
+        assert_eq!(
+            display_agent_name("grok-build-plan-no-subagents"),
+            "crok-build-plan-no-subagents"
+        );
+        assert_eq!(
+            display_agent_name("grok-build-orchestrator"),
+            "crok-build-orchestrator"
+        );
+        for builtin in BuiltinAgentName::iter() {
+            let shown = display_agent_name(builtin.as_ref());
+            assert!(!shown.contains("grok"), "{builtin} is shown as {shown}");
+            // What is shown parses back to the same built-in.
+            assert_eq!(canonical_agent_name(&shown), builtin.as_ref());
+        }
+    }
+    #[test]
+    fn display_agent_name_leaves_other_names_alone() {
+        for name in [
+            "general-purpose",
+            "explore",
+            "plan",
+            "browser-use",
+            "codex",
+            "researcher",
+            "my-plugin:reviewer",
+            // A person's own agent that merely starts with the upstream prefix keeps its name.
+            "grok-build-mine",
+            "grok-builder",
+            "crok-build",
+            "",
+        ] {
+            assert_eq!(display_agent_name(name), name);
+            assert!(matches!(
+                display_agent_name(name),
+                std::borrow::Cow::Borrowed(_)
+            ));
+        }
+    }
+    #[test]
+    fn canonical_agent_name_maps_only_builtins() {
+        assert_eq!(canonical_agent_name("crok-build"), "grok-build");
+        assert_eq!(canonical_agent_name("crok-build-plan"), "grok-build-plan");
+        assert_eq!(canonical_agent_name("grok-build-plan"), "grok-build-plan");
+        assert_eq!(canonical_agent_name("explore"), "explore");
+        assert_eq!(canonical_agent_name("crok-build-mine"), "crok-build-mine");
+        assert_eq!(canonical_agent_name("researcher"), "researcher");
+        assert_eq!(canonical_agent_name("Crok-Build"), "Crok-Build");
+    }
+    #[test]
+    fn crok_build_names_are_strict_harness_like_their_ids() {
+        for (shown, id) in [
+            ("crok-build", "grok-build"),
+            ("crok-build-plan", "grok-build-plan"),
+            ("crok-build-orchestrator", "grok-build-orchestrator"),
+        ] {
+            assert_eq!(
+                is_strict_harness_agent_type(shown),
+                is_strict_harness_agent_type(id),
+                "{shown}"
+            );
         }
     }
     #[test]

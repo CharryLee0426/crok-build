@@ -15,11 +15,8 @@ impl AsyncTerminalRunner for AcpTerminalRunner {
         let session_id = self.session_id.clone();
         // On Windows the ACP client spawns with its own shell; sending the raw command avoids the /bin/bash dependency
         #[cfg(unix)]
-        let command = {
-            let quoted =
-                shlex::try_quote(&request.command).map_err(|_| TerminalError::CommandNotQuoted)?;
-            format!("{} -lc {}", super::default_shell_path(), quoted)
-        };
+        let command = super::unix_shell_command_line(&request.command)
+            .ok_or(TerminalError::CommandNotQuoted)?;
         #[cfg(not(unix))]
         let command = request.command.clone();
         let create_res = self

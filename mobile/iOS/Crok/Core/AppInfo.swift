@@ -11,7 +11,7 @@ enum AppInfo {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1"
     }
 
-    /// `Crok iOS 1.0 (1)`: the `client` a device registers with.
+    /// `Crok iOS 2.2.2 (20202)`: the `client` a device registers with.
     static var clientName: String { "Crok iOS \(version) (\(build))" }
 
     /// The `Convex-Client` header: Convex accepts only `{client_name}-{semver}` and answers 400 otherwise.

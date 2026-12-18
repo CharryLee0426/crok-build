@@ -13,6 +13,11 @@ entry with `params` is a recorded record, sent with its own method and metadata)
 `fixture:wait` waits for Stop and `fixture:error` returns a protocol error.
 `fixture:cost` bills the turn as one model response (`response_completed` with the session's totals),
 and `_x.ai/session/usage` then answers with the session's tokens and cost, as the harness's ledger does.
+With `fixture:subagent-bill` the child of `fixture:subagents` spends too: the session's usage counts what
+it has spent so far while it works, and its final bill once it completes (a stopped one leaves the bill
+incomplete, with only a floor for the cost). The child's final answer is Markdown; `_x.ai/subagent/get`
+returns it, `fixture:subagent-silent` leaves it out of the finish notification, and
+`fixture:subagent-record` writes it where the harness records it, under a CROK_HOME a test has set.
 `fixture:long[:N[:M]]` streams one long agentic turn for performance tests: N rounds
 (default 3000) as fast as the client reads, then M rounds at a model's streaming pace (see
 `stream_long_task`); `fixture:mixed[:N[:M]]` is the same with rows of a real task's varied heights
@@ -42,7 +47,79 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 import zlib
+
+# CROK_FIXTURE_DOCS=1 (or a language code: en, zh-Hans, ja, es, fr, de) is for the online docs' screenshots (desktop/windows/tests/screenshots): what the fixture shows
+# reads like a real project instead of "fixture", and the default reply answers the screenshots' prompt. The protocol,
+# the ids the app sends back and every test (which never set it) are unchanged.
+DOCS_LANG = {"": "", "1": "en"}.get(os.environ.get("CROK_FIXTURE_DOCS", ""), os.environ.get("CROK_FIXTURE_DOCS", ""))
+DOCS_MODE = bool(DOCS_LANG)
+# The plan's two steps and the reply, in the interface language the screenshot is taken in.
+DOCS_PLAN = {
+    "en": ("Find the settings page and its theme state", "Add the switch and a test"),
+    "zh-Hans": ("找到设置页面及其主题状态", "添加开关和测试"),
+    "ja": ("設定ページとテーマの状態を確認する", "スイッチとテストを追加する"),
+    "es": ("Buscar la página de ajustes y su estado de tema", "Añadir el interruptor y una prueba"),
+    "fr": ("Trouver la page des réglages et l'état du thème", "Ajouter l'interrupteur et un test"),
+    "de": ("Einstellungsseite und Theme-Zustand finden", "Schalter und Test hinzufügen"),
+}
+DOCS_CODE = '```tsx\n<Switch checked={theme === "dark"} onChange={toggleTheme} label="Dark mode" />\n```'
+DOCS_ANSWERS = {
+    "en": ("## Dark mode is in\n\nI added a **Dark mode** switch to the Appearance section of the settings page.\n\n"
+           "- `useTheme()` keeps the choice in `localStorage` and follows the system until you pick one\n"
+           "- The switch sets `data-theme` on `<html>`, so every page picks up the dark palette\n"
+           "- A new test turns it on, reloads, and checks it stays on\n\n" + DOCS_CODE + "\n\nAll 214 tests pass."),
+    "zh-Hans": ("## 深色模式已加好\n\n我在设置页面的“外观”部分加了一个 **深色模式** 开关。\n\n"
+                "- `useTheme()` 把选择保存在 `localStorage` 里，在你选择之前跟随系统\n"
+                "- 开关会设置 `<html>` 上的 `data-theme`，所有页面都会使用深色配色\n"
+                "- 新增的测试会打开它、刷新页面，并检查它保持开启\n\n" + DOCS_CODE + "\n\n214 个测试全部通过。"),
+    "ja": ("## ダークモードを追加しました\n\n設定ページの「外観」セクションに **ダークモード** のスイッチを追加しました。\n\n"
+           "- `useTheme()` は選択を `localStorage` に保存し、選ぶまではシステムの設定に従います\n"
+           "- スイッチが `<html>` の `data-theme` を設定するので、すべてのページがダークの配色になります\n"
+           "- 新しいテストでオンにして再読み込みし、オンのままか確認します\n\n" + DOCS_CODE + "\n\n214 件のテストがすべて通りました。"),
+    "es": ("## El modo oscuro ya está\n\nAñadí un interruptor de **Modo oscuro** en la sección Apariencia de la página de ajustes.\n\n"
+           "- `useTheme()` guarda la elección en `localStorage` y sigue al sistema hasta que elijas uno\n"
+           "- El interruptor pone `data-theme` en `<html>`, así que todas las páginas usan la paleta oscura\n"
+           "- Una prueba nueva lo activa, recarga y comprueba que sigue activado\n\n" + DOCS_CODE + "\n\nLas 214 pruebas pasan."),
+    "fr": ("## Le mode sombre est en place\n\nJ'ai ajouté un interrupteur **Mode sombre** dans la section Apparence de la page des réglages.\n\n"
+           "- `useTheme()` garde le choix dans `localStorage` et suit le système tant que vous n'en avez pas choisi\n"
+           "- L'interrupteur définit `data-theme` sur `<html>`, donc toutes les pages prennent la palette sombre\n"
+           "- Un nouveau test l'active, recharge la page et vérifie qu'il reste activé\n\n" + DOCS_CODE + "\n\nLes 214 tests passent."),
+    "de": ("## Der Dunkelmodus ist da\n\nIch habe im Bereich „Darstellung“ der Einstellungsseite einen Schalter **Dunkelmodus** hinzugefügt.\n\n"
+           "- `useTheme()` speichert die Wahl in `localStorage` und folgt dem System, bis Sie eine treffen\n"
+           "- Der Schalter setzt `data-theme` auf `<html>`, sodass jede Seite die dunkle Palette übernimmt\n"
+           "- Ein neuer Test schaltet ihn ein, lädt neu und prüft, dass er eingeschaltet bleibt\n\n" + DOCS_CODE + "\n\nAlle 214 Tests bestehen."),
+}
+DOCS_ANSWER = DOCS_ANSWERS.get(DOCS_LANG, DOCS_ANSWERS["en"])
+DOCS_TEXT = [
+    ("Grok Build (fixture)", "GLM-5.3"),
+    ("Grok Fast (fixture)", "GLM-5.3 Flash"),
+    ("Explore the desktop harness (fixture)", "Fix the flaky login test"),
+    ("Preview desktop fixture", "Read src/settings/SettingsPage.tsx"),
+    ("Inspect the fixture", DOCS_PLAN.get(DOCS_LANG, DOCS_PLAN["en"])[0]),
+    ("Summarize the result", DOCS_PLAN.get(DOCS_LANG, DOCS_PLAN["en"])[1]),
+    ("Review a change using the offline skill", "Review a change for bugs, style and missing tests"),
+    ("Review with an offline plugin skill", "Review a change against the team's checklist"),
+    ("Offline review skill", "Review a change"),
+    ("Fixture review", "Code review"),
+    ("Plugin review", "Team review"),
+    ("/fixture/skills/review/SKILL.md", "~/.crok/skills/code-review/SKILL.md"),
+    ("/fixture/plugins/review/SKILL.md", "~/.crok/plugins/team-tools/skills/review/SKILL.md"),
+    ("fixture-tools", "team-tools"),
+    ("fixture-review", "code-review"),
+    ("Fixture files", "GitHub"),
+    ("fixture-files", "github"),
+    ("/fixture/never-executed", "github-mcp-server"),
+    ("Read offline fixture data", "Search issues and pull requests"),
+    ("read_fixture", "search_issues"),
+    ("Inspect fixture context usage", "Show context usage"),
+    ("Compact fixture context", "Compact the conversation"),
+    ("Clear fixture context", "Clear the conversation"),
+    ("Set or manage a fixture goal", "Set or manage a goal"),
+    ("Manage fixture MCP servers", "Manage MCP servers"),
+    ("Offline fixture completed. No commands were executed and no files were changed.", "Read 84 lines."),
+]
 
 
 def fixture_png(width, height, hue):
@@ -105,6 +182,12 @@ class MockHarness:
         self.rewind_conflicts = []
         self.goal = None
         self.subagents = {}
+        # Finished children by id, as `_x.ai/subagent/get` snapshots.
+        self.finished_subagents = {}
+        # `fixture:subagent-bill`: what each session's running child has spent so far, and the sessions
+        # whose bill a stopped child left incomplete.
+        self.subagent_spend = {}
+        self.incomplete_bills = set()
         self.replayed_turns = {}
         self.replayed_usage = {}
         # `fixture:cost`: what each session has been billed, in `_x.ai/session/usage`'s shape.
@@ -174,8 +257,29 @@ class MockHarness:
                 self.goal_update(session_id)
         self.update(session_id, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Offline fixture command: " + prompt}})
 
-    def spawn_fixture_subagent(self, session_id):
+    # What the fixture child answers with as it completes: Markdown, as a model writes a report.
+    SUBAGENT_ANSWER = (
+        "## Fixture findings\n\n"
+        "Offline fixture inspection completed.\n\n"
+        "- **Two** fixtures were read\n"
+        "- `read_fixture` ran without errors\n\n"
+        "| Fixture | Verdict |\n| --- | --- |\n| alpha | passed |\n| beta | skipped |\n\n"
+        "```swift\nlet verdict = \"ready\"\n```\n"
+    )
+
+    # `fixture:subagent-bill`: what the child has spent while it works ($0.25), and its final bill ($0.40).
+    SUBAGENT_RUNNING_BILL = {"inputTokens": 2_000, "cachedReadTokens": 0, "outputTokens": 500, "reasoningTokens": 0,
+                             "modelCalls": 2, "apiDurationMs": 2_000, "costUsdTicks": 2_500_000_000}
+    SUBAGENT_FINAL_BILL = {"inputTokens": 3_000, "cachedReadTokens": 0, "outputTokens": 800, "reasoningTokens": 0,
+                           "modelCalls": 3, "apiDurationMs": 3_200, "costUsdTicks": 4_000_000_000}
+
+    def spawn_fixture_subagent(self, session_id, bills=False):
         child = "fixture-child-1"
+        with self.state_lock:
+            self.finished_subagents.pop(child, None)
+            if bills:
+                # Its spend so far is the session's from its first report on.
+                self.subagent_spend[session_id] = dict(self.SUBAGENT_RUNNING_BILL)
         self.subagents[child] = {"subagentId": child, "parentSessionId": session_id, "childSessionId": child,
                                 "subagentType": "explore", "description": "Inspect offline fixtures",
                                 "startedAtEpochMs": 1790000000000, "durationMs": 120, "turnCount": 1,
@@ -189,11 +293,51 @@ class MockHarness:
             "turn_count": 1, "tool_call_count": 2, "tokens_used": 480, "context_window_tokens": 128000,
             "context_usage_pct": 1, "tools_used": ["read_fixture"], "error_count": 0})
 
-    def finish_fixture_subagent(self, session_id, status="completed"):
-        if self.subagents.pop("fixture-child-1", None) is not None:
-            self.extended_update(session_id, {"sessionUpdate": "subagent_finished", "subagent_id": "fixture-child-1",
-                "child_session_id": "fixture-child-1", "status": status, "tool_calls": 2, "turns": 1,
-                "duration_ms": 240, "tokens_used": 480, "output": "Offline fixture inspection completed."})
+    def finish_fixture_subagent(self, session_id, status="completed", silent=False, record=False):
+        """Ends the fixture child. A completed one answers with `SUBAGENT_ANSWER`: in its finish
+        notification unless `silent`, in `_x.ai/subagent/get`, and with `record` on disk as well."""
+        child = "fixture-child-1"
+        row = self.subagents.pop(child, None)
+        if row is None:
+            return
+        completed = status == "completed"
+        with self.state_lock:
+            # What it spent becomes the session's: its final bill, or, stopped before it could send one,
+            # what it had reported, which leaves the session's bill incomplete.
+            spent = self.subagent_spend.pop(session_id, None)
+            if spent is not None:
+                usage = self.billed.setdefault(session_id, dict.fromkeys(self.TURN_BILL, 0))
+                for key, value in (self.SUBAGENT_FINAL_BILL if completed else spent).items():
+                    usage[key] += value
+                if not completed:
+                    self.incomplete_bills.add(session_id)
+            snapshot = {key: row[key] for key in ("subagentId", "parentSessionId", "childSessionId", "subagentType",
+                                                  "description", "startedAtEpochMs")}
+            snapshot.update({"durationMs": 240, "status": status})
+            if completed:
+                snapshot.update({"output": self.SUBAGENT_ANSWER, "toolCalls": 2, "turns": 1})
+            self.finished_subagents[child] = snapshot
+        update = {"sessionUpdate": "subagent_finished", "subagent_id": child, "child_session_id": child,
+                  "status": status, "tool_calls": 2, "turns": 1, "duration_ms": 240, "tokens_used": 480}
+        if completed:
+            # The harness records the answer before it says the child has finished.
+            if record:
+                self.record_fixture_answer(session_id, child)
+            if not silent:
+                update["output"] = self.SUBAGENT_ANSWER
+        self.extended_update(session_id, update)
+
+    def record_fixture_answer(self, session_id, child):
+        """Writes the child's answer where the harness keeps it: `subagents/<id>/output.json` in the
+        parent session's directory. Only under a CROK_HOME a test has set, never the user's own."""
+        home = os.environ.get("CROK_HOME")
+        cwd = self.sessions.get(session_id, {}).get("cwd")
+        if not home or not cwd:
+            return
+        folder = os.path.join(home, "sessions", urllib.parse.quote(cwd, safe=""), session_id, "subagents", child)
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, "output.json"), "w", encoding="utf-8") as output:
+            json.dump({"schema_version": 1, "output": self.SUBAGENT_ANSWER}, output)
 
     @staticmethod
     def mixed_round(index):
@@ -458,15 +602,25 @@ Final paragraph.
             "tokens_per_sec": 200.0}}})
 
     def session_usage(self, request_id, params):
-        """`_x.ai/session/usage` for a session of this computer: its totals since it began."""
+        """`_x.ai/session/usage` for a session of this computer: its totals since it began, with what
+        its subagents have spent: the finished ones in full, a running one so far."""
         session_id = params.get("sessionId", "")
         with self.state_lock:
             usage = dict(self.billed.get(session_id, {}))
-        if usage:
-            usage["totalTokens"] = usage["inputTokens"] + usage["outputTokens"]
-        else:
-            usage = {"inputTokens": 0, "outputTokens": 0, "totalTokens": 0, "modelCalls": 0}
-        self.result(request_id, {"usage": usage})
+            running = dict(self.subagent_spend.get(session_id, {}))
+            incomplete = session_id in self.incomplete_bills
+        for key, value in running.items():
+            usage[key] = usage.get(key, 0) + value
+        if not usage:
+            self.result(request_id, {"usage": {"inputTokens": 0, "outputTokens": 0, "totalTokens": 0, "modelCalls": 0}})
+            return
+        usage["totalTokens"] = usage["inputTokens"] + usage["outputTokens"]
+        response = {"usage": usage}
+        if incomplete:
+            # As the harness does: a bill that may under-count names no cost, only what is known of it.
+            usage["usageIsIncomplete"] = True
+            response["costUsdTicksAtLeast"] = usage.pop("costUsdTicks")
+        self.result(request_id, response)
 
     def replay_session(self, session_id, stop, turn=None):
         """`fixture:replay`: plays a recorded session back as one turn. CROK_FIXTURE_REPLAY names
@@ -555,7 +709,11 @@ Final paragraph.
     def emit(self, message):
         with self.output_lock:
             try:
-                sys.stdout.write(json.dumps({"jsonrpc": "2.0", **message}, ensure_ascii=False) + "\n")
+                line = json.dumps({"jsonrpc": "2.0", **message}, ensure_ascii=False)
+                if DOCS_MODE:
+                    for before, after in DOCS_TEXT:
+                        line = line.replace(before, after)
+                sys.stdout.write(line + "\n")
                 sys.stdout.flush()
             except BrokenPipeError:
                 os._exit(0)
@@ -910,7 +1068,7 @@ Final paragraph.
             tool_id = "fixture-tool-{}".format(request_id)
             self.update(session_id, {"sessionUpdate": "tool_call", "toolCallId": tool_id, "title": "Preview desktop fixture", "kind": "read", "status": "in_progress", "rawInput": {"fixture": True}})
             if "fixture:subagents" in prompt:
-                self.spawn_fixture_subagent(session_id)
+                self.spawn_fixture_subagent(session_id, bills="fixture:subagent-bill" in prompt)
             interaction = None
             if "fixture:permission" in prompt:
                 interaction = self.ask(session_id, "session/request_permission", {
@@ -1007,6 +1165,8 @@ Final paragraph.
                 return
             self.update(session_id, {"sessionUpdate": "tool_call_update", "toolCallId": tool_id, "status": "completed", "content": [{"type": "content", "content": {"type": "text", "text": detail}}]})
             answer = "## Ready to build\n\nThis is an **offline test fixture**, connected over the same ACP transport as Crok Build.\n\n- Streamed conversation and tool activity\n- Project-scoped tasks and session history\n- Native approvals, model selection, and workspace changes\n\n```swift\nlet nextStep = \"Build something useful\"\n```\n\nThe installed app uses its bundled Crok runtime automatically."
+            if DOCS_MODE:
+                answer = DOCS_ANSWER
             if attachments:
                 names = ", ".join(block.get("name") or block.get("mimeType", "image") for block in attachments)
                 answer += "\n\nReceived {} attachment(s): {}.".format(len(attachments), names)
@@ -1019,7 +1179,8 @@ Final paragraph.
                 {"content": "Inspect the fixture", "priority": "medium", "status": "completed"},
                 {"content": "Summarize the result", "priority": "medium", "status": "completed"},
             ]})
-            self.finish_fixture_subagent(session_id)
+            self.finish_fixture_subagent(session_id, silent="fixture:subagent-silent" in prompt,
+                                         record="fixture:subagent-record" in prompt)
             if "fixture:cost" in prompt:
                 self.bill_turn(session_id)
             finish("end_turn")
@@ -1194,6 +1355,14 @@ Final paragraph.
                 self.error(request_id, -32602, "subagent/list_running requires a sessionId.")
                 return
             self.result(request_id, {"result": {"subagents": [row for row in self.subagents.values() if row["parentSessionId"] == params["sessionId"]]}})
+        elif method == "_x.ai/subagent/get":
+            child = params.get("subagentId")
+            with self.state_lock:
+                snapshot = self.finished_subagents.get(child)
+            if snapshot is None and child in self.subagents:
+                snapshot = dict(self.subagents[child], status="running")
+            # A subagent the harness no longer knows has no snapshot.
+            self.result(request_id, {"result": {"snapshot": snapshot}})
         elif method == "_x.ai/subagent/cancel":
             child = self.subagents.get(params.get("subagentId"))
             if child:
@@ -1205,8 +1374,8 @@ Final paragraph.
             else:
                 self.result(request_id, {"result": {"kind": "accepted", "messageId": "fixture-steering-message"}})
         elif method == "_x.ai/bundle/status":
-            self.result(request_id, {"result": {"hasCache": True, "version": "fixture-1", "agents": ["fixture-explorer"],
-                "personas": ["fixture-researcher"], "roles": [], "skills": [],
+            self.result(request_id, {"result": {"hasCache": True, "version": "fixture-1", "agents": ["grok-build", "grok-build-plan", "general-purpose", "explore", "plan", "browser-use"] if DOCS_MODE else ["fixture-explorer"],
+                "personas": ["researcher"] if DOCS_MODE else ["fixture-researcher"], "roles": [], "skills": [],
                 "personaDetails": [{"name": "fixture-researcher", "description": "Investigate offline fixture data", "hasInputs": False, "hasOutputs": False}]}})
         elif method == "_x.ai/bundle/entry/get":
             if (params.get("kind"), params.get("name")) not in [("agent", "fixture-explorer"), ("persona", "fixture-researcher")]:

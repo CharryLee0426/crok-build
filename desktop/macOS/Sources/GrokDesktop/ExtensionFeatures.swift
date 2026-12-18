@@ -131,12 +131,13 @@ final class ExtensionFeatureModel: ObservableObject {
             return
         }
         let name = row.payload["name"] as? String ?? row.title
-        let clearing = AgentConfigSnapshot.load(url: url).configuredDefault == name
+        let clearing = AgentConfigSnapshot.load(url: url).configuredDefault.map(AgentCatalog.canonicalName) == name
         do {
             try AgentConfigWriter.setDefault(clearing ? nil : name, url: url)
             reloadAgentConfig(url: url)
             let resolved = AgentConfigWriter.resolvedDefault(configured: agentConfig.configuredDefault, available: available)
-            notice = ExtensionNotice(panel: .agentDefinitions, text: clearing ? "Cleared: new sessions use '\(resolved)'" : "New sessions will start with '\(resolved)'")
+            let shown = AgentCatalog.displayName(resolved)
+            notice = ExtensionNotice(panel: .agentDefinitions, text: clearing ? "Cleared: new sessions use '\(shown)'" : "New sessions will start with '\(shown)'")
         } catch {
             notice = ExtensionNotice(panel: .agentDefinitions, text: error.localizedDescription, isError: true)
         }

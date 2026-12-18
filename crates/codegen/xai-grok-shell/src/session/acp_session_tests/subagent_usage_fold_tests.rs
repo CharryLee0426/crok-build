@@ -95,7 +95,7 @@ async fn queued_fold_then_not_applied_mark_applies_once_and_stains() {
 
             let (fold_ack_tx, fold_ack_rx) = tokio::sync::oneshot::channel();
             actor
-                .handle_record_subagent_usage_command(&usage, Some("p-1"), false, fold_ack_tx)
+                .handle_record_subagent_usage_command(&usage, Some("p-1"), false, None, fold_ack_tx)
                 .await;
             assert!(fold_ack_rx.await.is_ok(), "queued fold must be acked");
 
@@ -126,6 +126,203 @@ async fn queued_fold_then_not_applied_mark_applies_once_and_stains() {
                 .expect("chat-state actor alive");
             assert_eq!(session.totals.input_tokens, 40);
             assert!(session.incomplete);
+        })
+        .await;
+}
+
+fn bill(input_tokens: u64) -> Vec<(String, xai_chat_state::UsageTotals)> {
+    vec![(
+        "m".into(),
+        xai_chat_state::UsageTotals {
+            input_tokens,
+            model_calls: 3,
+            ..Default::default()
+        },
+    )]
+}
+
+async fn shown_input_tokens(actor: &SessionActor) -> u64 {
+    actor
+        .chat_state_handle
+        .try_get_session_usage_since_start()
+        .await
+        .expect("chat-state actor alive")
+        .totals
+        .input_tokens
+}
+
+async fn ledger_input_tokens(actor: &SessionActor) -> u64 {
+    actor
+        .chat_state_handle
+        .try_get_session_usage()
+        .await
+        .expect("chat-state actor alive")
+        .totals
+        .input_tokens
+}
+
+/// A subagent reports what it has spent while it works, and the session shows it. Its final bill
+/// then takes the place of those reports: the session never shows both, and never neither.
+#[tokio::test(flavor = "current_thread")]
+async fn final_bill_replaces_what_the_run_reported_while_it_worked() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let actor = make_actor().await;
+            *actor.current_prompt_id.lock().unwrap() = Some("p-1".into());
+
+            actor
+                .chat_state_handle
+                .set_live_subagent_usage("child:1".into(), usage_rows());
+            assert_eq!(shown_input_tokens(&actor).await, 40);
+            assert_eq!(
+                ledger_input_tokens(&actor).await,
+                0,
+                "a report is shown, not recorded"
+            );
+
+            let (ack_tx, ack_rx) = tokio::sync::oneshot::channel();
+            actor
+                .handle_record_subagent_usage_command(
+                    &bill(100),
+                    Some("p-1"),
+                    false,
+                    Some("child:1".into()),
+                    ack_tx,
+                )
+                .await;
+            assert!(ack_rx.await.is_ok(), "the final bill must be acked");
+            assert_eq!(
+                shown_input_tokens(&actor).await,
+                100,
+                "the bill replaces the report rather than adding to it"
+            );
+            assert_eq!(ledger_input_tokens(&actor).await, 100);
+            assert_eq!(
+                actor
+                    .chat_state_handle
+                    .try_get_prompt_usage()
+                    .await
+                    .unwrap()
+                    .expect("prompt ledger open")
+                    .totals
+                    .input_tokens,
+                100
+            );
+
+            // The run is over: settling it finds nothing left to keep.
+            actor
+                .chat_state_handle
+                .settle_live_subagent_usage("child:1".into());
+            assert_eq!(shown_input_tokens(&actor).await, 100);
+            assert!(
+                !actor
+                    .chat_state_handle
+                    .try_get_session_usage()
+                    .await
+                    .unwrap()
+                    .incomplete
+            );
+        })
+        .await;
+}
+
+/// An empty final bill (a run whose usage read as nothing) still ends the run's reports.
+#[tokio::test(flavor = "current_thread")]
+async fn empty_final_bill_still_ends_the_runs_reports() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let actor = make_actor().await;
+            actor
+                .chat_state_handle
+                .set_live_subagent_usage("child:1".into(), usage_rows());
+            let (ack_tx, ack_rx) = tokio::sync::oneshot::channel();
+            actor
+                .handle_record_subagent_usage_command(
+                    &[],
+                    Some("p-1"),
+                    false,
+                    Some("child:1".into()),
+                    ack_tx,
+                )
+                .await;
+            assert!(ack_rx.await.is_ok());
+            assert_eq!(shown_input_tokens(&actor).await, 0);
+        })
+        .await;
+}
+
+async fn usage_turns(
+    persistence_rx: &mut tokio::sync::mpsc::UnboundedReceiver<PersistenceMsg>,
+    stop: impl std::future::Future<Output = ()>,
+) -> Vec<(u32, crate::session::usage_file::UsageSummary)> {
+    let mut turns = Vec::new();
+    tokio::pin!(stop);
+    loop {
+        tokio::select! {
+            biased;
+            msg = persistence_rx.recv() => match msg {
+                Some(PersistenceMsg::UsageTurn { turn_number, live, respond_to }) => {
+                    let _ = respond_to.send(Ok(()));
+                    turns.push((turn_number, live));
+                }
+                Some(_) => {}
+                None => break,
+            },
+            () = &mut stop => break,
+        }
+    }
+    turns
+}
+
+/// A background subagent that finishes after the turn that spawned it bills the session outside
+/// any turn. No turn end would write that to `usage.json`, so the bill writes it itself.
+#[tokio::test(flavor = "current_thread")]
+async fn a_bill_landing_outside_its_prompt_rewrites_the_usage_file() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let (gateway_tx, _gateway_rx) =
+                tokio::sync::mpsc::unbounded_channel::<xai_acp_lib::AcpClientMessage>();
+            let (persistence_tx, mut persistence_rx) =
+                tokio::sync::mpsc::unbounded_channel::<PersistenceMsg>();
+            let actor = create_test_actor(0, 256_000, 85, gateway_tx, persistence_tx).await;
+            actor.signals_handle().increment_turn();
+
+            // No prompt is open: the turn that spawned the subagent is over.
+            let (ack_tx, ack_rx) = tokio::sync::oneshot::channel();
+            let turns = usage_turns(&mut persistence_rx, async {
+                actor
+                    .handle_record_subagent_usage_command(
+                        &usage_rows(),
+                        Some("p-1"),
+                        false,
+                        Some("child:1".into()),
+                        ack_tx,
+                    )
+                    .await;
+            })
+            .await;
+            assert!(ack_rx.await.is_ok());
+            assert_eq!(turns.len(), 1, "one usage write for the late bill");
+            assert_eq!(turns[0].0, 1, "filed under the last turn");
+            assert_eq!(turns[0].1.input_tokens, 40);
+
+            // A bill charged to the open prompt is in that turn's own end-of-turn write.
+            *actor.current_prompt_id.lock().unwrap() = Some("p-2".into());
+            let (ack_tx, ack_rx) = tokio::sync::oneshot::channel();
+            let turns = usage_turns(&mut persistence_rx, async {
+                actor
+                    .handle_record_subagent_usage_command(
+                        &usage_rows(),
+                        Some("p-2"),
+                        false,
+                        None,
+                        ack_tx,
+                    )
+                    .await;
+            })
+            .await;
+            assert!(ack_rx.await.is_ok());
+            assert!(turns.is_empty(), "the turn end writes this one");
         })
         .await;
 }

@@ -2,10 +2,11 @@
 //! variables win, `crok remote` against a stand-in relay, `crok login`/`logout` with keys on stdin,
 //! and `crok upgrade --check` against a stand-in release server. Every run is offline: a sandbox
 //! proxy refuses anything that would leave loopback, and most tests assert it saw nothing.
-#![cfg(unix)]
+//! Runs on macOS, Linux and Windows; only the unix file-mode checks are unix-only.
 
 mod common;
 
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt as _;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -466,12 +467,15 @@ fn remote_login_status_logout_round_trip() {
     let saved: Value = serde_json::from_slice(&std::fs::read(&credentials).unwrap()).unwrap();
     assert_eq!(saved["refreshToken"], "refresh-token-e2e");
     assert_eq!(saved["server"], relay.http.url().as_str());
-    let mode = std::fs::metadata(&credentials)
-        .unwrap()
-        .permissions()
-        .mode()
-        & 0o777;
-    assert_eq!(mode, 0o600, "the relay sign-in must be private to the user");
+    #[cfg(unix)]
+    {
+        let mode = std::fs::metadata(&credentials)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600, "the relay sign-in must be private to the user");
+    }
     let start = relay
         .http
         .requests()
@@ -663,8 +667,11 @@ fn login_with_piped_key_then_logout() {
         !text.contains("sk-e2e-deepseek-key\n"),
         "the piped newline is trimmed"
     );
-    let mode = std::fs::metadata(&stored).unwrap().permissions().mode() & 0o777;
-    assert_eq!(mode, 0o600, "provider keys must be private to the user");
+    #[cfg(unix)]
+    {
+        let mode = std::fs::metadata(&stored).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "provider keys must be private to the user");
+    }
 
     let hosts = sandbox.escaped_hosts();
     assert!(

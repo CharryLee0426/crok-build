@@ -1,0 +1,220 @@
+{
+  "$comment": "Screenshots in the online docs, by guide (README is the docs home). src is a file in public/docs/screenshots; {lang} becomes the page's language. Each goes after the paragraph `paragraph` (default 1) under the heading with the English anchor `after` (\"\" for the top). scripts/docs-screenshots captures them.",
+  "guides": {
+    "README": [
+      {
+        "src": "tui-reply.{lang}.png",
+        "width": 944,
+        "height": 698,
+        "after": "",
+        "caption": {
+          "en": "Crok Build in a terminal: your prompt, Crok's reply, and a suggested follow-up in the prompt.",
+          "zh-Hans": "终端中的 Crok Build：你的提示词、Crok 的回复，以及提示框里给出的后续建议。",
+          "ja": "ターミナルで動く Crok Build。あなたのプロンプト、Crok の応答、プロンプトに表示された次の提案です。",
+          "es": "Crok Build en una terminal: tu prompt, la respuesta de Crok y una sugerencia para continuar en el prompt.",
+          "fr": "Crok Build dans un terminal : votre prompt, la réponse de Crok et une suggestion pour la suite dans le prompt.",
+          "de": "Crok Build im Terminal: Ihr Prompt, die Antwort von Crok und ein Vorschlag für den nächsten Schritt im Prompt."
+        }
+      },
+      {
+        "src": "desktop-task.{lang}.png",
+        "width": 1180,
+        "height": 733,
+        "after": "",
+        "caption": {
+          "en": "Crok Desktop runs the same agent in a window, with each project's tasks in the sidebar.",
+          "zh-Hans": "Crok Desktop 在窗口中运行同一个智能体，侧边栏按项目列出任务。",
+          "ja": "Crok Desktop は同じエージェントをウィンドウで動かし、サイドバーにプロジェクトごとのタスクを並べます。",
+          "es": "Crok Desktop ejecuta el mismo agente en una ventana, con las tareas de cada proyecto en la barra lateral.",
+          "fr": "Crok Desktop exécute le même agent dans une fenêtre, avec les tâches de chaque projet dans la barre latérale.",
+          "de": "Crok Desktop führt denselben Agenten in einem Fenster aus, mit den Aufgaben jedes Projekts in der Seitenleiste."
+        }
+      }
+    ],
+    "01-getting-started": [
+      {
+        "src": "tui-welcome.{lang}.png",
+        "width": 944,
+        "height": 698,
+        "after": "first-launch",
+        "caption": {
+          "en": "The welcome screen: start a new worktree, resume a session, read the changelog, or just type a prompt.",
+          "zh-Hans": "欢迎界面：可以新建工作树、恢复会话、查看更新日志，或者直接输入提示词。",
+          "ja": "ウェルカム画面。新しいワークツリーの作成、セッションの再開、変更履歴の確認ができ、そのままプロンプトを入力することもできます。",
+          "es": "La pantalla de bienvenida: crea un worktree nuevo, reanuda una sesión, lee el registro de cambios o escribe directamente un prompt.",
+          "fr": "L'écran d'accueil : créez un nouveau worktree, reprenez une session, lisez le journal des modifications ou tapez directement un prompt.",
+          "de": "Der Begrüßungsbildschirm: Legen Sie einen neuen Worktree an, setzen Sie eine Sitzung fort, lesen Sie das Changelog oder geben Sie direkt einen Prompt ein."
+        }
+      },
+      {
+        "src": "tui-reply.{lang}.png",
+        "width": 944,
+        "height": 698,
+        "after": "basic-interaction",
+        "caption": {
+          "en": "The scrollback above and the prompt below. After a turn, the prompt offers a follow-up; press Tab to accept it.",
+          "zh-Hans": "上方是滚动区，下方是提示框。一轮结束后，提示框会给出后续建议，按 Tab 即可采纳。",
+          "ja": "上がスクロールバック、下がプロンプトです。ターンが終わるとプロンプトに次の提案が表示され、Tab で採用できます。",
+          "es": "El scrollback arriba y el prompt abajo. Al terminar un turno, el prompt propone cómo seguir; pulsa Tab para aceptarlo.",
+          "fr": "Le scrollback en haut, le prompt en bas. À la fin d'un tour, le prompt propose une suite ; appuyez sur Tab pour l'accepter.",
+          "de": "Oben der Scrollback, unten der Prompt. Nach einem Durchlauf schlägt der Prompt einen nächsten Schritt vor; drücken Sie Tab, um ihn zu übernehmen."
+        }
+      }
+    ],
+    "04-slash-commands": [
+      {
+        "src": "tui-slash.{lang}.png",
+        "width": 944,
+        "height": 698,
+        "after": "",
+        "caption": {
+          "en": "Typing / opens the command menu, which narrows as you type.",
+          "zh-Hans": "输入 / 会打开命令菜单，继续输入即可筛选。",
+          "ja": "/ を入力するとコマンドメニューが開き、入力に合わせて絞り込まれます。",
+          "es": "Al escribir / se abre el menú de comandos, que se filtra mientras escribes.",
+          "fr": "Taper / ouvre le menu des commandes, qui se filtre au fil de la saisie.",
+          "de": "Mit / öffnet sich das Befehlsmenü, das sich beim Weitertippen eingrenzt."
+        }
+      }
+    ],
+    "06-theming": [
+      {
+        "src": "tui-theme.{lang}.png",
+        "width": 944,
+        "height": 698,
+        "after": "in-the-tui",
+        "caption": {
+          "en": "Typing /theme lists the available themes; the one in use is marked.",
+          "zh-Hans": "输入 /theme 会列出可用的主题，当前使用的主题会被标出。",
+          "ja": "/theme と入力すると使えるテーマが一覧表示され、使用中のテーマには印が付きます。",
+          "es": "Al escribir /theme se listan los temas disponibles; el que está en uso aparece marcado.",
+          "fr": "Taper /theme liste les thèmes disponibles ; celui en cours d'utilisation est signalé.",
+          "de": "Wenn Sie /theme eingeben, erscheinen die verfügbaren Themes; das aktive ist markiert."
+        }
+      }
+    ],
+    "07-mcp-servers": [
+      {
+        "src": "desktop-mcps.{lang}.png",
+        "width": 1180,
+        "height": 733,
+        "after": "toggle-servers-at-runtime",
+        "caption": {
+          "en": "The MCP servers panel in Crok Desktop: turn a server off to hide its tools from the task, or restart it.",
+          "zh-Hans": "Crok Desktop 的 MCP 服务器面板：关闭某个服务器即可对当前任务隐藏它的工具，也可以重启它。",
+          "ja": "Crok Desktop の MCP サーバーパネル。サーバーをオフにするとそのツールがタスクから隠れます。再起動もできます。",
+          "es": "El panel de servidores MCP en Crok Desktop: desactiva un servidor para ocultar sus herramientas en la tarea, o reinícialo.",
+          "fr": "Le panneau des serveurs MCP dans Crok Desktop : désactivez un serveur pour masquer ses outils dans la tâche, ou redémarrez-le.",
+          "de": "Das Panel MCP-Server in Crok Desktop: Schalten Sie einen Server aus, um seine Tools in der Aufgabe auszublenden, oder starten Sie ihn neu."
+        }
+      }
+    ],
+    "08-skills": [
+      {
+        "src": "desktop-skills.{lang}.png",
+        "width": 1180,
+        "height": 733,
+        "after": "using-skills",
+        "caption": {
+          "en": "The Skills panel in Crok Desktop: start a prompt with a skill, or turn one off with its switch.",
+          "zh-Hans": "Crok Desktop 的技能面板：可以用某个技能开始一条提示词，也可以用开关停用它。",
+          "ja": "Crok Desktop のスキルパネル。スキルからプロンプトを始めたり、スイッチでオフにしたりできます。",
+          "es": "El panel de skills en Crok Desktop: empieza un prompt con una skill o desactívala con su interruptor.",
+          "fr": "Le panneau des skills dans Crok Desktop : commencez un prompt avec une skill, ou désactivez-la avec son interrupteur.",
+          "de": "Das Skills-Panel in Crok Desktop: Beginnen Sie einen Prompt mit einem Skill oder deaktivieren Sie ihn mit seinem Schalter."
+        }
+      }
+    ],
+    "16-subagents": [
+      {
+        "src": "tui-agents.{lang}.png",
+        "width": 944,
+        "height": 698,
+        "after": "agents-vs-personas",
+        "paragraph": 3,
+        "caption": {
+          "en": "The agents modal (/config-agents): the Agents tab lists the built-in agents, starting with crok-build.",
+          "zh-Hans": "智能体模态框（/config-agents）：“助手”标签页列出内置智能体，第一个是 crok-build。",
+          "ja": "エージェントのモーダル (/config-agents)。Agents タブには組み込みのエージェントが crok-build から順に並びます。",
+          "es": "El modal de agentes (/config-agents): la pestaña Agentes muestra los agentes integrados, empezando por crok-build.",
+          "fr": "La modale des agents (/config-agents) : l'onglet Agents liste les agents intégrés, à commencer par crok-build.",
+          "de": "Das Agents-Modal (/config-agents): Der Tab Agenten listet die eingebauten Agenten, angefangen mit crok-build."
+        }
+      },
+      {
+        "src": "desktop-agent-definitions.{lang}.png",
+        "width": 1180,
+        "height": 733,
+        "after": "built-in-agent-types",
+        "caption": {
+          "en": "Agent definitions in Crok Desktop: crok-build, crok-build-plan and the built-in types, each with a switch to turn it off.",
+          "zh-Hans": "Crok Desktop 中的智能体定义：crok-build、crok-build-plan 和各内置类型，每一项都可以用开关停用。",
+          "ja": "Crok Desktop のエージェント定義。crok-build、crok-build-plan と組み込みのタイプが並び、それぞれスイッチでオフにできます。",
+          "es": "Las definiciones de agentes en Crok Desktop: crok-build, crok-build-plan y los tipos integrados, cada uno con un interruptor para desactivarlo.",
+          "fr": "Les définitions d'agents dans Crok Desktop : crok-build, crok-build-plan et les types intégrés, chacun avec un interrupteur pour le désactiver.",
+          "de": "Agentendefinitionen in Crok Desktop: crok-build, crok-build-plan und die eingebauten Typen, jeweils mit einem Schalter zum Deaktivieren."
+        }
+      }
+    ],
+    "23-dashboard": [
+      {
+        "src": "tui-dashboard.{lang}.png",
+        "width": 944,
+        "height": 698,
+        "after": "",
+        "caption": {
+          "en": "The Agent Dashboard: sessions grouped by state, and the input bar for dispatching a new agent.",
+          "zh-Hans": "助手仪表板：会话按状态分组，下方的输入栏用来派发新的智能体。",
+          "ja": "エージェントダッシュボード。セッションが状態ごとにまとめられ、下の入力欄から新しいエージェントを送り出せます。",
+          "es": "El tablero de agentes: las sesiones agrupadas por estado y la barra de entrada para lanzar un agente nuevo.",
+          "fr": "L'Agent Dashboard : les sessions regroupées par état, et la barre de saisie pour lancer un nouvel agent.",
+          "de": "Das Agenten-Dashboard: Sitzungen nach Zustand gruppiert, darunter die Eingabeleiste, um einen neuen Agenten zu starten."
+        }
+      }
+    ],
+    "30-remote-control": [
+      {
+        "src": "desktop-settings-remote.{lang}.png",
+        "width": 1180,
+        "height": 733,
+        "after": "signing-in",
+        "caption": {
+          "en": "Settings → Remote control in Crok Desktop, before this computer is signed in.",
+          "zh-Hans": "Crok Desktop 的“设置”→“远程控制”，此时这台电脑还没有登录。",
+          "ja": "Crok Desktop の「設定」→「リモートコントロール」。このコンピュータはまだサインインしていません。",
+          "es": "Ajustes → Control remoto en Crok Desktop, antes de iniciar sesión en este ordenador.",
+          "fr": "Réglages → Contrôle à distance dans Crok Desktop, avant que cet ordinateur soit connecté.",
+          "de": "Einstellungen → Fernsteuerung in Crok Desktop, bevor dieser Computer angemeldet ist."
+        }
+      },
+      {
+        "src": "web-session.{lang}.png",
+        "width": 1180,
+        "height": 760,
+        "after": "what-is-shared",
+        "caption": {
+          "en": "A session from this computer on the web: its plan, its latest turns, and prompts sent from the phone or the web.",
+          "zh-Hans": "网页上显示的这台电脑的会话：它的计划、最近几轮对话，以及从手机或网页发出的提示词。",
+          "ja": "Web に表示された、このコンピュータのセッション。計画、直近のターン、スマートフォンや Web から送ったプロンプトが見えます。",
+          "es": "Una sesión de este ordenador en la web: su plan, sus últimos turnos y los prompts enviados desde el teléfono o la web.",
+          "fr": "Une session de cet ordinateur sur le web : son plan, ses derniers tours et les prompts envoyés depuis le téléphone ou le web.",
+          "de": "Eine Sitzung dieses Computers im Web: ihr Plan, die letzten Durchläufe und Prompts, die vom Telefon oder aus dem Web kamen."
+        }
+      },
+      {
+        "src": "web-devices.{lang}.png",
+        "width": 430,
+        "height": 860,
+        "after": "turning-it-off",
+        "caption": {
+          "en": "Devices on the web lists every computer and phone signed in to your account; Sign out removes one.",
+          "zh-Hans": "网页上的“设备”列出登录到你账号的每台电脑和手机，点“退出登录”即可移除其中一台。",
+          "ja": "Web の「デバイス」には、アカウントにサインインしているコンピュータとスマートフォンがすべて表示されます。「サインアウト」で外せます。",
+          "es": "Dispositivos, en la web, muestra todos los ordenadores y teléfonos con sesión iniciada en tu cuenta; Cerrar sesión quita uno.",
+          "fr": "Appareils, sur le web, liste chaque ordinateur et téléphone connecté à votre compte ; Déconnecter en retire un.",
+          "de": "Geräte im Web listet jeden Computer und jedes Telefon, die mit Ihrem Konto angemeldet sind; Abmelden entfernt eines davon."
+        }
+      }
+    ]
+  }
+}

@@ -111,7 +111,7 @@ async fn a_tampered_archive_is_refused_and_the_old_crok_stays() {
     let key = TestKey::generate();
     let mut feed = Feed::crok_release(&key, "9.9.9");
     let asset = common::binary_asset("9.9.9");
-    let evil = common::tarball(&[("crok", &common::crok_script("6.6.6"))]);
+    let evil = common::archive(&[(common::EXE, &common::crok_script("6.6.6"))]);
     feed.put("v9.9.9", &asset, evil);
     let world = World::new(feed).await;
 
@@ -160,7 +160,7 @@ async fn a_manifest_changed_after_signing_is_refused() {
     let key = TestKey::generate();
     let mut feed = Feed::crok_release(&key, "9.9.9");
     let asset = common::binary_asset("9.9.9");
-    let evil = common::tarball(&[("crok", &common::crok_script("6.6.6"))]);
+    let evil = common::archive(&[(common::EXE, &common::crok_script("6.6.6"))]);
     feed.put(
         "v9.9.9",
         crok_upgrade::MANIFEST_NAME,
@@ -240,9 +240,9 @@ async fn an_archive_that_cannot_be_downloaded_installs_nothing() {
 async fn a_crok_that_does_not_run_is_not_installed() {
     let key = TestKey::generate();
     let asset = common::binary_asset("9.9.9");
-    let broken = common::tarball(&[(
-        "crok",
-        b"#!/bin/sh\necho 'cannot execute binary file' >&2\nexit 126\n",
+    let broken = common::archive(&[(
+        common::EXE,
+        &common::fake_crok::Behaviour::failing("cannot execute binary file", 126).bytes(),
     )]);
     let world = World::new(Feed::release(&key, "v9.9.9", &[(&asset, &broken)])).await;
     let (result, _) = world.upgrade(json_options(), &key).await;
@@ -258,7 +258,7 @@ async fn a_crok_that_does_not_run_is_not_installed() {
 async fn an_archive_without_crok_is_not_installed() {
     let key = TestKey::generate();
     let asset = common::binary_asset("9.9.9");
-    let archive = common::tarball(&[("README.md", b"no binary here")]);
+    let archive = common::archive(&[("README.md", b"no binary here")]);
     let world = World::new(Feed::release(&key, "v9.9.9", &[(&asset, &archive)])).await;
     let (result, _) = world.upgrade(json_options(), &key).await;
     let error = result.unwrap_err();

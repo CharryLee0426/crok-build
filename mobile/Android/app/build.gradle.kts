@@ -60,6 +60,31 @@ val releasePublicKeys: String = run {
 }
 
 /**
+ * The app's version: the repository's VERSION, the release number crok, Crok Desktop, the web app and the iOS app
+ * carry too, so every build says which release it is, an Android Studio build included. The version code is made
+ * from it (major, then minor and patch as two digits each: 2.2.2 is 20202), so a newer release installs over an
+ * older one. `-PcrokVersionName` and `-PcrokVersionCode` override them (mobile/scripts/build-apps.sh passes the same
+ * two, read from the same file).
+ */
+val repositoryVersion: String = run {
+    val regular = rootProject.layout.projectDirectory.file("../../VERSION")
+    val text = providers.fileContents(regular).asText.orNull?.trim()
+    require(!text.isNullOrEmpty()) { "Missing the release version at ${regular.asFile.path}" }
+    text
+}
+
+fun versionCodeOf(version: String): Int {
+    val parts = Regex("^(\\d+)\\.(\\d{1,2})\\.(\\d{1,2})$").matchEntire(version)?.groupValues?.drop(1)?.map { it.toInt() }
+    require(parts != null) { "VERSION says \"$version\"; the app needs MAJOR.MINOR.PATCH with minor and patch below 100" }
+    return parts[0] * 10000 + parts[1] * 100 + parts[2]
+}
+
+val appVersionName: String = providers.gradleProperty("crokVersionName").orNull?.trim()?.takeIf { it.isNotEmpty() }
+    ?: repositoryVersion
+val appVersionCode: Int = providers.gradleProperty("crokVersionCode").orNull?.trim()?.takeIf { it.isNotEmpty() }?.toInt()
+    ?: versionCodeOf(repositoryVersion)
+
+/**
  * The key release APKs are signed with: the keystore `CROK_ANDROID_KEYSTORE` names (PKCS12 or JKS), its password
  * `CROK_ANDROID_KEYSTORE_PASSWORD` and the key `CROK_ANDROID_KEY_ALIAS` (`CROK_ANDROID_KEY_PASSWORD`, else the
  * keystore's password). The release workflow (.github/workflows/release.yml) always passes one, so each published APK
@@ -77,10 +102,9 @@ android {
         applicationId = "dev.chenli.crok.mobile"
         minSdk = 26
         targetSdk = 36
-        // mobile/scripts/build-apps.sh passes the repository's VERSION (2.1.1) and a code made from it
-        // (20101); a build from Android Studio keeps these.
-        versionCode = providers.gradleProperty("crokVersionCode").orNull?.toInt() ?: 1
-        versionName = providers.gradleProperty("crokVersionName").orNull ?: "1.0"
+        // The repository's VERSION and a code made from it (appVersionName above).
+        versionCode = appVersionCode
+        versionName = appVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "UPDATE_REPO_URL", quoted("https://github.com/CharryLee0426/crok-build"))
         buildConfigField("String", "RELEASE_PUBLIC_KEY", quoted(releasePublicKeys))

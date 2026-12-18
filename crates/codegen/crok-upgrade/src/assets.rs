@@ -7,11 +7,22 @@ use anyhow::{Context, Result, bail};
 /// What `crok upgrade` replaces.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
-    /// This crok is `Contents/Resources/crok` inside a Crok Desktop bundle: the whole app is
-    /// replaced, which carries the TUI with it.
+    /// This crok is the TUI Crok Desktop carries: the whole app is replaced, which carries the
+    /// TUI with it. On macOS `bundle` is the `.app` whose `Contents/Resources/crok` this is; on
+    /// Windows it is the install folder holding `Crok Desktop.exe`, whose
+    /// `resources\crok\crok.exe` this is.
     App { bundle: PathBuf },
-    /// A standalone `crok` binary (for example `~/.local/bin/crok` from `make deploy`).
+    /// A standalone `crok` binary (for example `~/.local/bin/crok` from `make deploy`, or a
+    /// `crok.exe` unpacked from a release zip).
     Binary { path: PathBuf },
+}
+
+/// The executable of Crok Desktop for Windows, at the root of its install folder.
+pub const WINDOWS_APP_EXECUTABLE: &str = "Crok Desktop.exe";
+
+/// The standalone TUI's file name inside a release archive and once installed.
+pub fn binary_executable_name(os: &str) -> &'static str {
+    if os == "windows" { "crok.exe" } else { "crok" }
 }
 
 impl Target {
@@ -36,17 +47,37 @@ pub fn detect_target(exe: &Path) -> Result<Target> {
     if let Some(forced) = std::env::var_os("CROK_UPGRADE_TARGET").filter(|v| !v.is_empty()) {
         let forced = dunce::canonicalize(&forced)
             .with_context(|| format!("CROK_UPGRADE_TARGET {}", Path::new(&forced).display()))?;
-        return Ok(if forced.extension().is_some_and(|ext| ext == "app") {
+        // A macOS bundle, or the install folder of Crok Desktop for Windows.
+        let is_app = forced.extension().is_some_and(|ext| ext == "app")
+            || (forced.is_dir() && forced.join(WINDOWS_APP_EXECUTABLE).is_file());
+        return Ok(if is_app {
             Target::App { bundle: forced }
         } else {
             Target::Binary { path: forced }
         });
     }
     let exe = dunce::canonicalize(exe).with_context(|| format!("locating {}", exe.display()))?;
-    Ok(classify(&exe))
+    Ok(classify_on(std::env::consts::OS, &exe, |path| {
+        path.is_file()
+    }))
 }
 
+#[cfg(test)]
 fn classify(exe: &Path) -> Target {
+    classify_on("macos", exe, |_| false)
+}
+
+/// Classifies `exe` as it would be on `os` (`std::env::consts::OS`), with `is_file` standing in
+/// for the file system, so every platform's rules are tested everywhere.
+pub fn classify_on(os: &str, exe: &Path, is_file: impl Fn(&Path) -> bool) -> Target {
+    if os == "windows" {
+        return match windows_app_dir(exe, is_file) {
+            Some(bundle) => Target::App { bundle },
+            None => Target::Binary {
+                path: exe.to_path_buf(),
+            },
+        };
+    }
     // <bundle>.app/Contents/Resources/crok
     if exe.file_name().is_some_and(|name| name == "crok")
         && let Some(resources) = exe.parent()
@@ -65,6 +96,24 @@ fn classify(exe: &Path) -> Target {
     Target::Binary {
         path: exe.to_path_buf(),
     }
+}
+
+/// `<dir>` when `exe` is `<dir>\resources\crok\crok.exe` and `<dir>\Crok Desktop.exe` exists:
+/// the TUI that Crok Desktop for Windows carries (electron-builder puts extra resources under
+/// `resources`). Windows file names compare without case.
+fn windows_app_dir(exe: &Path, is_file: impl Fn(&Path) -> bool) -> Option<PathBuf> {
+    fn named(path: &Path, name: &str) -> bool {
+        path.file_name()
+            .and_then(|own| own.to_str())
+            .is_some_and(|own| own.eq_ignore_ascii_case(name))
+    }
+    if !named(exe, "crok.exe") {
+        return None;
+    }
+    let crok = exe.parent().filter(|dir| named(dir, "crok"))?;
+    let resources = crok.parent().filter(|dir| named(dir, "resources"))?;
+    let dir = resources.parent().filter(|dir| dir.file_name().is_some())?;
+    is_file(&dir.join(WINDOWS_APP_EXECUTABLE)).then(|| dir.to_path_buf())
 }
 
 /// Refuses targets an upgrade must not touch.
@@ -252,15 +301,34 @@ fn sdk_of_slice(slice: &[u8]) -> Option<u32> {
     older
 }
 
-/// The standalone TUI tarball for this platform, when releases carry one.
+/// The standalone TUI archive for this platform, when releases carry one.
 pub fn binary_asset_name(version: &semver::Version, arch: &str) -> Option<String> {
-    let platform = match std::env::consts::OS {
-        "macos" => "apple-darwin",
-        "linux" => "unknown-linux-gnu",
+    binary_asset_name_for(std::env::consts::OS, version, arch)
+}
+
+/// The standalone TUI archive for `os` (`std::env::consts::OS`) and `arch` ([`arch_label`]):
+/// a tarball with `crok` at its root on macOS and Linux, a zip with `crok.exe` at its root on
+/// Windows, named by the Rust target triple the release built it for.
+pub fn binary_asset_name_for(os: &str, version: &semver::Version, arch: &str) -> Option<String> {
+    let (platform, extension) = match os {
+        "macos" => ("apple-darwin", "tar.gz"),
+        "linux" => ("unknown-linux-gnu", "tar.gz"),
+        "windows" => ("pc-windows-msvc", "zip"),
         _ => return None,
     };
     let arch = if arch == "arm64" { "aarch64" } else { arch };
-    Some(format!("crok-{version}-{arch}-{platform}.tar.gz"))
+    Some(format!("crok-{version}-{arch}-{platform}.{extension}"))
+}
+
+/// The Crok Desktop for Windows installer (electron-builder's NSIS setup) for `arch`
+/// ([`arch_label`]): `x64` or `arm64`, as electron-builder names its architectures.
+pub fn windows_app_asset_name(version: &semver::Version, arch: &str) -> String {
+    let arch = match arch {
+        "x86_64" | "x64" => "x64",
+        "aarch64" | "arm64" => "arm64",
+        other => other,
+    };
+    format!("Crok-Desktop-{version}-{arch}-Windows-Setup.exe")
 }
 
 #[cfg(test)]
@@ -486,6 +554,16 @@ mod tests {
                     Some("crok-2.0.1-x86_64-apple-darwin.tar.gz")
                 );
             }
+            "windows" => {
+                assert_eq!(
+                    x86.as_deref(),
+                    Some("crok-2.0.1-x86_64-pc-windows-msvc.zip")
+                );
+                assert_eq!(
+                    name.as_deref(),
+                    Some("crok-2.0.1-aarch64-pc-windows-msvc.zip")
+                );
+            }
             _ => assert_eq!(name, None),
         }
         // A prerelease keeps its suffix in the file name, as `release/publish.sh` writes it.
@@ -590,5 +668,176 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let missing = dir.path().join("missing");
         assert!(linked_sdk(&missing).is_err());
+    }
+
+    /// Every platform's standalone archive, whatever this machine is: a tarball on macOS and Linux, a zip on
+    /// Windows, named by the Rust target triple; `arm64` is spelled `aarch64` there.
+    #[test]
+    fn standalone_archives_are_named_by_target_triple_on_every_platform() {
+        let version = semver::Version::new(3, 1, 4);
+        let cases = [
+            (
+                "linux",
+                "x86_64",
+                "crok-3.1.4-x86_64-unknown-linux-gnu.tar.gz",
+            ),
+            (
+                "linux",
+                "arm64",
+                "crok-3.1.4-aarch64-unknown-linux-gnu.tar.gz",
+            ),
+            (
+                "linux",
+                "aarch64",
+                "crok-3.1.4-aarch64-unknown-linux-gnu.tar.gz",
+            ),
+            ("macos", "arm64", "crok-3.1.4-aarch64-apple-darwin.tar.gz"),
+            ("macos", "x86_64", "crok-3.1.4-x86_64-apple-darwin.tar.gz"),
+            ("windows", "x86_64", "crok-3.1.4-x86_64-pc-windows-msvc.zip"),
+            ("windows", "arm64", "crok-3.1.4-aarch64-pc-windows-msvc.zip"),
+        ];
+        for (os, arch, expected) in cases {
+            assert_eq!(
+                binary_asset_name_for(os, &version, arch).as_deref(),
+                Some(expected),
+                "{os} {arch}"
+            );
+        }
+        for os in ["freebsd", "android", "ios", ""] {
+            assert_eq!(binary_asset_name_for(os, &version, "x86_64"), None, "{os}");
+        }
+        // This machine's name is the one for its own OS.
+        assert_eq!(
+            binary_asset_name(&version, "x86_64"),
+            binary_asset_name_for(std::env::consts::OS, &version, "x86_64")
+        );
+        let rc = semver::Version::parse("3.2.0-rc.2").unwrap();
+        assert_eq!(
+            binary_asset_name_for("windows", &rc, "x86_64").as_deref(),
+            Some("crok-3.2.0-rc.2-x86_64-pc-windows-msvc.zip")
+        );
+        assert_eq!(binary_executable_name("windows"), "crok.exe");
+        assert_eq!(binary_executable_name("linux"), "crok");
+        assert_eq!(binary_executable_name("macos"), "crok");
+    }
+
+    /// The Windows desktop installer uses electron-builder's architecture names.
+    #[test]
+    fn the_windows_installer_is_named_by_electron_builder_architecture() {
+        let version = semver::Version::new(1, 6, 0);
+        assert_eq!(
+            windows_app_asset_name(&version, "x86_64"),
+            "Crok-Desktop-1.6.0-x64-Windows-Setup.exe"
+        );
+        assert_eq!(
+            windows_app_asset_name(&version, "arm64"),
+            "Crok-Desktop-1.6.0-arm64-Windows-Setup.exe"
+        );
+        assert_eq!(
+            windows_app_asset_name(&version, "aarch64"),
+            "Crok-Desktop-1.6.0-arm64-Windows-Setup.exe"
+        );
+        let rc = semver::Version::parse("1.7.0-beta.1").unwrap();
+        assert_eq!(
+            windows_app_asset_name(&rc, "x86_64"),
+            "Crok-Desktop-1.7.0-beta.1-x64-Windows-Setup.exe"
+        );
+    }
+
+    /// On Windows, `<dir>\resources\crok\crok.exe` is Crok Desktop's TUI when `<dir>\Crok Desktop.exe` exists;
+    /// file names compare without case. Forward slashes stand in for backslashes so this runs on any OS.
+    #[test]
+    fn the_windows_desktop_harness_is_an_app_target() {
+        let dir = "/Users/me/AppData/Local/Programs/Crok Desktop";
+        let app_exe = format!("{dir}/Crok Desktop.exe");
+        let exists = |path: &Path| path == Path::new(&app_exe);
+        for exe in [
+            format!("{dir}/resources/crok/crok.exe"),
+            format!("{dir}/Resources/Crok/CROK.EXE"),
+        ] {
+            assert_eq!(
+                classify_on("windows", Path::new(&exe), exists),
+                Target::App {
+                    bundle: PathBuf::from(dir)
+                },
+                "{exe}"
+            );
+        }
+        // Without the app beside it, the same layout is a standalone crok.
+        let exe = format!("{dir}/resources/crok/crok.exe");
+        assert_eq!(
+            classify_on("windows", Path::new(&exe), |_| false),
+            Target::Binary {
+                path: PathBuf::from(&exe)
+            }
+        );
+        // Look-alikes are standalone binaries.
+        for exe in [
+            format!("{dir}/resources/crok.exe"),
+            format!("{dir}/resources/bin/crok.exe"),
+            format!("{dir}/app/crok/crok.exe"),
+            format!("{dir}/resources/crok/crok-test.exe"),
+            format!("{dir}/resources/crok/crok"),
+            "/Users/me/.local/bin/crok.exe".to_string(),
+            "crok.exe".to_string(),
+            "resources/crok/crok.exe".to_string(),
+        ] {
+            assert!(
+                matches!(
+                    classify_on("windows", Path::new(&exe), |_| true),
+                    Target::Binary { .. }
+                ),
+                "{exe}"
+            );
+        }
+        // A macOS bundle path is not an app on Windows, and a Windows layout is not one on macOS or Linux.
+        assert!(matches!(
+            classify_on(
+                "windows",
+                Path::new("/Applications/Crok Desktop.app/Contents/Resources/crok"),
+                |_| true
+            ),
+            Target::Binary { .. }
+        ));
+        for os in ["macos", "linux"] {
+            assert!(matches!(
+                classify_on(os, Path::new(&exe), |_| true),
+                Target::Binary { .. }
+            ));
+        }
+        // macOS bundles keep their rule on macOS and Linux.
+        assert_eq!(
+            classify_on(
+                "linux",
+                Path::new("/Applications/Crok Desktop.app/Contents/Resources/crok"),
+                |_| false
+            ),
+            Target::App {
+                bundle: PathBuf::from("/Applications/Crok Desktop.app")
+            }
+        );
+    }
+
+    /// The real file system decides on this machine: a Windows-style install folder made on disk.
+    #[test]
+    fn a_windows_install_folder_on_disk_is_classified_by_its_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let install = dir.path().join("Crok Desktop");
+        let exe = install.join("resources").join("crok").join("crok.exe");
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(&exe, b"crok").unwrap();
+        let on_disk = |path: &Path| path.is_file();
+        assert!(matches!(
+            classify_on("windows", &exe, on_disk),
+            Target::Binary { .. }
+        ));
+        std::fs::write(install.join(WINDOWS_APP_EXECUTABLE), b"app").unwrap();
+        assert_eq!(
+            classify_on("windows", &exe, on_disk),
+            Target::App {
+                bundle: install.clone()
+            }
+        );
+        assert_eq!(Target::App { bundle: install }.kind(), "app");
     }
 }

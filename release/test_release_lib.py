@@ -71,13 +71,26 @@ class Names(Shell):
     def test_the_files_of_a_release(self):
         proc = self.lib('release_files "$1"', "2.3.4")
         self.assertEqual(proc.stdout.splitlines(), ["Crok-Desktop-2.3.4-arm64-macOS26-SDK.dmg", "Crok-Desktop-2.3.4-arm64-macOS15-SDK.dmg",
-                                                    "crok-2.3.4-aarch64-apple-darwin.tar.gz", "Crok-iOS-2.3.4-unsigned.ipa",
-                                                    "Crok-iOS-2.3.4-Simulator.zip", "Crok-Android-2.3.4.apk"])
+                                                    "crok-2.3.4-aarch64-apple-darwin.tar.gz",
+                                                    "crok-2.3.4-x86_64-unknown-linux-gnu.tar.gz", "crok-2.3.4-aarch64-unknown-linux-gnu.tar.gz",
+                                                    "crok-2.3.4-x86_64-pc-windows-msvc.zip", "Crok-Desktop-2.3.4-x64-Windows-Setup.exe",
+                                                    "Crok-Desktop-2.3.4-x64-Windows.zip",
+                                                    "Crok-iOS-2.3.4-unsigned.ipa", "Crok-iOS-2.3.4-Simulator.zip", "Crok-Android-2.3.4.apk"])
+
+    def test_releases_up_to_2_2_2_carry_no_linux_or_windows_builds(self):
+        # Their notes name only the Mac and phone files, and assemble.sh refuses a file the notes do not name.
+        for version in ("2.0.0", "2.2.1", "2.2.2"):
+            proc = self.lib('release_files "$1"', version)
+            self.assertEqual(len(proc.stdout.splitlines()), 6, version)
+            self.assertNotIn("windows", proc.stdout.lower(), version)
+        for version in ("2.2.3", "2.2.10", "2.10.0", "3.0.0"):
+            self.assertEqual(len(self.lib('release_files "$1"', version).stdout.splitlines()), 11, version)
 
     def test_the_names_crok_upgrade_looks_for(self):
-        # crok-upgrade's assets.rs looks the first three up by name; the formats must stay what it expects.
+        # crok-upgrade's assets.rs looks the Mac, Linux and Windows builds up by name; the formats must stay what it expects.
         assets = (REPO / "crates/codegen/crok-upgrade/src/assets.rs").read_text()
-        for name in ("Crok-Desktop-", "-arm64-macOS", "-SDK.dmg", "-aarch64-apple-darwin.tar.gz"):
+        for name in ("Crok-Desktop-", "-arm64-macOS", "-SDK.dmg", "-aarch64-apple-darwin.tar.gz", "-unknown-linux-gnu.tar.gz",
+                     "-pc-windows-msvc.zip", "-Windows-Setup.exe"):
             self.assertIn(name, assets)
 
 

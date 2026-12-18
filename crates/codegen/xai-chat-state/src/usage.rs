@@ -238,6 +238,22 @@ impl UsageLedger {
         merged
     }
 
+    /// This ledger with `live` on top: what subagents that are still running have spent so far.
+    /// Their spend only reaches a ledger when they finish, so a read without it under-counts for
+    /// as long as they work. It is a view for display: nothing here is recorded.
+    pub fn with_live_subagents<'a>(
+        &self,
+        live: impl IntoIterator<Item = &'a [(String, UsageTotals)]>,
+    ) -> UsageLedger {
+        let mut merged = self.clone();
+        for by_model in live {
+            for (model_id, totals) in by_model {
+                merged.fold_entry(model_id, totals);
+            }
+        }
+        merged
+    }
+
     fn fold_entry(&mut self, model_id: &str, totals: &UsageTotals) {
         self.totals.fold_totals(totals);
         self.by_model
@@ -260,6 +276,50 @@ mod tests {
             cached_prompt_tokens: 0,
             cache_creation_prompt_tokens: 0,
         }
+    }
+
+    #[test]
+    fn running_subagents_count_on_top_of_the_ledger_without_being_recorded() {
+        let mut ledger = UsageLedger::default();
+        ledger.record_main_loop_call("m", &tu(100, 10), Some(50), Some(300));
+        let child = vec![(
+            "m".to_owned(),
+            UsageTotals {
+                input_tokens: 40,
+                output_tokens: 4,
+                model_calls: 2,
+                api_duration_ms: 25,
+                cost_usd_ticks: Some(70),
+                ..Default::default()
+            },
+        )];
+        let other_child = vec![(
+            "other".to_owned(),
+            UsageTotals {
+                input_tokens: 7,
+                model_calls: 1,
+                cost_usd_ticks: Some(5),
+                ..Default::default()
+            },
+        )];
+
+        let shown = ledger.with_live_subagents([child.as_slice(), other_child.as_slice()]);
+        assert_eq!(shown.totals.input_tokens, 147);
+        assert_eq!(shown.totals.output_tokens, 14);
+        assert_eq!(shown.totals.model_calls, 4);
+        assert_eq!(shown.totals.api_duration_ms, 75);
+        assert_eq!(shown.totals.cost_usd_ticks, Some(375));
+        assert_eq!(shown.by_model["m"].input_tokens, 140);
+        assert_eq!(shown.by_model["other"].cost_usd_ticks, Some(5));
+        // A subagent's calls are not main-loop rounds, and running is not the same as incomplete.
+        assert_eq!(shown.main_loop_model_calls, 1);
+        assert!(!shown.incomplete);
+        // The ledger itself records nothing until the subagents' bills land.
+        assert_eq!(ledger.totals.input_tokens, 100);
+        assert_eq!(ledger.totals.cost_usd_ticks, Some(300));
+        assert!(!ledger.by_model.contains_key("other"));
+        // With nothing running the view is the ledger.
+        assert_eq!(ledger.with_live_subagents([]), ledger);
     }
 
     #[test]

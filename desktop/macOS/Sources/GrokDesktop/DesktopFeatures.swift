@@ -81,10 +81,13 @@ enum DesktopSheet: Identifiable, Equatable {
     case history
     case jump
     case softwareUpdate
+    /// One subagent's final answer, at the conversation's size.
+    case subagentAnswer(id: String)
 
     var id: String {
         switch self {
         case .softwareUpdate: return "software-update"
+        case .subagentAnswer(let id): return "subagent-answer.\(id)"
         case .usage(let tab): return "usage.\(tab.rawValue)"
         case .feedback: return "feedback"
         case .editPrompt: return "edit-prompt"
@@ -143,6 +146,7 @@ extension DesktopSheet {
         case .keyboardShortcuts: KeyboardShortcutsSheet()
         case .history: HistorySheet()
         case .jump: JumpSheet()
+        case .subagentAnswer(let id): SubagentAnswerSheet(subagentID: id)
         }
     }
 }

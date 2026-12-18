@@ -22,7 +22,8 @@ struct TasksSheet: View {
                 ScrollView {
                     TimelineView(.periodic(from: .now, by: 1)) { context in
                         TasksBoardView(board: board, subagents: subagents, conversationID: id, now: context.date, sessions: sessions,
-                                       openWorkflows: { store.sheet = .workflowRuns }).equatable()
+                                       openWorkflows: { store.sheet = .workflowRuns },
+                                       openAnswer: { store.sheet = .subagentAnswer(id: $0) }).equatable()
                     }.padding(24)
                 }
             }
@@ -52,9 +53,12 @@ struct TasksSubagent: Identifiable, Equatable {
     var agentType: String
     var status: String
     var detail: String
+    /// It has a final answer to read.
+    var hasAnswer: Bool
 
     init(_ agent: SubagentState, stopping: Bool) {
         id = agent.id
+        hasAnswer = agent.finalAnswer != nil
         title = agent.title
         agentType = agent.agentType
         status = stopping && agent.status == "running" ? "stopping" : agent.status
@@ -75,6 +79,7 @@ private struct TasksBoardView: View, Equatable {
     let now: Date
     let sessions: SessionFeatureModel
     let openWorkflows: () -> Void
+    let openAnswer: (String) -> Void
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         // Elapsed times only tick while something runs.
@@ -103,7 +108,10 @@ private struct TasksBoardView: View, Equatable {
                 section("Subagents", count: subagents.count, symbol: "person.2") {
                     ForEach(subagents) { agent in
                         TasksItemRow(status: agent.status, tone: tone(forStatus: agent.status), spinning: agent.isRunning,
-                                     kind: agent.agentType.isEmpty ? "Subagent" : agent.agentType, title: agent.title, detail: agent.detail, elapsed: nil) {
+                                     kind: agent.agentType.isEmpty ? "Subagent" : AgentCatalog.displayName(agent.agentType), title: agent.title, detail: agent.detail, elapsed: nil) {
+                            if agent.hasAnswer {
+                                Button("Answer") { openAnswer(agent.id) }
+                            }
                             if agent.isRunning, let conversationID {
                                 Button("Stop") { sessions.stopSubagent(agent.id, conversationID: conversationID) }
                             }

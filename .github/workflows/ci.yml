@@ -1,5 +1,7 @@
 # Compiles every client before a pull request can merge into main: the crok TUI, Crok Desktop against
-# the macOS 26 and macOS 15 SDKs (the two release images), the iOS app and the Android app. A pull
+# the macOS 26 and macOS 15 SDKs (the two release images), the iOS app and the Android app. crok is also
+# built and tested on Linux (x86_64 and aarch64) and on Windows, with its PowerShell and PTY suites, and
+# Crok Desktop for Windows runs its unit, component and end-to-end tests on Windows. A pull
 # request that bumps VERSION also needs that release's notes, since merging it releases that version
 # (release.yml). "Checks" runs what needs no build: the scripts' lint and unit tests, generated files
 # against their sources, and the relay's types and offline checks.
@@ -56,6 +58,168 @@ jobs:
         # A debug build compiles and links the same crates as `make build` without downloading the
         # ripgrep and fd that release builds bundle. --locked fails when Cargo.lock is out of date.
         run: cargo build --locked -p xai-grok-pager-bin
+
+  tui-linux:
+    name: TUI (Linux ${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned Rust toolchain
+        run: |
+          rustup toolchain install
+          cargo --version
+
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          shared-key: ci-linux-${{ matrix.arch }}
+
+      - name: Install protoc and the build packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends build-essential pkg-config libssl-dev cmake clang
+          .github/scripts/install-protoc.sh
+
+      - name: PowerShell 7
+        # The x64 image has pwsh; the PowerShell suites skip themselves (with a note) where it is missing.
+        run: pwsh -NoProfile -Command '$PSVersionTable.PSVersion.ToString()' || echo "::notice::no pwsh on this image; the PowerShell tests will skip"
+
+      - name: Build crok
+        run: cargo build --locked -p xai-grok-pager-bin
+
+      - name: Upgrade, shell and terminal tests
+        run: |
+          cargo test --locked -p crok-upgrade -p xai-grok-shell-terminal
+          cargo test --locked -p xai-grok-config --lib --test powershell_component
+
+      - name: End-to-end tests (CLI, headless, ACP over stdio, PowerShell)
+        run: cargo test --locked -p xai-grok-pager-bin --test cli_e2e --test headless_e2e --test acp_stdio_e2e --test powershell_e2e
+
+      - name: TUI tests in a real terminal (bash and PowerShell)
+        run: |
+          PAGER_BINARY="$PWD/target/debug/xai-grok-pager" \
+            cargo test --locked -p xai-grok-pager-pty-harness --test crok_tui_e2e --test crok_tui_powershell_e2e -- --ignored
+
+  tui-windows:
+    name: TUI (Windows, PowerShell)
+    runs-on: windows-latest
+    timeout-minutes: 180
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned Rust toolchain
+        shell: bash
+        run: |
+          rustup toolchain install
+          cargo --version
+
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          shared-key: ci-windows
+
+      - name: Install protoc
+        shell: bash
+        run: .github/scripts/install-protoc.sh
+
+      - name: Build crok.exe
+        shell: pwsh
+        run: |
+          $PSVersionTable.PSVersion.ToString()
+          cargo build --locked -p xai-grok-pager-bin
+
+      - name: Upgrade, shell and PowerShell tests
+        # crok-upgrade's tests compile a stand-in crok.exe with the rustc on PATH.
+        shell: pwsh
+        run: |
+          cargo test --locked -p crok-upgrade
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --locked -p xai-grok-config --lib shell
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --locked -p xai-grok-config --test powershell_component
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: End-to-end tests (CLI, headless, ACP over stdio, PowerShell)
+        shell: pwsh
+        run: cargo test --locked -p xai-grok-pager-bin --test cli_e2e --test headless_e2e --test acp_stdio_e2e --test powershell_e2e
+
+      - name: TUI tests in a real console (ConPTY)
+        shell: pwsh
+        run: |
+          $env:PAGER_BINARY = "$PWD\target\debug\xai-grok-pager.exe"
+          cargo test --locked -p xai-grok-pager-pty-harness --test crok_tui_e2e --test crok_tui_powershell_e2e -- --ignored
+
+  desktop-windows:
+    name: Desktop (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: desktop/windows
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the app's packages
+        # The runner image's Node and Python: the end-to-end tests run the offline ACP fixture
+        # (desktop/macOS/Tests/Fixtures/mock-grok.py) with python as the app's harness.
+        run: |
+          node --version
+          node -e 'process.exit(+process.versions.node.split(".")[0] >= 22 ? 0 : 1)' \
+            || { echo "::error::the app needs Node.js 22 or later (package.json engines)"; exit 1; }
+          python --version
+          npm ci --no-audit --no-fund
+
+      - name: Type-check the app and its tests
+        run: |
+          npm run typecheck
+          npm run typecheck:tests
+
+      - name: Unit tests
+        run: npm run test:unit
+
+      - name: Component tests
+        run: npm run test:component
+
+      - name: Build
+        run: npm run build
+
+      - name: End-to-end tests (Electron, the offline ACP fixture)
+        run: npm run test:e2e
+
+      - name: Package (unpacked, no installer)
+        # electron-builder with the release configuration, without a crok.exe to bundle.
+        run: npx electron-builder --config electron-builder.config.cjs --win --dir --publish never
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: desktop-windows-test-results
+          path: desktop/windows/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
 
   desktop:
     name: Desktop (macOS ${{ matrix.sdk }} SDK)
@@ -218,21 +382,24 @@ jobs:
   all-builds:
     name: All builds
     if: ${{ always() }}
-    needs: [tui, desktop, ios, android, release-notes, checks]
+    needs: [tui, tui-linux, tui-windows, desktop, desktop-windows, ios, android, release-notes, checks]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Check every build passed
         env:
           TUI: ${{ needs.tui.result }}
+          TUI_LINUX: ${{ needs.tui-linux.result }}
+          TUI_WINDOWS: ${{ needs.tui-windows.result }}
           DESKTOP: ${{ needs.desktop.result }}
+          DESKTOP_WINDOWS: ${{ needs.desktop-windows.result }}
           IOS: ${{ needs.ios.result }}
           ANDROID: ${{ needs.android.result }}
           RELEASE_NOTES: ${{ needs.release-notes.result }}
           CHECKS: ${{ needs.checks.result }}
         run: |
           status=0
-          for job in TUI DESKTOP IOS ANDROID RELEASE_NOTES CHECKS; do
+          for job in TUI TUI_LINUX TUI_WINDOWS DESKTOP DESKTOP_WINDOWS IOS ANDROID RELEASE_NOTES CHECKS; do
             echo "$job: ${!job}"
             [[ "${!job}" == success ]] || status=1
           done

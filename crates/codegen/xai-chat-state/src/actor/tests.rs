@@ -5709,6 +5709,175 @@ async fn prune_retained_clears_in_batches_between_which_history_is_untouched() {
     assert_eq!(cleared(&handle).await, [0, 1, 2, 3, 4, 5]);
 }
 
+fn subagent_spend(input_tokens: u64, cost: i64) -> Vec<(String, crate::usage::UsageTotals)> {
+    vec![(
+        "m".to_owned(),
+        crate::usage::UsageTotals {
+            input_tokens,
+            model_calls: 1,
+            cost_usd_ticks: Some(cost),
+            ..Default::default()
+        },
+    )]
+}
+
+fn main_loop_call() -> xai_grok_sampling_types::TokenUsage {
+    xai_grok_sampling_types::TokenUsage {
+        prompt_tokens: 10,
+        completion_tokens: 2,
+        total_tokens: 12,
+        reasoning_tokens: 0,
+        cached_prompt_tokens: 0,
+        cache_creation_prompt_tokens: 0,
+    }
+}
+
+#[tokio::test]
+async fn a_running_subagents_spend_shows_in_the_session_until_its_final_bill_replaces_it() {
+    let h = TestHarness::new();
+    h.handle
+        .record_model_call_usage(Some("m".into()), main_loop_call(), None, Some(100));
+
+    h.handle
+        .set_live_subagent_usage("run-1".into(), subagent_spend(40, 7));
+    let shown = h.handle.try_get_session_usage_since_start().await.unwrap();
+    assert_eq!(shown.totals.input_tokens, 50);
+    assert_eq!(shown.totals.model_calls, 2);
+    assert_eq!(shown.totals.cost_usd_ticks, Some(107));
+    assert!(!shown.incomplete, "a subagent still running is not a gap");
+    // The ledger turn deltas and a subagent's own final bill are read from records none of it yet.
+    let ledger = h.handle.try_get_session_usage().await.unwrap();
+    assert_eq!(ledger.totals.input_tokens, 10);
+    assert_eq!(ledger.totals.cost_usd_ticks, Some(100));
+
+    // Each report is the run's bill so far: the next one replaces it, it is not added to it.
+    h.handle
+        .set_live_subagent_usage("run-1".into(), subagent_spend(90, 15));
+    h.handle
+        .set_live_subagent_usage("run-2".into(), subagent_spend(5, 1));
+    let shown = h.handle.try_get_session_usage_since_start().await.unwrap();
+    assert_eq!(shown.totals.input_tokens, 105);
+    assert_eq!(shown.totals.cost_usd_ticks, Some(116));
+
+    // The final bill takes the place of the run's last report in one step.
+    assert!(
+        h.handle
+            .record_subagent_run_usage(Some("run-1".into()), subagent_spend(120, 20), false, false)
+            .await
+    );
+    let shown = h.handle.try_get_session_usage_since_start().await.unwrap();
+    assert_eq!(
+        shown.totals.input_tokens, 135,
+        "10 own + 120 billed + 5 still running"
+    );
+    assert_eq!(shown.totals.cost_usd_ticks, Some(121));
+    let ledger = h.handle.try_get_session_usage().await.unwrap();
+    assert_eq!(ledger.totals.input_tokens, 130);
+    assert_eq!(ledger.totals.cost_usd_ticks, Some(120));
+    assert!(!ledger.incomplete);
+}
+
+#[tokio::test]
+async fn a_run_that_ends_without_its_final_bill_keeps_what_it_last_reported() {
+    let h = TestHarness::new();
+    h.handle
+        .set_live_subagent_usage("run-1".into(), subagent_spend(40, 7));
+    h.handle.settle_live_subagent_usage("run-1".into());
+
+    let ledger = h.handle.try_get_session_usage().await.unwrap();
+    assert_eq!(ledger.totals.input_tokens, 40);
+    assert_eq!(ledger.totals.cost_usd_ticks, Some(7));
+    assert!(
+        ledger.incomplete,
+        "the run may have spent more than it last reported"
+    );
+    // Kept once: the report moved into the ledger, it is not counted beside it.
+    let shown = h.handle.try_get_session_usage_since_start().await.unwrap();
+    assert_eq!(shown.totals.input_tokens, 40);
+
+    h.handle.settle_live_subagent_usage("run-1".into());
+    let again = h.handle.try_get_session_usage().await.unwrap();
+    assert_eq!(again.totals.input_tokens, 40);
+}
+
+#[tokio::test]
+async fn settling_a_run_whose_final_bill_landed_changes_nothing() {
+    let h = TestHarness::new();
+    h.handle
+        .set_live_subagent_usage("run-1".into(), subagent_spend(40, 7));
+    assert!(
+        h.handle
+            .record_subagent_run_usage(Some("run-1".into()), subagent_spend(60, 9), false, false)
+            .await
+    );
+    h.handle.settle_live_subagent_usage("run-1".into());
+
+    let ledger = h.handle.try_get_session_usage().await.unwrap();
+    assert_eq!(ledger.totals.input_tokens, 60);
+    assert_eq!(ledger.totals.cost_usd_ticks, Some(9));
+    assert!(!ledger.incomplete);
+    assert_eq!(
+        h.handle
+            .try_get_session_usage_since_start()
+            .await
+            .unwrap()
+            .totals
+            .input_tokens,
+        60
+    );
+}
+
+#[tokio::test]
+async fn an_empty_final_bill_still_drops_the_runs_reports() {
+    let h = TestHarness::new();
+    h.handle
+        .set_live_subagent_usage("run-1".into(), subagent_spend(40, 7));
+    assert!(
+        h.handle
+            .record_subagent_run_usage(Some("run-1".into()), vec![], false, false)
+            .await
+    );
+    let shown = h.handle.try_get_session_usage_since_start().await.unwrap();
+    assert_eq!(shown.totals.input_tokens, 0);
+    // An empty report forgets the run as well.
+    h.handle
+        .set_live_subagent_usage("run-2".into(), subagent_spend(5, 1));
+    h.handle.set_live_subagent_usage("run-2".into(), vec![]);
+    let shown = h.handle.try_get_session_usage_since_start().await.unwrap();
+    assert_eq!(shown.totals.input_tokens, 0);
+}
+
+#[tokio::test]
+async fn a_subagent_reports_its_own_running_subagents_but_not_its_baseline() {
+    let h = TestHarness::new();
+    let mut earlier = crate::usage::UsageLedger::default();
+    earlier.fold(
+        "m",
+        &crate::usage::UsageTotals {
+            input_tokens: 1_000,
+            model_calls: 5,
+            ..Default::default()
+        },
+    );
+    h.handle.set_session_usage_baseline(earlier);
+    h.handle
+        .record_model_call_usage(Some("m".into()), main_loop_call(), None, Some(100));
+    h.handle
+        .set_live_subagent_usage("grandchild".into(), subagent_spend(40, 7));
+
+    // What a running subagent tells its parent: this process's spend, its running children included.
+    let reported = h
+        .handle
+        .try_get_session_usage_with_live_subagents()
+        .await
+        .unwrap();
+    assert_eq!(reported.totals.input_tokens, 50);
+    assert_eq!(reported.totals.cost_usd_ticks, Some(107));
+    // What the session shows adds what earlier processes recorded.
+    let shown = h.handle.try_get_session_usage_since_start().await.unwrap();
+    assert_eq!(shown.totals.input_tokens, 1_050);
+}
+
 #[tokio::test]
 async fn session_usage_since_start_adds_the_baseline_and_per_process_reads_do_not() {
     use xai_grok_sampling_types::TokenUsage;

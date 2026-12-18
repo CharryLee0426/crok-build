@@ -3,7 +3,7 @@
 # SHA256SUMS.txt over them, signs it and joins the release notes.
 #
 #   .github/scripts/release/assemble.sh DIR NOTES
-# DIR holds what the build jobs uploaded: the six release files (release_files in release/lib.sh) and their
+# DIR holds what the build jobs uploaded: the release files (release_files in release/lib.sh) and their
 # facts-*.env. Afterwards it holds the release exactly: those files, SHA256SUMS.txt and SHA256SUMS.txt.sig.
 # NOTES is where the release body goes. Environment: CROK_RELEASE_SIGNING_KEY, the private key whose public
 # half is in release/crok-release.pub (release/ci-secrets.sh sets it from ~/.ssh/crok-release).
@@ -68,6 +68,38 @@ check_signer "$crok"
 [[ "$(crok_version_field "$crok" release)" == "$version" ]] || fail "the tarball's crok is not release $version"
 check_destination "$crok"
 check_relay "$crok"
+
+if release_has_pc_builds "$version"; then
+    # These cannot run on this Mac: their build jobs ran each one's `crok version --json` checks. Here the
+    # archives must hold what `crok upgrade` and the installer expect, built for the right machine.
+    say "Checking the Linux and Windows builds"
+    magic() { head -c "$2" "$1" | od -An -tx1 | tr -d ' \n'; }
+    for arch in x86_64 aarch64; do
+        tarball="$dir/$(release_linux_tarball "$version" "$arch")"
+        [[ "$(tar -tzf "$tarball")" == crok ]] || fail "$(basename "$tarball") must hold crok alone"
+        mkdir -p "$work/linux-$arch"
+        tar -xzf "$tarball" -C "$work/linux-$arch" crok
+        [[ "$(magic "$work/linux-$arch/crok" 4)" == 7f454c46 ]] || fail "the crok in $(basename "$tarball") is not a Linux (ELF) program"
+        case "$arch:$(file -b "$work/linux-$arch/crok")" in
+            x86_64:*x86-64* | aarch64:*aarch64*) ;;
+            *) fail "the crok in $(basename "$tarball") is not built for $arch: $(file -b "$work/linux-$arch/crok")" ;;
+        esac
+        printf '%s: %s\n' "$(basename "$tarball")" "$(file -b "$work/linux-$arch/crok" | cut -d , -f 1-2)"
+    done
+    zip="$dir/$(release_windows_zip "$version")"
+    mkdir -p "$work/windows"
+    unzip -q -o "$zip" crok.exe -d "$work/windows" || fail "$(basename "$zip") has no crok.exe"
+    [[ "$(magic "$work/windows/crok.exe" 2)" == 4d5a ]] || fail "the crok.exe in $(basename "$zip") is not a Windows program"
+    setup="$dir/$(release_windows_setup "$version")"
+    [[ "$(magic "$setup" 2)" == 4d5a ]] || fail "$(basename "$setup") is not a Windows program"
+    portable="$dir/$(release_windows_portable "$version")"
+    mkdir -p "$work/windows-app"
+    unzip -q -o "$portable" "Crok Desktop.exe" "resources/crok/crok.exe" -d "$work/windows-app" \
+        || fail "$(basename "$portable") lacks Crok Desktop.exe or resources/crok/crok.exe"
+    cmp -s "$work/windows-app/resources/crok/crok.exe" "$work/windows/crok.exe" \
+        || fail "the crok.exe in $(basename "$portable") is not the one in $(basename "$zip")"
+    printf '%s, %s and %s hold the same crok.exe\n' "$(basename "$zip")" "$(basename "$portable")" "$(basename "$setup")"
+fi
 
 say "Checking the phone apps"
 relay="$(prod_relay CONVEX_URL)"

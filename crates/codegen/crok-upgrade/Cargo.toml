@@ -23,9 +23,16 @@ tokio = { workspace = true }
 xai-dirs = { workspace = true }
 xai-grok-extra-ca = { workspace = true }
 xai-grok-i18n = { workspace = true }
+zip = { version = "3", default-features = false, features = ["deflate-flate2"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = ["Win32_System_Diagnostics_ToolHelp"] }
+
+[dev-dependencies]
+filetime = { workspace = true }
 
 [lints]
 workspace = true

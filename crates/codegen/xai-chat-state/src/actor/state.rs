@@ -168,6 +168,9 @@ pub(crate) struct ChatState {
     /// What earlier agent processes recorded for this session (its `usage.json` when it was loaded).
     /// `session_usage` counts from zero in each process; the two together are the bill since the session began.
     pub session_usage_baseline: UsageLedger,
+    /// What each subagent that is still running last reported as spent, by run.
+    /// Not in `session_usage`: a run's final bill folds there when it finishes and drops its entry here.
+    pub live_subagent_usage: indexmap::IndexMap<String, Vec<(String, crate::usage::UsageTotals)>>,
     /// Offset-based turn capture state. `Some` = capture active, `None` = inactive.
     /// Cleared on `TakeTurnMessages` (consumed), `BeginTurnCapture` (new turn),
     /// and `TruncateToPromptIndex` (rewind abandons the turn).
@@ -237,6 +240,7 @@ impl ChatState {
             prompt_usage: None,
             session_usage: UsageLedger::default(),
             session_usage_baseline: UsageLedger::default(),
+            live_subagent_usage: indexmap::IndexMap::new(),
             turn_capture: None,
             harness_trace_buffer: Vec::new(),
             harness_trace_turns: Vec::new(),

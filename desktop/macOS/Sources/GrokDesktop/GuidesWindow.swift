@@ -75,8 +75,9 @@ struct DocsWindow: View {
             }
             Divider()
             HStack(spacing: 8) {
-                Button { extras.openURL(GuideDocsTarget.onlineURL) } label: { Label("Online docs", systemImage: "safari") }
-                    .help(GuideDocsTarget.onlineURL.absoluteString)
+                // The guide on screen, online: translated, with screenshots.
+                Button { extras.openURL(GuideDocsTarget.docsURL(guide: selection)) } label: { Label("Online docs", systemImage: "safari") }
+                    .help(GuideDocsTarget.docsURL(guide: selection).absoluteString)
                 Spacer()
                 IconButton(icon: "folder", help: "Show the guides in Finder", size: 28) {
                     NSWorkspace.shared.activateFileViewerSelecting([directory])

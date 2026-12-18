@@ -24,7 +24,7 @@ TEST_DESKTOP_ICON = $(TEST_DESKTOP_DIR)/CrokDesktopTestIcon.icns
 # Clones the main checkout's cargo cache into a linked worktree before its first build (see bin/crok-build-cache).
 SEED_CACHE = -@"$(CURDIR)/bin/crok-build-cache" seed --quiet --profile release --target-dir "$(CARGO_TARGET_DIR)"
 
-.PHONY: build deploy build-desktop deploy-desktop dmg-desktop build-test-tui build-test-desktop clients-prod clients-test import-grok-config cache-status cache-prune cache-hooks check test test-e2e test-shell help
+.PHONY: build deploy build-desktop deploy-desktop dmg-desktop build-test-tui build-test-desktop clients-prod clients-test import-grok-config cache-status cache-prune cache-hooks check test test-e2e test-shell test-tui-pc test-desktop-windows help
 
 # The relay crok signs in to (relay/environments/<name>.env, read by crates/codegen/crok-remote/build.rs): production
 # for every build here except the test builds (crok-test, Crok Desktop Test), which use the dev relay.
@@ -170,6 +170,22 @@ test-e2e:
 	$(CARGO) test -p xai-grok-telemetry --lib $(TEST_TARGET) -- unified_mirror
 	cd relay && npm run test:e2e:web
 
+# The TUI on Linux and in PowerShell, as CI's "TUI" jobs run it: the upgrader's Linux and Windows assets, the shell
+# selection (CROK_SHELL, pwsh, Windows PowerShell), and the binary and its TUI driven through PowerShell. The
+# PowerShell tests skip when no pwsh is installed.
+test-tui-pc:
+	$(CARGO) test -p crok-upgrade -p xai-grok-shell-terminal $(TEST_TARGET)
+	$(CARGO) test -p xai-grok-config --lib --test powershell_component $(TEST_TARGET)
+	$(CARGO) test -p xai-grok-pager-bin --test cli_e2e --test headless_e2e --test acp_stdio_e2e --test powershell_e2e $(TEST_TARGET)
+	PAGER_BINARY="$(abspath $(CARGO_TARGET_DIR))/debug/xai-grok-pager" \
+		$(CARGO) test -p xai-grok-pager-pty-harness --test crok_tui_e2e --test crok_tui_powershell_e2e $(TEST_TARGET) -- --ignored
+
+# Crok Desktop for Windows: typecheck, unit and component tests, then the built app end to end in Electron. Runs on
+# Linux too (under xvfb-run when there is no display). Needs `npm ci` in desktop/windows first.
+test-desktop-windows:
+	cd desktop/windows && npm run typecheck && npm run typecheck:tests && npm run test:unit && npm run test:component
+	cd desktop/windows && npm run build && $(if $(or $(DISPLAY),$(filter Windows_NT Darwin,$(OS) $(shell uname -s))),,xvfb-run -a) npm run test:e2e
+
 # The whole xai-grok-shell suite. Some of its tests overflow the default 2 MiB stack in a debug build, and others
 # read whatever the real ~/.crok is signed in to, so it runs with a larger stack and a home of its own.
 test-shell:
@@ -194,6 +210,8 @@ help:
 		'make test               Run the quick offline test suites: fork crates, relay, bridge, make check.' \
 		'make test-e2e           Run the crok binary, TUI, large-crate and browser end-to-end suites (offline).' \
 		'make test-shell         Run the whole xai-grok-shell suite (larger stack, a home of its own).' \
+		'make test-tui-pc        Run the TUI suites for Linux and PowerShell (PowerShell parts need pwsh).' \
+		'make test-desktop-windows Run the Windows desktop app'"'"'s unit, component and end-to-end tests.' \
 		'' \
 		'Overrides: CARGO, RUSTUP, CARGO_TARGET_DIR, PREFIX, BINDIR, DESKTOP_INSTALL_DIR, CROK_AGENTO11Y_BUILTIN_ENV,' \
 		'           CROK_RELAY_ENV (prod), TEST_RELAY_ENV (dev).' \

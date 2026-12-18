@@ -1,7 +1,7 @@
-//! `/docs` opens How-to Guides (in-TUI) or the online Build docs.
+//! `/docs` opens How-to Guides (in-TUI) or the online Crok Build docs.
 //!
 //! Bare `/docs` opens the same DocPicker as command-palette "How-to Guides".
-//! `/docs web` opens https://docs.x.ai/build/overview in the browser.
+//! `/docs web` opens https://crok.chenli.dev/docs in the browser, in the interface language.
 //! `/docs <title>` opens a single guide by title (case-insensitive).
 
 use crate::app::actions::Action;
@@ -11,8 +11,21 @@ use crate::slash::command::{
 };
 use xai_grok_i18n::{tl, tlf, tlm};
 
-/// The online Build docs landing page, hardcoded like other TUI deep-links; docs.x.ai can redirect if the path moves.
-pub const BUILD_DOCS_URL: &str = "https://docs.x.ai/build/overview";
+/// The online Crok Build docs: these guides, translated and with screenshots, served by the web app.
+pub const BUILD_DOCS_URL: &str = "https://crok.chenli.dev/docs";
+
+/// The online docs in the UI language `lang` (`en`, `zh-Hans`, …), at one guide when `guide` names its file
+/// (`10-hooks.md`). The site serves the same six languages as the TUI.
+pub fn online_docs_url(lang: &str, guide: Option<&str>) -> String {
+    let lang = xai_grok_i18n::parse_locale(lang).map_or("en", |locale| locale.code());
+    match guide
+        .map(|file| file.trim_end_matches(".md"))
+        .filter(|slug| !slug.is_empty())
+    {
+        Some(slug) => format!("{BUILD_DOCS_URL}/{lang}/{slug}"),
+        None => format!("{BUILD_DOCS_URL}/{lang}"),
+    }
+}
 
 pub struct DocsCommand;
 
@@ -39,7 +52,7 @@ impl SlashCommand for DocsCommand {
                 display: "web".into(),
                 match_text: "web".into(),
                 insert_text: "web".into(),
-                description: tl("Open docs.x.ai/build in the browser").into(),
+                description: tl("Open crok.chenli.dev/docs in the browser").into(),
             },
         ];
         items.extend(all_titles().map(|title| ArgItem {
@@ -57,7 +70,10 @@ impl SlashCommand for DocsCommand {
             return CommandResult::Action(Action::OpenHowtoGuides);
         }
         if is_web_arg(trimmed) {
-            return CommandResult::Action(Action::OpenUrl(BUILD_DOCS_URL.into()));
+            return CommandResult::Action(Action::OpenUrl(online_docs_url(
+                xai_grok_i18n::locale_code(),
+                None,
+            )));
         }
         match find_doc(trimmed) {
             Some(doc) => CommandResult::Action(Action::ShowReleaseNotes {
@@ -151,11 +167,46 @@ mod tests {
         for args in ["web", "online", "browser"] {
             match DocsCommand.run(&mut ctx, args) {
                 CommandResult::Action(Action::OpenUrl(url)) => {
-                    assert_eq!(url, BUILD_DOCS_URL, "args={args:?}");
+                    assert_eq!(
+                        url,
+                        online_docs_url(xai_grok_i18n::locale_code(), None),
+                        "args={args:?}"
+                    );
+                    assert!(url.starts_with("https://crok.chenli.dev/docs/"), "{url}");
                 }
                 other => panic!("expected OpenUrl for args={args:?}, got {other:?}"),
             }
         }
+    }
+
+    #[test]
+    fn online_docs_url_names_the_language_and_the_guide() {
+        assert_eq!(BUILD_DOCS_URL, "https://crok.chenli.dev/docs");
+        assert_eq!(
+            online_docs_url("en", None),
+            "https://crok.chenli.dev/docs/en"
+        );
+        assert_eq!(
+            online_docs_url("zh-Hans", None),
+            "https://crok.chenli.dev/docs/zh-Hans"
+        );
+        assert_eq!(
+            online_docs_url("zh_CN", None),
+            "https://crok.chenli.dev/docs/zh-Hans"
+        );
+        assert_eq!(
+            online_docs_url("de", Some("10-hooks.md")),
+            "https://crok.chenli.dev/docs/de/10-hooks"
+        );
+        assert_eq!(
+            online_docs_url("ja", Some("10-hooks")),
+            "https://crok.chenli.dev/docs/ja/10-hooks"
+        );
+        // An unknown language reads the English docs; an empty guide name is the home page.
+        assert_eq!(
+            online_docs_url("xx", Some("")),
+            "https://crok.chenli.dev/docs/en"
+        );
     }
 
     #[test]

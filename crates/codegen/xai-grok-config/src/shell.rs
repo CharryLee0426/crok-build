@@ -7,6 +7,165 @@
 //!
 //! Set `GROK_SHELL` to override auto-detection: `pwsh`, `powershell`, `bash`, or `cmd`.
 //! The result is cached for the process lifetime.
+//!
+//! crok reads `CROK_SHELL` first (it copies every `CROK_*` variable onto `GROK_*` at startup; [`shell_override`]
+//! reads both, so library users see the same). On macOS and Linux, `pwsh`/`powershell` (or a path to either) makes
+//! the agent's shell tool and `!` commands run in PowerShell 7 instead of bash/zsh, when it is installed: see
+//! [`unix_powershell`].
+
+/// The shell `CROK_SHELL` (else `GROK_SHELL`) names, trimmed; `None` when neither is set to anything.
+pub fn shell_override() -> Option<String> {
+    ["CROK_SHELL", "GROK_SHELL"]
+        .iter()
+        .filter_map(|name| std::env::var(name).ok())
+        .map(|value| value.trim().to_string())
+        .find(|value| !value.is_empty())
+}
+
+/// What a `CROK_SHELL`/`GROK_SHELL` value names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShellOverride {
+    /// PowerShell 7+ (`pwsh`).
+    Pwsh,
+    /// Windows PowerShell 5.1 (`powershell.exe`); on macOS and Linux, where only PowerShell 7 exists, the same as
+    /// [`ShellOverride::Pwsh`].
+    PowerShell,
+    /// bash (Git Bash on Windows).
+    Bash,
+    /// zsh (macOS and Linux only).
+    Zsh,
+    /// `cmd.exe` (Windows only).
+    Cmd,
+}
+
+impl ShellOverride {
+    /// Whether this names PowerShell, either edition.
+    pub fn is_powershell(self) -> bool {
+        matches!(self, Self::Pwsh | Self::PowerShell)
+    }
+}
+
+/// Reads a `CROK_SHELL`/`GROK_SHELL` value: a shell's name (`pwsh`, `powershell`, `bash`, `gitbash`, `git-bash`,
+/// `zsh`, `cmd`) or a path to one (`/usr/bin/pwsh`, `C:\Program Files\PowerShell\7\pwsh.exe`), named by its
+/// file name, with or without `.exe`, in any case. `None` for anything else.
+pub fn parse_shell_override(value: &str) -> Option<ShellOverride> {
+    let value = value.trim();
+    let name = value
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(value)
+        .to_ascii_lowercase();
+    let name = name.strip_suffix(".exe").unwrap_or(&name);
+    match name {
+        "pwsh" | "pwsh-preview" | "pwsh-lts" => Some(ShellOverride::Pwsh),
+        "powershell" => Some(ShellOverride::PowerShell),
+        "bash" | "gitbash" | "git-bash" => Some(ShellOverride::Bash),
+        "zsh" => Some(ShellOverride::Zsh),
+        "cmd" => Some(ShellOverride::Cmd),
+        _ => None,
+    }
+}
+
+/// The arguments PowerShell runs `command` with: no profile, no prompts, the command as one argument.
+pub const POWERSHELL_ARGS: [&str; 3] = ["-NoProfile", "-NonInteractive", "-Command"];
+
+/// How to run `command` in the PowerShell at `program` (`pwsh`, `powershell.exe`, or a path to either).
+pub fn powershell_invocation(program: &str, command: &str) -> ShellInvocation {
+    let mut args: Vec<String> = POWERSHELL_ARGS.iter().map(|arg| arg.to_string()).collect();
+    args.push(command.to_string());
+    ShellInvocation {
+        program: program.to_string(),
+        args,
+        env: Vec::new(),
+    }
+}
+
+/// PowerShell on macOS and Linux: its path when `CROK_SHELL`/`GROK_SHELL` asks for it (`pwsh`, `powershell`, or
+/// a path to either) and it is installed. The agent's shell tool and `!` commands then run in it, without the
+/// persistent bash/zsh state; hooks and status-line commands stay POSIX `sh`, as their scripts are written for it.
+/// Cached for the process lifetime.
+#[cfg(unix)]
+pub fn unix_powershell() -> Option<&'static str> {
+    use std::sync::OnceLock;
+    static CACHED: OnceLock<Option<String>> = OnceLock::new();
+    CACHED
+        .get_or_init(|| {
+            let path = resolve_unix_powershell(shell_override().as_deref(), |name| {
+                which::which(name).ok()
+            });
+            if let Some(path) = &path {
+                tracing::info!(shell = %path, "shell (CROK_SHELL/GROK_SHELL override): PowerShell");
+            }
+            path
+        })
+        .as_deref()
+}
+
+/// Pure part of [`unix_powershell`]: `value` is the override, `which` finds a program on `$PATH`.
+#[cfg(unix)]
+fn resolve_unix_powershell(
+    value: Option<&str>,
+    which: impl Fn(&str) -> Option<std::path::PathBuf>,
+) -> Option<String> {
+    let value = value?.trim();
+    if !parse_shell_override(value)?.is_powershell() {
+        return None;
+    }
+    let path = std::path::Path::new(value);
+    if path.is_absolute() {
+        if is_executable(path) {
+            return Some(value.to_string());
+        }
+    } else if let Some(found) = which(value).or_else(|| which("pwsh")) {
+        return Some(found.to_string_lossy().into_owned());
+    }
+    tracing::warn!(
+        "CROK_SHELL/GROK_SHELL={value} names PowerShell, but no runnable pwsh was found; using bash/zsh"
+    );
+    None
+}
+
+/// The shell to name in a prompt: on macOS and Linux the PowerShell path with the override, else `$SHELL` (`None`
+/// when unset); on Windows the detected shell's name (`pwsh`, `powershell`, `bash`, `cmd.exe`), as `$SHELL` is
+/// not set there.
+pub fn prompt_shell_path() -> Option<String> {
+    #[cfg(unix)]
+    {
+        if let Some(pwsh) = unix_powershell() {
+            return Some(pwsh.to_string());
+        }
+        std::env::var("SHELL").ok()
+    }
+    #[cfg(not(unix))]
+    {
+        Some(detect_windows_shell().name().to_string())
+    }
+}
+
+/// The name of the shell the agent's commands run in, for the system prompt and diagnostics: `pwsh`,
+/// `powershell`, `bash`, `cmd.exe` on Windows; on macOS and Linux `pwsh` with the PowerShell override, else the
+/// file name of `$SHELL` (`bash` when unset).
+pub fn active_shell_name() -> String {
+    #[cfg(unix)]
+    {
+        if unix_powershell().is_some() {
+            return "pwsh".to_string();
+        }
+        std::env::var("SHELL")
+            .ok()
+            .and_then(|shell| {
+                std::path::Path::new(&shell)
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+            })
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| "bash".to_string())
+    }
+    #[cfg(not(unix))]
+    {
+        detect_windows_shell().name().to_string()
+    }
+}
 
 /// Detected Windows shell and how to invoke it.
 #[cfg(not(unix))]
@@ -27,19 +186,26 @@ pub fn detect_windows_shell() -> &'static WindowsShell {
     static CACHED: OnceLock<WindowsShell> = OnceLock::new();
 
     CACHED.get_or_init(|| {
-        // Explicit override via GROK_SHELL.
-        if let Ok(val) = std::env::var("GROK_SHELL") {
-            match val.trim().to_ascii_lowercase().as_str() {
-                "pwsh" => {
+        // Explicit override via CROK_SHELL / GROK_SHELL.
+        if let Some(val) = shell_override() {
+            match parse_shell_override(&val) {
+                Some(ShellOverride::Pwsh) => {
                     tracing::info!("Windows shell (GROK_SHELL override): pwsh");
                     return WindowsShell::Pwsh;
                 }
-                "powershell" => {
+                Some(ShellOverride::PowerShell) => {
                     tracing::info!("Windows shell (GROK_SHELL override): powershell.exe");
                     return WindowsShell::PowerShell;
                 }
-                "bash" | "gitbash" | "git-bash" => {
-                    if let Some(path) = find_git_bash() {
+                Some(ShellOverride::Bash) => {
+                    // A path to a bash.exe is used as it is; a name goes through the Git Bash search.
+                    let named = std::path::Path::new(&val);
+                    let path = if named.is_absolute() && named.is_file() {
+                        Some(val.clone())
+                    } else {
+                        find_git_bash()
+                    };
+                    if let Some(path) = path {
                         tracing::info!(
                             shell = path,
                             "Windows shell (GROK_SHELL override): Git Bash"
@@ -50,13 +216,13 @@ pub fn detect_windows_shell() -> &'static WindowsShell {
                         "GROK_SHELL={val} but Git Bash not found; falling through to auto-detect"
                     );
                 }
-                "cmd" | "cmd.exe" => {
+                Some(ShellOverride::Cmd) => {
                     tracing::info!("Windows shell (GROK_SHELL override): cmd.exe");
                     return WindowsShell::Cmd;
                 }
-                other => {
+                Some(ShellOverride::Zsh) | None => {
                     tracing::warn!(
-                        "GROK_SHELL={other} is not recognized \
+                        "GROK_SHELL={val} is not recognized on Windows \
                          (expected pwsh|powershell|bash|cmd); falling through to auto-detect"
                     );
                 }
@@ -229,7 +395,11 @@ pub enum AmpersandSemantics {
 pub fn ampersand_semantics() -> AmpersandSemantics {
     #[cfg(unix)]
     {
-        AmpersandSemantics::PosixBackground
+        if unix_powershell().is_some() {
+            AmpersandSemantics::PowerShellCore
+        } else {
+            AmpersandSemantics::PosixBackground
+        }
     }
     #[cfg(not(unix))]
     {
@@ -237,8 +407,8 @@ pub fn ampersand_semantics() -> AmpersandSemantics {
     }
 }
 
-/// How to invoke a command in the detected Windows shell.
-#[cfg(not(unix))]
+/// How to invoke a command in the detected shell.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShellInvocation {
     pub program: String,
     pub args: Vec<String>,
@@ -274,24 +444,12 @@ fn invocation_for(shell: &WindowsShell, command: &str) -> ShellInvocation {
             ],
         },
         WindowsShell::Pwsh => ShellInvocation {
-            program: "pwsh".to_string(),
-            args: vec![
-                "-NoProfile".to_string(),
-                "-NonInteractive".to_string(),
-                "-Command".to_string(),
-                command.to_string(),
-            ],
             env: utf8_env.to_vec(),
+            ..powershell_invocation("pwsh", command)
         },
         WindowsShell::PowerShell => ShellInvocation {
-            program: "powershell.exe".to_string(),
-            args: vec![
-                "-NoProfile".to_string(),
-                "-NonInteractive".to_string(),
-                "-Command".to_string(),
-                command.to_string(),
-            ],
             env: utf8_env.to_vec(),
+            ..powershell_invocation("powershell.exe", command)
         },
         WindowsShell::Cmd => ShellInvocation {
             program: "cmd".to_string(),
@@ -365,8 +523,8 @@ fn resolve_unix_shell_path(kind: UnixShellKind) -> String {
     let name = kind.name();
     let matches_kind = |p: &std::path::Path| p.file_name().and_then(|n| n.to_str()) == Some(name);
 
-    // 1) Explicit override via $GROK_SHELL.
-    if let Ok(s) = std::env::var("GROK_SHELL") {
+    // 1) Explicit override via $CROK_SHELL / $GROK_SHELL.
+    if let Some(s) = shell_override() {
         let p = std::path::PathBuf::from(&s);
         if matches_kind(&p) && is_executable(&p) {
             return s;
@@ -554,5 +712,211 @@ mod tests {
             "{:?}",
             inv.env
         );
+    }
+
+    /// Every way a `CROK_SHELL`/`GROK_SHELL` value names a shell: by name or by path, with or without `.exe`, in
+    /// any case. Pure, so it runs on every OS.
+    #[test]
+    fn shell_overrides_are_read_by_file_name() {
+        let cases = [
+            ("pwsh", Some(ShellOverride::Pwsh)),
+            ("PWSH", Some(ShellOverride::Pwsh)),
+            (" pwsh.exe ", Some(ShellOverride::Pwsh)),
+            ("/usr/bin/pwsh", Some(ShellOverride::Pwsh)),
+            (
+                "/opt/microsoft/powershell/7/pwsh",
+                Some(ShellOverride::Pwsh),
+            ),
+            (
+                r"C:\Program Files\PowerShell\7\pwsh.exe",
+                Some(ShellOverride::Pwsh),
+            ),
+            ("pwsh-preview", Some(ShellOverride::Pwsh)),
+            ("powershell", Some(ShellOverride::PowerShell)),
+            ("PowerShell.exe", Some(ShellOverride::PowerShell)),
+            (
+                r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
+                Some(ShellOverride::PowerShell),
+            ),
+            ("bash", Some(ShellOverride::Bash)),
+            ("gitbash", Some(ShellOverride::Bash)),
+            ("git-bash", Some(ShellOverride::Bash)),
+            (
+                r"C:\Program Files\Git\bin\bash.exe",
+                Some(ShellOverride::Bash),
+            ),
+            ("/bin/bash", Some(ShellOverride::Bash)),
+            ("zsh", Some(ShellOverride::Zsh)),
+            ("/usr/local/bin/zsh", Some(ShellOverride::Zsh)),
+            ("cmd", Some(ShellOverride::Cmd)),
+            ("cmd.exe", Some(ShellOverride::Cmd)),
+            ("fish", None),
+            ("", None),
+            ("   ", None),
+            ("pwsh7", None),
+            ("/usr/bin/", None),
+        ];
+        for (value, expected) in cases {
+            assert_eq!(parse_shell_override(value), expected, "{value:?}");
+        }
+        assert!(ShellOverride::Pwsh.is_powershell());
+        assert!(ShellOverride::PowerShell.is_powershell());
+        for other in [ShellOverride::Bash, ShellOverride::Zsh, ShellOverride::Cmd] {
+            assert!(!other.is_powershell(), "{other:?}");
+        }
+    }
+
+    /// PowerShell runs a command with no profile and no prompts, the command as one argument, whatever it holds.
+    #[test]
+    fn powershell_invocations_pass_the_command_as_one_argument() {
+        let command = r#"Write-Output "PWSH-OK-$($PSVersionTable.PSVersion.Major)"; exit 3"#;
+        let inv = powershell_invocation("/usr/bin/pwsh", command);
+        assert_eq!(inv.program, "/usr/bin/pwsh");
+        assert_eq!(
+            inv.args,
+            ["-NoProfile", "-NonInteractive", "-Command", command]
+        );
+        assert!(inv.env.is_empty());
+        let inv = powershell_invocation("powershell.exe", "Get-Location");
+        assert_eq!(inv.program, "powershell.exe");
+        assert_eq!(inv.args.last().map(String::as_str), Some("Get-Location"));
+        assert_eq!(&inv.args[..3], POWERSHELL_ARGS);
+    }
+
+    /// `CROK_SHELL` wins over `GROK_SHELL`; blank values count as unset.
+    #[test]
+    fn the_crok_variable_overrides_the_grok_one() {
+        static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = ENV.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let saved: Vec<_> = ["CROK_SHELL", "GROK_SHELL"]
+            .iter()
+            .map(|name| (*name, std::env::var_os(name)))
+            .collect();
+        let set = |crok: Option<&str>, grok: Option<&str>| {
+            // SAFETY: test-only; serialized by ENV, and nothing else in this test binary sets these.
+            unsafe {
+                for (name, value) in [("CROK_SHELL", crok), ("GROK_SHELL", grok)] {
+                    match value {
+                        Some(value) => std::env::set_var(name, value),
+                        None => std::env::remove_var(name),
+                    }
+                }
+            }
+        };
+        set(Some(" /opt/pwsh/pwsh "), Some("bash"));
+        assert_eq!(shell_override().as_deref(), Some("/opt/pwsh/pwsh"));
+        set(None, Some("powershell"));
+        assert_eq!(shell_override().as_deref(), Some("powershell"));
+        set(Some("  "), Some("cmd"));
+        assert_eq!(shell_override().as_deref(), Some("cmd"));
+        set(None, None);
+        assert_eq!(shell_override(), None);
+        // SAFETY: as above.
+        unsafe {
+            for (name, value) in saved {
+                match value {
+                    Some(value) => std::env::set_var(name, value),
+                    None => std::env::remove_var(name),
+                }
+            }
+        }
+    }
+
+    /// On macOS and Linux only a PowerShell override is PowerShell; a name is looked up on `$PATH` (falling back to
+    /// `pwsh` for `powershell`), a path is taken when it is runnable, and nothing found means bash/zsh as before.
+    #[cfg(unix)]
+    #[test]
+    fn unix_powershell_resolves_only_a_runnable_powershell() {
+        let found = |name: &str| {
+            (name == "pwsh").then(|| std::path::PathBuf::from("/opt/microsoft/powershell/7/pwsh"))
+        };
+        assert_eq!(resolve_unix_powershell(None, found), None);
+        for value in ["bash", "zsh", "cmd", "fish", ""] {
+            assert_eq!(resolve_unix_powershell(Some(value), found), None, "{value}");
+        }
+        for value in ["pwsh", "powershell", "PowerShell", " pwsh "] {
+            assert_eq!(
+                resolve_unix_powershell(Some(value), found).as_deref(),
+                Some("/opt/microsoft/powershell/7/pwsh"),
+                "{value}"
+            );
+        }
+        assert_eq!(resolve_unix_powershell(Some("pwsh"), |_| None), None);
+        // An absolute path is used as it is when it can run, and refused when it cannot.
+        let dir = tempfile::tempdir().unwrap();
+        let pwsh = dir.path().join("pwsh");
+        std::fs::write(&pwsh, "#!/bin/sh\nexit 0\n").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&pwsh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let value = pwsh.to_string_lossy().into_owned();
+        assert_eq!(
+            resolve_unix_powershell(Some(&value), |_| None).as_deref(),
+            Some(value.as_str())
+        );
+        let missing = dir.path().join("missing").join("pwsh");
+        assert_eq!(
+            resolve_unix_powershell(Some(&missing.to_string_lossy()), found),
+            None
+        );
+    }
+
+    /// Each Windows shell's invocation: PowerShell editions with `-NoProfile -NonInteractive -Command`, cmd with
+    /// `/C`, Git Bash with `-c`; and which of them chain with `&&`.
+    #[cfg(not(unix))]
+    #[test]
+    fn invocation_for_builds_each_windows_shell() {
+        let inv = invocation_for(&WindowsShell::Pwsh, "Get-ChildItem");
+        assert_eq!(inv.program, "pwsh");
+        assert_eq!(
+            inv.args,
+            ["-NoProfile", "-NonInteractive", "-Command", "Get-ChildItem"]
+        );
+        let inv = invocation_for(&WindowsShell::PowerShell, "Get-ChildItem");
+        assert_eq!(inv.program, "powershell.exe");
+        assert_eq!(&inv.args[..3], POWERSHELL_ARGS);
+        let inv = invocation_for(&WindowsShell::Cmd, "dir");
+        assert_eq!(
+            (inv.program.as_str(), inv.args.as_slice()),
+            ("cmd", &["/C".to_string(), "dir".to_string()][..])
+        );
+        let bash = WindowsShell::GitBash(r"C:\Program Files\Git\bin\bash.exe".into());
+        let inv = invocation_for(&bash, "ls");
+        assert_eq!(inv.program, r"C:\Program Files\Git\bin\bash.exe");
+        assert_eq!(inv.args, ["-c", "ls"]);
+        assert!(WindowsShell::Pwsh.supports_chain_operator());
+        assert!(bash.supports_chain_operator());
+        assert!(!WindowsShell::PowerShell.supports_chain_operator());
+        assert!(!WindowsShell::Cmd.supports_chain_operator());
+        assert_eq!(WindowsShell::Pwsh.name(), "pwsh");
+        assert_eq!(WindowsShell::PowerShell.name(), "powershell");
+        assert_eq!(WindowsShell::Cmd.name(), "cmd.exe");
+        assert_eq!(bash.name(), "bash");
+        // The process-wide choice agrees with the shell it names.
+        let detected = detect_windows_shell();
+        assert_eq!(
+            chain_separator(),
+            if detected.supports_chain_operator() {
+                "&&"
+            } else {
+                ";"
+            }
+        );
+        assert_eq!(active_shell_name(), detected.name());
+        assert_eq!(
+            shell_command_argv("echo hi").program,
+            invocation_for(detected, "echo hi").program
+        );
+    }
+
+    /// Without a PowerShell override (the test environment sets none), macOS and Linux keep their POSIX shell.
+    #[cfg(unix)]
+    #[test]
+    fn unix_shells_chain_with_double_ampersands() {
+        assert_eq!(chain_separator(), "&&");
+        assert!(has_unix_utilities());
+        if shell_override().is_none() {
+            assert_eq!(ampersand_semantics(), AmpersandSemantics::PosixBackground);
+            assert_ne!(active_shell_name(), "pwsh");
+        }
     }
 }

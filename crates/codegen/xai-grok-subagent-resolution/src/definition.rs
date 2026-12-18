@@ -272,7 +272,8 @@ pub fn render_subagent_system_prompt(
             std::env::consts::OS,
             std::env::consts::ARCH
         )),
-        shell_path: std::env::var("SHELL").ok(),
+        // `$SHELL`, or PowerShell with CROK_SHELL=pwsh; on Windows, where `$SHELL` is unset, the shell crok runs.
+        shell_path: xai_grok_config::shell::prompt_shell_path(),
         working_directory: Some(working_directory.to_string_lossy().into_owned()),
         current_date: Some(chrono::Local::now().format("%Y-%m-%d").to_string()),
         is_non_interactive: true,

@@ -176,7 +176,10 @@ struct UsageSessionSummary: Equatable {
     var models: [Row] = []
     var incomplete = false
 
-    init(_ usage: [String: Any]) {
+    /// `usage` is the response's `usage`; `costAtLeast` its `costUsdTicksAtLeast`, what is known to
+    /// have been spent when the bill itself is left out as partial or incomplete. `subagents` are the
+    /// task's, whose spend the totals count: finished ones in full, running ones so far.
+    init(_ usage: [String: Any], costAtLeast: Int64? = nil, subagents: [SubagentState] = []) {
         incomplete = usage["usageIsIncomplete"] as? Bool ?? false
         let modelUsage = usage["modelUsage"] as? [String: [String: Any]] ?? [:]
         let calls = AccountJSON.uint(usage["modelCalls"])
@@ -192,8 +195,13 @@ struct UsageSessionSummary: Equatable {
             Row(label: "Output tokens", value: "\(group(AccountJSON.uint(usage["outputTokens"]))) (\(group(AccountJSON.uint(usage["reasoningTokens"]))) reasoning)"),
             Row(label: "Total tokens", value: group(AccountJSON.uint(usage["totalTokens"]))),
             Row(label: "Model calls", value: "\(group(calls)) · API time: \(UsageFormatting.duration(milliseconds: AccountJSON.uint(usage["apiDurationMs"])))"),
-            Row(label: "Cost", value: UsageFormatting.cost(usage, notesEstimate: true)),
+            Row(label: "Cost", value: UsageFormatting.cost(usage, notesEstimate: true, atLeast: costAtLeast)),
         ]
+        if !subagents.isEmpty {
+            let running = subagents.filter(\.isRunning).count
+            let counted = UsageFormatting.countDetail(UInt64(subagents.count), "subagent")
+            rows.append(Row(label: "Includes", value: running > 0 ? "\(counted) (\(running) still running, counted so far)" : counted))
+        }
         if modelUsage.count > 1 {
             models = modelUsage.keys.sorted().map { name in
                 let model = modelUsage[name] ?? [:]
@@ -260,10 +268,15 @@ enum UsageFormatting {
 
     /// Cost in USD from `costUsdTicks` (10^10 ticks per dollar). An absent cost is unknown, never free.
     /// `notesEstimate` says so when the harness worked it out from standard API prices (`costIsEstimated`).
-    static func cost(_ usage: [String: Any], notesEstimate: Bool = false) -> String {
+    /// `atLeast` is what the harness knows was spent when it leaves the cost itself out of a bill that
+    /// may under-count: shown as a floor, never as the cost.
+    static func cost(_ usage: [String: Any], notesEstimate: Bool = false, atLeast: Int64? = nil) -> String {
         if let ticks = AccountJSON.int(usage["costUsdTicks"]) {
             let cost = String(format: "$%.4f", Double(ticks) / 10_000_000_000)
             return notesEstimate && usage["costIsEstimated"] as? Bool == true ? "\(cost) (estimated at standard API prices)" : cost
+        }
+        if let atLeast, atLeast > 0 {
+            return String(format: "at least $%.4f (the bill may under-count)", Double(atLeast) / 10_000_000_000)
         }
         return usage["costIsPartial"] as? Bool == true ? "not available (not reported for some calls)" : "not available (not reported)"
     }

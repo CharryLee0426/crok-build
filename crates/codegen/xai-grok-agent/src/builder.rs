@@ -1479,6 +1479,10 @@ fn task_model_guidance(selection: TaskModelSelection, model_slugs: &[String]) ->
 fn resolve_shell_for_prompt() -> String {
     #[cfg(unix)]
     {
+        // CROK_SHELL=pwsh: the agent's commands run in PowerShell, so that is the shell to name.
+        if let Some(pwsh) = xai_grok_config::shell::unix_powershell() {
+            return pwsh.to_string();
+        }
         std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".into())
     }
     #[cfg(not(unix))]

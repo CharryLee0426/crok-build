@@ -53,6 +53,35 @@ pub(crate) fn default_shell_path() -> &'static str {
     }
 }
 
+/// `(program, args)` that run `command` in the agent's shell on Unix: PowerShell when `CROK_SHELL`/`GROK_SHELL` asks
+/// for it (see [`xai_grok_config::shell::unix_powershell`]), else [`default_shell_path`] with `bash_flag` (`-c`, or
+/// `-lc` for a login shell).
+#[cfg(unix)]
+pub(crate) fn unix_shell_argv(command: &str, bash_flag: &str) -> (String, Vec<String>) {
+    match xai_grok_config::shell::unix_powershell() {
+        Some(pwsh) => {
+            let inv = xai_grok_config::shell::powershell_invocation(pwsh, command);
+            (inv.program, inv.args)
+        }
+        None => (
+            default_shell_path().to_string(),
+            vec![bash_flag.to_string(), command.to_string()],
+        ),
+    }
+}
+
+/// [`unix_shell_argv`] with `-lc` as one POSIX-quoted command line, for an ACP client to run; `None` when the command
+/// cannot be quoted.
+#[cfg(unix)]
+pub(crate) fn unix_shell_command_line(command: &str) -> Option<String> {
+    let (program, args) = unix_shell_argv(command, "-lc");
+    std::iter::once(program.as_str())
+        .chain(args.iter().map(String::as_str))
+        .map(|word| shlex::try_quote(word).ok())
+        .collect::<Option<Vec<_>>>()
+        .map(|words| words.join(" "))
+}
+
 #[derive(Debug, Clone, Copy, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TerminalStatus {

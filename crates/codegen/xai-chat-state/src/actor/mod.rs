@@ -207,10 +207,22 @@ impl ChatStateActor {
                 by_model,
                 attribute_to_prompt,
                 incomplete,
+                run,
                 reply,
             } => {
-                self.record_subagent_usage(&by_model, attribute_to_prompt, incomplete);
+                self.record_subagent_usage(
+                    &by_model,
+                    attribute_to_prompt,
+                    incomplete,
+                    run.as_deref(),
+                );
                 let _ = reply.send(());
+            }
+            ChatStateCommand::SetLiveSubagentUsage { run, by_model } => {
+                self.set_live_subagent_usage(run, by_model);
+            }
+            ChatStateCommand::SettleLiveSubagentUsage { run } => {
+                self.settle_live_subagent_usage(&run);
             }
             ChatStateCommand::MarkUsageIncomplete {
                 prompt,
@@ -369,10 +381,12 @@ impl ChatStateActor {
             }
             ChatStateCommand::GetSessionUsageSinceStart { reply } => {
                 let _ = reply.send(
-                    self.state
-                        .session_usage
+                    self.session_usage_with_live_subagents()
                         .since_start(&self.state.session_usage_baseline),
                 );
+            }
+            ChatStateCommand::GetSessionUsageWithLiveSubagents { reply } => {
+                let _ = reply.send(self.session_usage_with_live_subagents());
             }
             ChatStateCommand::SetSessionUsageBaseline { ledger } => {
                 self.state.session_usage_baseline = ledger;

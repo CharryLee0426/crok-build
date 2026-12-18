@@ -144,24 +144,8 @@ pub(super) fn should_show_resolved_model(
 /// Unix: basename of `$SHELL`.
 /// Windows: name from the `detect_windows_shell` cascade (pwsh, then powershell.exe, then Git Bash, then cmd.exe), since `$SHELL` is absent.
 pub(super) fn resolve_session_shell() -> String {
-    #[cfg(unix)]
-    {
-        std::env::var("SHELL")
-            .ok()
-            .and_then(|s| {
-                std::path::Path::new(&s)
-                    .file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-            })
-            .unwrap_or_else(|| "bash".to_string())
-    }
-
-    #[cfg(not(unix))]
-    {
-        xai_grok_config::shell::detect_windows_shell()
-            .name()
-            .to_string()
-    }
+    // Unix with CROK_SHELL=pwsh: `pwsh`, the shell the agent's commands run in.
+    xai_grok_config::shell::active_shell_name()
 }
 
 /// Key in `ToolError::details` that carries the HTTP status code.

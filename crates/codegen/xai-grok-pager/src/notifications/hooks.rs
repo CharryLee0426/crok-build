@@ -5,6 +5,24 @@ use std::time::Duration;
 use crate::notifications::NotificationEvent;
 use crate::notifications::config::NotificationHook;
 
+/// `command` run by the user's shell: `sh -c` on unix; on Windows the shell crok's agent uses
+/// (pwsh, powershell.exe, Git Bash or cmd), as Windows has no `sh` of its own.
+fn shell_command(command: &str) -> Command {
+    #[cfg(unix)]
+    {
+        let mut cmd = Command::new("sh");
+        cmd.arg("-c").arg(command);
+        cmd
+    }
+    #[cfg(not(unix))]
+    {
+        let inv = xai_grok_config::shell::shell_command_argv(command);
+        let mut cmd = Command::new(&inv.program);
+        cmd.args(&inv.args).envs(inv.env);
+        cmd
+    }
+}
+
 fn execute_hook(
     command: &str,
     event_str: &str,
@@ -12,10 +30,8 @@ fn execute_hook(
     session_id: Option<&str>,
     timeout: Duration,
 ) {
-    let mut cmd = Command::new("sh");
-    cmd.arg("-c")
-        .arg(command)
-        .env("GROK_EVENT", event_str)
+    let mut cmd = shell_command(command);
+    cmd.env("GROK_EVENT", event_str)
         .env("GROK_MESSAGE", message)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -114,7 +130,8 @@ pub fn run_hook(hook: &NotificationHook, event: &NotificationEvent) {
     });
 }
 
-#[cfg(test)]
+// The hook commands below are POSIX `sh`.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::notifications::config::NotificationEventKind;

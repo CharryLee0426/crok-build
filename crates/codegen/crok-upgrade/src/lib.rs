@@ -9,6 +9,8 @@
 //! in Crok Desktop, which runs its bundled `crok upgrade --json`.
 
 pub mod assets;
+#[cfg(test)]
+mod fake_crok;
 pub mod install;
 pub mod release;
 mod report;

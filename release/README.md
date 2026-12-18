@@ -59,6 +59,21 @@ dev.chenli.crok.desktop` and `tccutil reset ScreenCapture dev.chenli.crok.deskto
 which the "Protect main" ruleset allows only by merging a pull request. A merge that leaves
 `VERSION` alone releases nothing.
 
+**The version.** `VERSION` is the one number every client carries: crok, Crok Desktop for macOS
+and Windows, the web app (Profile › Version) and the iOS and Android apps (Profile, and the
+version the phone's settings show). Most builds read the file; the two that cannot keep a copy:
+the iOS app's `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in
+[`Shared.xcconfig`](../mobile/iOS/Config/Shared.xcconfig), and the web app's version in
+[`relay/package.json`](../relay/package.json) and its lock file, for a Vercel build that sees
+`relay/` alone. Bump them together with [`set-version.sh`](set-version.sh):
+
+```sh
+release/set-version.sh 2.2.3
+```
+
+CI's checks ([`check-parity.py`](../.github/scripts/check-parity.py)) fail while a copy differs
+from `VERSION`, and `release/set-version.sh` with no number puts `VERSION` back into the copies.
+
 **Code signing on the runners.**
 [`import-codesign.sh`](../.github/scripts/release/import-codesign.sh) adds the keychain from the
 secrets to the runner's keychain search list. That matters on macOS 26: there codesign finds no
@@ -69,6 +84,22 @@ to sign.
 **Secrets.** The signing material is in the repository's `release` environment, which only `main`
 may use, so pull requests and other branches never see it. Set it up, or update it, with
 [`ci-secrets.sh`](ci-secrets.sh) on the Mac that publishes releases; `--help` lists the secrets.
+
+**Linux and Windows.** From version 2.3.0 (`release_has_pc_builds` in [`lib.sh`](lib.sh)), a
+release also carries the TUI for Linux, `crok-<version>-x86_64-unknown-linux-gnu.tar.gz` and
+`crok-<version>-aarch64-unknown-linux-gnu.tar.gz` (built on Ubuntu runners by
+[`build-tui-linux.sh`](../.github/scripts/release/build-tui-linux.sh)), the TUI for Windows,
+`crok-<version>-x86_64-pc-windows-msvc.zip` with `crok.exe` at its root
+([`build-tui-windows.sh`](../.github/scripts/release/build-tui-windows.sh)), and Crok Desktop for
+Windows, `Crok-Desktop-<version>-x64-Windows-Setup.exe` and the portable
+`Crok-Desktop-<version>-x64-Windows.zip`, which bundle that same `crok.exe`
+([`build-desktop-windows.sh`](../.github/scripts/release/build-desktop-windows.sh)). They need no
+secrets: the Windows files are not code-signed, and `SHA256SUMS.txt` and its signature cover them
+like every other file, which is what `crok upgrade` checks. `assemble.sh` checks each archive's
+contents, architecture and version before anything is signed. The release notes must name these
+files too (`release/notes/check.sh` lists what it expects); the notes' `{{LINUX_GLIBC_X86_64}}`,
+`{{LINUX_GLIBC_AARCH64}}` and `{{WINDOWS_ELECTRON}}` placeholders are filled from the builds. Releases
+up to 2.2.2 stay macOS only.
 
 Android installs an APK over another only when the same key signed both, so keep `~/.crok-android`,
 which that script makes on first use, private and backed up like the other two. APKs built by

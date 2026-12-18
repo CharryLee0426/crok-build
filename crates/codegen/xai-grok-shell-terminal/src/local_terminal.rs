@@ -92,8 +92,10 @@ impl AsyncTerminalRunner for LocalTerminalRunner {
         // Build and spawn the command via the platform shell.
         #[cfg(unix)]
         let mut cmd = {
-            let mut c = Command::new(crate::default_shell_path());
-            c.arg("-lc").arg(&request.command);
+            // A bash login shell, or PowerShell with CROK_SHELL=pwsh.
+            let (program, args) = crate::unix_shell_argv(&request.command, "-lc");
+            let mut c = Command::new(program);
+            c.args(args);
             c
         };
         #[cfg(not(unix))]
@@ -263,17 +265,19 @@ mod tests {
     #[tokio::test]
     #[cfg(unix)]
     async fn test_timeout_kills_grandchildren_and_returns_promptly() {
-        let mut request = make_request("sleep 5 & echo bgpid=$!; sleep 5");
-        request.timeout = std::time::Duration::from_millis(300);
+        // The shell is a login shell (-lc), and a Linux runner's profile can take well over 300ms to load,
+        // so the timeout leaves room for the echo; the sleeps stay far longer than the bound below.
+        let mut request = make_request("sleep 30 & echo bgpid=$!; sleep 30");
+        request.timeout = std::time::Duration::from_secs(3);
 
         let started = std::time::Instant::now();
         let result = LocalTerminalRunner.run(request).await.unwrap();
 
         assert!(result.timed_out, "run should report the timeout");
-        // The bound covers the 0.3s request timeout plus the pipe EOF from the group kill (normally instant, at worst KILL_REAP_TIMEOUT)
-        // Anything near the 5s sleeps means we waited for the grandchild
+        // The bound covers the 3s request timeout plus the pipe EOF from the group kill (normally instant, at worst KILL_REAP_TIMEOUT)
+        // Anything near the 30s sleeps means we waited for the grandchild
         assert!(
-            started.elapsed() < std::time::Duration::from_secs(4),
+            started.elapsed() < std::time::Duration::from_secs(10),
             "timeout path must not wait for the killed tree (took {:?})",
             started.elapsed()
         );

@@ -50,7 +50,7 @@ const clerkAppearance = {
 };
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
-  const { lang, choice } = await serverLang();
+  const { lang, choice, fixed } = await serverLang();
   return (
     // suppressHydrationWarning: <html> attributes are set before hydration (lang by the I18n provider, data-theme by
     // the color-mode script below and the dev preview), which is expected.
@@ -62,7 +62,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
       <body>
         <ClerkProvider dynamic signInUrl="/sign-in" signUpUrl="/sign-up" afterSignOutUrl="/" appearance={clerkAppearance}>
           <ConvexClientProvider>
-            <I18nProvider initialLang={lang} initialChoice={choice}>
+            <I18nProvider initialLang={lang} initialChoice={choice} fixed={fixed}>
               <SettingsProvider>
                 <ToastProvider>{children}</ToastProvider>
               </SettingsProvider>

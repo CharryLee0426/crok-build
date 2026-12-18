@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  * and Accept-Language a request would carry.
  */
 
-const request = vi.hoisted(() => ({ cookie: undefined as string | undefined, accept: null as string | null }));
+const request = vi.hoisted(() => ({ cookie: undefined as string | undefined, accept: null as string | null, docs: null as string | null }));
 
 vi.mock("server-only", () => ({}));
 vi.mock("next/headers", () => ({
@@ -14,7 +14,12 @@ vi.mock("next/headers", () => ({
     get: (name: string) => (name === "crok-lang" && request.cookie !== undefined ? { name, value: request.cookie } : undefined),
   }),
   headers: async () => ({
-    get: (name: string) => (name.toLowerCase() === "accept-language" ? request.accept : null),
+    get: (name: string) => {
+      const lower = name.toLowerCase();
+      if (lower === "accept-language") return request.accept;
+      if (lower === "x-crok-docs-lang") return request.docs;
+      return null;
+    },
   }),
 }));
 
@@ -25,28 +30,49 @@ const pkg = (await import("@/package.json")).default;
 beforeEach(() => {
   request.cookie = undefined;
   request.accept = null;
+  request.docs = null;
 });
 
 describe("serverLang", () => {
   it("follows the footer choice in the cookie", async () => {
     request.cookie = "ja";
     request.accept = "de";
-    await expect(serverLang()).resolves.toEqual({ lang: "ja", choice: "ja" });
+    await expect(serverLang()).resolves.toEqual({ lang: "ja", choice: "ja", fixed: false });
   });
 
   it("falls back to Accept-Language on auto", async () => {
     request.accept = "fr-CA,fr;q=0.9,en;q=0.8";
-    await expect(serverLang()).resolves.toEqual({ lang: "fr", choice: "auto" });
+    await expect(serverLang()).resolves.toEqual({ lang: "fr", choice: "auto", fixed: false });
   });
 
   it("ignores a cookie that is not a language", async () => {
     request.cookie = "klingon";
     request.accept = "zh-TW";
-    await expect(serverLang()).resolves.toEqual({ lang: "zh-Hans", choice: "auto" });
+    await expect(serverLang()).resolves.toEqual({ lang: "zh-Hans", choice: "auto", fixed: false });
   });
 
   it("is English when the request says nothing", async () => {
-    await expect(serverLang()).resolves.toEqual({ lang: "en", choice: "auto" });
+    await expect(serverLang()).resolves.toEqual({ lang: "en", choice: "auto", fixed: false });
+  });
+});
+
+describe("serverLang on a docs page", () => {
+  it("renders in the language the address names, over the cookie and Accept-Language", async () => {
+    request.docs = "de";
+    request.cookie = "ja";
+    request.accept = "fr";
+    await expect(serverLang()).resolves.toEqual({ lang: "de", choice: "ja", fixed: true });
+  });
+
+  it("keeps the visitor's own choice for the footer", async () => {
+    request.docs = "zh-Hans";
+    await expect(serverLang()).resolves.toEqual({ lang: "zh-Hans", choice: "auto", fixed: true });
+  });
+
+  it("ignores a header that is not a language", async () => {
+    request.docs = "xx";
+    request.accept = "es";
+    await expect(serverLang()).resolves.toEqual({ lang: "es", choice: "auto", fixed: false });
   });
 });
 

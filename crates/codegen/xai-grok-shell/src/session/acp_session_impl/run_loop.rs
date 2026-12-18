@@ -1349,6 +1349,7 @@ pub(super) async fn run_session(
                             by_model,
                             parent_prompt_id,
                             incomplete,
+                            run,
                             respond_to,
                         } => {
                             session
@@ -1356,9 +1357,18 @@ pub(super) async fn run_session(
                                     &by_model,
                                     parent_prompt_id.as_deref(),
                                     incomplete,
+                                    run,
                                     respond_to,
                                 )
                                 .await;
+                        }
+                        SessionCommand::SubagentLiveUsage { run, by_model } => {
+                            session
+                                .chat_state_handle
+                                .set_live_subagent_usage(run, by_model);
+                        }
+                        SessionCommand::SettleSubagentLiveUsage { run } => {
+                            session.chat_state_handle.settle_live_subagent_usage(run);
                         }
                         SessionCommand::MarkSubagentUsageNotApplied {
                             parent_prompt_id,

@@ -2,13 +2,6 @@
 
 import type { Element, ElementContent } from "hast";
 import katex from "katex";
-import { common } from "lowlight";
-import type { LanguageFn } from "lowlight";
-import dart from "highlight.js/lib/languages/dart";
-import dockerfile from "highlight.js/lib/languages/dockerfile";
-import graphql from "highlight.js/lib/languages/graphql";
-import powershell from "highlight.js/lib/languages/powershell";
-import scala from "highlight.js/lib/languages/scala";
 import { useState } from "react";
 import type { ComponentProps, ReactNode } from "react";
 import Markdown from "react-markdown";
@@ -18,6 +11,7 @@ import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
 import { CheckIcon, CopyIcon } from "@/components/icons";
 import { useI18n } from "@/components/I18nProvider";
+import { HIGHLIGHT } from "@/lib/highlight";
 import { extractMath, PLACEHOLDER, restoreMathSource } from "@/lib/math";
 import type { MathSpan } from "@/lib/math";
 
@@ -44,30 +38,8 @@ export function renderMarkdown(source: string): ReactNode {
 
 // ---- Highlighting ----
 
-/**
- * react-markdown builds its processor on every render, and rehype-highlight registers its languages each time.
- * highlight.js keeps a grammar's compiled modes on the language object, so handing it the same object every time
- * compiles each grammar once instead of on every streamed chunk.
- */
-function once(language: LanguageFn): LanguageFn {
-  let defined: ReturnType<LanguageFn> | undefined;
-  return (hljs) => (defined ??= language(hljs));
-}
-
-/** rehype-highlight's options: highlight.js "common" plus a few languages and the phone apps' aliases. */
-export const HIGHLIGHT = {
-  languages: Object.fromEntries(
-    Object.entries({ ...common, dart, dockerfile, graphql, powershell, scala }).map(([name, fn]) => [name, once(fn)]),
-  ),
-  // The aliases the phone apps know that highlight.js does not have itself.
-  aliases: {
-    ini: ["cfg", "conf", "properties"],
-    json: ["json5"],
-    objectivec: ["objective-c", "m"],
-    python: ["python3"],
-    xml: ["vue"],
-  },
-};
+// The grammars and aliases live in lib/highlight.ts so the server-rendered docs (lib/docs/render.tsx) share them.
+export { HIGHLIGHT } from "./highlight";
 
 // ---- Placeholders, images, raw HTML (an mdast pass after remark-gfm and remark-breaks) ----
 

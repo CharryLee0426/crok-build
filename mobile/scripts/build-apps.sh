@@ -14,9 +14,10 @@
 #   README.txt                     what is there, from which commit, and how to install it (README-builds.txt when
 #                                  README.txt holds notes this script did not write)
 #
-# Both apps carry the repository's VERSION (2.1.1) as their version, and a build number made from it
-# (20101: major, then minor and patch as two digits each), so a phone shows which release it runs and a
-# newer release installs over an older one.
+# Both apps carry the repository's VERSION as their version, and a build number made from it (major, then
+# minor and patch as two digits each: 2.2.2 is 20202), so a phone shows which release it runs and a newer
+# release installs over an older one. Builds from Xcode and Android Studio carry the same two: Android's
+# build.gradle.kts reads VERSION, and iOS's Config/Shared.xcconfig keeps a copy (release/set-version.sh).
 #
 # Options: --ios-only, --android-only, --ios-device. Builds happen under target/mobile/ in the repository.
 set -euo pipefail

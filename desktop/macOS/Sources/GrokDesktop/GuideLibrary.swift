@@ -17,7 +17,21 @@ enum GuideDocsTarget: Equatable {
     case guide(String)
     case unknown(String)
 
-    static let onlineURL = URL(string: "https://docs.x.ai/build/overview")!
+    /// The online Crok Build docs: these guides in the six interface languages, with screenshots,
+    /// served by the web app (relay/app/docs).
+    static let onlineBase = URL(string: "https://crok.chenli.dev/docs")!
+    /// The languages the online docs are written in; any other reads the English docs.
+    static let onlineLanguages = ["en", "zh-Hans", "ja", "es", "fr", "de"]
+
+    /// The online docs home in the app's language.
+    static var onlineURL: URL { docsURL() }
+
+    /// The online docs in `language`, at one guide when `guide` names its file (`10-hooks.md`).
+    static func docsURL(guide fileName: String? = nil, language: String = L10n.resolvedCode) -> URL {
+        let url = onlineBase.appendingPathComponent(onlineLanguages.contains(language) ? language : "en")
+        let slug = fileName.map { $0.hasSuffix(".md") ? String($0.dropLast(3)) : $0 } ?? ""
+        return slug.isEmpty ? url : url.appendingPathComponent(slug)
+    }
 
     init(arguments: String) {
         let trimmed = arguments.trimmingCharacters(in: .whitespacesAndNewlines)

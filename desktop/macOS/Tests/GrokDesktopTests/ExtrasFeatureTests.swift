@@ -224,13 +224,24 @@ final class ExtrasFeatureTests: XCTestCase {
                        #"Unknown docs target "zebra \"x\"". Try /docs, /docs web, or a guide title (e.g. /docs Getting Started)."#)
     }
 
+    func testOnlineDocsURLNamesTheLanguageAndTheGuide() {
+        XCTAssertEqual(GuideDocsTarget.onlineBase.absoluteString, "https://crok.chenli.dev/docs")
+        XCTAssertEqual(GuideDocsTarget.docsURL(language: "en").absoluteString, "https://crok.chenli.dev/docs/en")
+        XCTAssertEqual(GuideDocsTarget.docsURL(language: "zh-Hans").absoluteString, "https://crok.chenli.dev/docs/zh-Hans")
+        XCTAssertEqual(GuideDocsTarget.docsURL(guide: "10-hooks.md", language: "ja").absoluteString, "https://crok.chenli.dev/docs/ja/10-hooks")
+        XCTAssertEqual(GuideDocsTarget.docsURL(guide: "", language: "de").absoluteString, "https://crok.chenli.dev/docs/de")
+        XCTAssertEqual(GuideDocsTarget.docsURL(guide: "01-getting-started.md", language: "xx").absoluteString, "https://crok.chenli.dev/docs/en/01-getting-started")
+        XCTAssertEqual(GuideDocsTarget.onlineURL, GuideDocsTarget.docsURL(language: L10n.resolvedCode))
+    }
+
     func testDocsCommandOpensTheRightPlace() {
         let (store, extras) = makeStore()
         var opened: [URL] = []
         extras.openURL = { opened.append($0) }
 
         store.executeCommand(name: "guides", arguments: "web")
-        XCTAssertEqual(opened, [URL(string: "https://docs.x.ai/build/overview")!])
+        XCTAssertEqual(opened, [GuideDocsTarget.onlineURL])
+        XCTAssertTrue(opened[0].absoluteString.hasPrefix("https://crok.chenli.dev/docs/"), opened[0].absoluteString)
         XCTAssertNil(store.windowRequest)
 
         store.executeCommand(name: "howto", arguments: "Hooks")

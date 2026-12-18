@@ -2338,6 +2338,7 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "dunce",
+ "filetime",
  "flate2",
  "futures-util",
  "libc",
@@ -2350,9 +2351,11 @@ dependencies = [
  "tar",
  "tempfile",
  "tokio",
+ "windows 0.61.3",
  "xai-dirs",
  "xai-grok-extra-ca",
  "xai-grok-i18n",
+ "zip 3.0.0",
 ]
 
 [[package]]
@@ -3528,9 +3531,9 @@ dependencies = [
 
 [[package]]
 name = "find-msvc-tools"
-version = "0.1.13"
+version = "0.1.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ef25905e51abafe4dcea6c15fec58c57b601cdbd0ee53d22ea1d3016c587d39b"
+checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 
 [[package]]
 name = "findshlibs"
@@ -14598,6 +14601,7 @@ dependencies = [
  "toml",
  "tracing",
  "tracing-subscriber",
+ "windows 0.61.3",
  "xai-acp-lib",
  "xai-crash-handler",
  "xai-dirs",
@@ -15195,6 +15199,7 @@ dependencies = [
  "toml",
  "tracing",
  "xai-grok-agent",
+ "xai-grok-config",
  "xai-grok-sampling-types",
  "xai-grok-tools",
  "xai-tool-types",

@@ -1,8 +1,10 @@
 // Settings shared by every configuration of the Crok iOS app.
-// A build from Xcode keeps these two; mobile/scripts/build-apps.sh passes the repository's VERSION (2.1.1)
-// and a build number made from it (20101).
-MARKETING_VERSION = 1.0
-CURRENT_PROJECT_VERSION = 1
+// The version is the repository's VERSION, the release number crok, Crok Desktop, the web app and the Android app
+// carry too, and the build number is made from it (major, then minor and patch as two digits each: 2.2.2 is 20202).
+// An xcconfig cannot read another file, so these two are a copy: release/set-version.sh writes them with VERSION, and
+// .github/scripts/check-parity.py fails when they differ. mobile/scripts/build-apps.sh passes the same two anyway.
+MARKETING_VERSION = 2.3.0
+CURRENT_PROJECT_VERSION = 20300
 
 // The relay a build signs in to (the Info.plist's CrokRelayURL) is per configuration: Debug.xcconfig names the dev
 // relay, Release.xcconfig the production one (README.md, "The relay URL"). Nobody types it in the app.
