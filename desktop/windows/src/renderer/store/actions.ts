@@ -19,7 +19,7 @@ import { parseSessionInfo, parseSessionUsage, type SessionInfo, type SessionUsag
 import { applySubagentSnapshot, lacksAnswer, newSubagent, subagentIsRunning, updateSubagent } from "@shared/session";
 import { message, newId } from "@shared/transcript";
 import { parseRewindPoints, parseRewindPreview, rewindFailure, rewindModeTitle, samePreview, type RewindMode, type RewindPoint, type RewindPreview } from "@shared/rewind";
-import { installArguments, nextPhase, parseUpdateEvent, phaseFromCheck, type UpdatePhase } from "@shared/update";
+import { installArguments, localRunningTaskIDs, nextPhase, parseUpdateEvent, phaseFromCheck, type UpdatePhase } from "@shared/update";
 import { create } from "zustand";
 import { alwaysApproveCommand, toggleAutoPermission } from "./composer";
 import { adoptRecordedAnswer, inspectSubagent, loadMissingAnswers } from "./subagents";
@@ -939,8 +939,7 @@ export async function installUpdate(): Promise<void> {
     if (!event) return;
     useAccounts.setState((s) => ({ update: nextPhase(s.update, event) }));
     if (event.event === "ready") {
-      const running = Object.values(get().runs).filter((r) => r.isRunning).length;
-      if (running === 0) void quitForUpdate();
+      if (localRunningTaskIDs(get().runs, taskByID).length === 0) void quitForUpdate();
     }
   });
   const phase = useAccounts.getState().update;
@@ -950,7 +949,7 @@ export async function installUpdate(): Promise<void> {
 }
 
 export async function quitForUpdate(): Promise<void> {
-  for (const id of Object.keys(get().runs)) if (get().runs[id]?.isRunning) stopOperation(id, "Stopped");
+  for (const id of localRunningTaskIDs(get().runs, taskByID)) stopOperation(id, "Stopped");
   await flushSaves();
   bridge().app.quit();
 }

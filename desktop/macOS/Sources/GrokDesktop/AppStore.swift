@@ -106,7 +106,7 @@ final class AppStore: ObservableObject {
     lazy var softwareUpdate: SoftwareUpdateModel = {
         let model = SoftwareUpdateModel()
         model.terminate = { [weak self] in self?.quitForUpdate() }
-        model.runningTasks = { [weak self] in self?.runs.values.filter(\.isRunning).count ?? 0 }
+        model.runningTasks = { [weak self] in self?.runningLocalTaskCount ?? 0 }
         model.present = { [weak self] in
             self?.showSettings = false
             self?.sheet = .softwareUpdate
@@ -244,6 +244,14 @@ final class AppStore: ObservableObject {
 
     var project: Project? { projectRecord(state.selectedProjectID) }
     var conversation: Conversation? { state.selectedConversationID.flatMap(task) }
+    /// Tasks on this Mac that are working now. Tasks of other computers keep working there when
+    /// this app quits, so only these stop at quit.
+    var runningLocalTaskCount: Int {
+        runs.reduce(0) { total, entry in
+            guard entry.value.isRunning else { return total }
+            return task(entry.key)?.remote == nil ? total + 1 : total
+        }
+    }
     var run: RunState {
         var catalog = catalogRun
         if commandCatalogProjectID != state.selectedProjectID { catalog.commands = []; catalog.commandsLoaded = false; catalog.availableTools = nil }

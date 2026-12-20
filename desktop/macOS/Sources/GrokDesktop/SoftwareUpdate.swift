@@ -134,8 +134,8 @@ final class SoftwareUpdateModel: ObservableObject {
     let currentVersion: String
     /// Quits the app; the helper then updates the bundle and opens it again. Tests replace it.
     var terminate: @MainActor () -> Void = { NSApp.terminate(nil) }
-    /// How many tasks are working. With none, a ready update quits at once; with some, the sheet
-    /// asks first, since quitting stops them.
+    /// How many tasks on this Mac are working. With none, a ready update quits at once; with some,
+    /// the sheet asks first, since quitting stops them.
     var runningTasks: @MainActor () -> Int = { 0 }
     /// Brings the Software Update sheet up, when the update is ready or an earlier one failed.
     var present: @MainActor () -> Void = {}
@@ -452,7 +452,7 @@ struct SoftwareUpdateSheet: View {
         case .failed(let message):
             return message
         case .waitingToQuit:
-            let running = store.runs.values.filter(\.isRunning).count
+            let running = store.runningLocalTaskCount
             if running > 0 {
                 return L10n.t("update_quit_running", "Quitting stops {count} running tasks; your conversations are saved and can be resumed. Or keep working: the update installs the next time Crok Desktop quits, and the new version opens by itself.")
                     .replacingOccurrences(of: "{count}", with: String(running))

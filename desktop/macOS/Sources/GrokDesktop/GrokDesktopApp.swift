@@ -155,7 +155,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         // Quit and Install has already said that running tasks stop.
-        if store?.runs.values.contains(where: { $0.isRunning }) == true, store?.softwareUpdate.quitConfirmed != true {
+        if (store?.runningLocalTaskCount ?? 0) > 0, store?.softwareUpdate.quitConfirmed != true {
             let alert = NSAlert()
             alert.messageText = "Quit while Crok is working?"
             alert.informativeText = "Active tasks will stop. Your conversations are saved and can be resumed."
