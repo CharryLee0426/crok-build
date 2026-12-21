@@ -33,7 +33,7 @@ Settings offers to repair the link. The terminal in the side panel runs the app'
 
 **Crok Desktop › Check for Updates…** (also at the bottom of Settings) looks for
 a newer [GitHub release](https://github.com/CharryLee0426/crok-build/releases)
-of this fork. **Install and Relaunch** downloads the disk image for this copy,
+of Crok. **Install and Relaunch** downloads the disk image for this copy,
 checks it, quits the app, installs the new version into this copy and opens it
 again, which then says the new version is installed. The update happens inside
 the installed bundle: `Crok Desktop.app` itself stays where it is, with what

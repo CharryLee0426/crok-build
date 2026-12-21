@@ -57,6 +57,10 @@ export function fakeBridge(): DesktopBridge {
     },
     accounts: { status: vi.fn(async () => ({}) as never) },
     cliTool: { status: vi.fn(async () => ({ installed: false, directory: null, onPath: false })), install: vi.fn(async () => ({ ok: true, message: "" })) },
+    trace: {
+      locate: vi.fn(async () => null), export: vi.fn(async () => ({ ok: false, cancelled: true })),
+      cancel: vi.fn(), discard: vi.fn(), save: vi.fn(async () => null),
+    },
     memory: {
       mode: vi.fn(async () => ({ mode: "legacy" as const, legacy: "C:\\Users\\tester\\.crok\\memory\\MEMORY.md", v2: "" })),
       save: vi.fn(async () => "C:\\Users\\tester\\.crok\\memory\\MEMORY.md"),

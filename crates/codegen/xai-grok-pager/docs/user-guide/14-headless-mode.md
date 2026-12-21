@@ -648,7 +648,7 @@ crok -p "..." --no-auto-update
 
 ## Update Check Suppression
 
-Crok built from this fork never checks for updates or updates itself, so the settings below change nothing for it. They are kept for compatibility with scripts written for grok.
+Crok never checks for updates or updates itself, so the settings below have no effect. They are kept for compatibility with existing scripts.
 
 | Method                          | Scope     |
 | ------------------------------- | --------- |

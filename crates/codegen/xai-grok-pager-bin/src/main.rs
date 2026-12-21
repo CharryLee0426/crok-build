@@ -2057,7 +2057,7 @@ fn dispatch_trace_view_if_requested(args: &PagerArgs) -> bool {
     }
     true
 }
-/// crok (this fork's name for grok) reads `CROK_*` variables, while the code it shares with grok reads `GROK_*`.
+/// crok reads `CROK_*` variables, while the shared code reads `GROK_*`.
 /// Copy each `CROK_<NAME>` onto `GROK_<NAME>` so `CROK_HOME`, `CROK_DISABLE_AUTOUPDATER`, and the rest
 /// work and take precedence. `GROK_*` values still apply when no `CROK_*` counterpart is set.
 fn alias_crok_env() {

@@ -344,7 +344,7 @@ jobs:
           cargo fmt --version
 
       - name: Scripts, generated files, formatting and the scripts' own tests
-        # shellcheck over the fork's shell scripts, its Python, the eval runner's and the observability
+        # shellcheck over Crok's shell scripts, its Python, the eval runner's and the observability
         # tool's unit tests, the desktop tutorial against the terminal's pages, and `cargo fmt --check`
         # over the Rust sources. `make check` locally.
         run: .github/scripts/checks.sh

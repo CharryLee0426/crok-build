@@ -22,6 +22,11 @@ export interface GitBranches { current: string | null; local: string[]; remote: 
 
 export interface CliResult { code: number | null; stdout: string; stderr: string }
 
+export interface TraceExportRequest { requestID: string; directory: string; sessionID: string; cwd: string }
+export type TraceExportResult =
+  | { ok: true; file: string; url: string }
+  | { ok: false; cancelled?: boolean; error?: string }
+
 export interface Preferences {
   language: string;
   theme: string;
@@ -156,6 +161,18 @@ export interface DesktopBridge {
     status(): Promise<{ installed: boolean; directory: string | null; onPath: boolean }>;
     install(): Promise<{ ok: boolean; message: string }>;
   };
+  trace: {
+    /** The session's folder under crok's home, or null when this session has not been recorded yet. */
+    locate(cwd: string, sessionID: string): Promise<string | null>;
+    /** Exports the session's trace to a temporary HTML page; supersedes any export in progress. */
+    export(request: TraceExportRequest): Promise<TraceExportResult>;
+    /** Stops an export by its request id. */
+    cancel(requestID: string): void;
+    /** Removes a temporary export page once it is no longer shown. */
+    discard(file: string): void;
+    /** Copies an exported page to where the user chooses; null when cancelled. */
+    save(file: string, defaultName: string): Promise<string | null>;
+  };
   memory: {
     /** The store a /remember note goes to when the task's memory listing did not say. */
     mode(): Promise<{ mode: "legacy" | "v2"; legacy: string; v2: string }>;
@@ -188,6 +205,7 @@ export const CHANNELS = {
   gitShow: "git:show", gitCommit: "git:commit", gitStage: "git:stage", gitDiscard: "git:discard", gitRun: "git:run",
   termCreate: "term:create", termWrite: "term:write", termResize: "term:resize", termKill: "term:kill", termData: "term:data", termExit: "term:exit",
   cliToolStatus: "cli-tool:status", cliToolInstall: "cli-tool:install",
+  traceLocate: "trace:locate", traceExport: "trace:export", traceCancel: "trace:cancel", traceDiscard: "trace:discard", traceSave: "trace:save",
   openPathEvent: "app:open-path", accountsStatus: "accounts:status", browserTab: "browser:open-tab",
   releaseNotes: "web:release-notes", pullRequests: "web:pull-requests", webImage: "web:image", memoryMode: "memory:mode", memorySave: "memory:save", fsSavedPlan: "fs:saved-plan",
 } as const;

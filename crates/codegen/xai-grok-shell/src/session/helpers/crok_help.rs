@@ -17,7 +17,7 @@ const MAX_ATTACHED_GUIDES: usize = 2;
 pub const CROK_TUI_QUICK_REFERENCE: &str = "\
 # Crok Build TUI Quick Reference
 
-Crok Build (`crok`) is a terminal-based AI coding assistant (personal fork of Grok Build) with a companion macOS app (Crok Desktop), phone apps (iOS/Android), and web remote control. State and config live in `~/.crok/` (project overrides in `.grok/`, `AGENTS.md`, `CLAUDE.md`).
+Crok Build (`crok`) is a terminal-based AI coding assistant with a companion macOS app (Crok Desktop), phone apps (iOS/Android), and web remote control. State and config live in `~/.crok/` (project overrides in `.grok/`, `AGENTS.md`, `CLAUDE.md`).
 
 ## Help & Discovery
 - `/help` or `Ctrl+P` (`?` in scrollback): Searchable command palette for commands, shortcuts, and guides.

@@ -86,6 +86,8 @@ export type Sheet =
   | { kind: "feedback"; text?: string } | { kind: "releaseNotes" } | { kind: "about" } | { kind: "update" } | { kind: "theme" }
   | { kind: "history" } | { kind: "find"; query?: string } | { kind: "jump" } | { kind: "editPrompt" } | { kind: "queue" }
   | { kind: "tutorial" } | { kind: "gitGraph" } | { kind: "dashboard" } | { kind: "remember"; text?: string }
+  /** The selected task's trace explorer (/trace), exported and shown as a self-contained HTML page. */
+  | { kind: "trace" }
   /** One subagent's final answer, at the conversation's size. */
   | { kind: "subagentAnswer"; id: string };
 

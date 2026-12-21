@@ -1,6 +1,6 @@
 # 入门
 
-Crok Build 是一款基于终端的 AI 编码助手，源自 Grok Build 的一个个人分支。它以 TUI（终端用户界面）的形式运行，能理解你的代码库、执行 shell 命令、编辑文件、搜索网页并管理任务。
+Crok Build 是一款基于终端的 AI 编码助手。它以 TUI（终端用户界面）的形式运行，能理解你的代码库、执行 shell 命令、编辑文件、搜索网页并管理任务。
 
 你可以把它作为全屏 TUI 交互使用，也可以无头运行以用于脚本和 CI/CD，还可以通过 Agent Client Protocol (ACP) 将其集成到编辑器中。
 
@@ -20,7 +20,7 @@ make deploy          # builds the release TUI and installs ~/.local/bin/crok
 crok --version
 ```
 
-`crok upgrade` 会把这个分支的最新发布版从 GitHub 安装到现有安装之上：独立的 `crok` 装在它自己的路径，而当 Crok Desktop 里的是应用自带的副本时，则装在应用自己的包内（应用里的 **检查更新…** 做的是同一件事）。发布版必须满足已安装代码的签名要求，macOS 正是依据它来保留辅助功能、屏幕录制及其他权限，因此更新后这些权限不会丢失；不满足要求的版本会被拒绝，除非你加上 `--allow-new-signature`。检出目录中的源码构建不会被替换；请在那里拉取代码并再次运行 `make deploy`。grok 自己的 `crok update` 保持关闭，因为它会安装官方的 grok。在 macOS 上，Crok Desktop 自带一份 `crok`，并可以把它链接到 `/usr/local/bin`。
+`crok upgrade` 会把 Crok 的最新版本从 GitHub 安装到现有安装之上：独立的 `crok` 装在它自己的路径，而当 Crok Desktop 里的是应用自带的副本时，则装在应用自己的包内（应用里的 **检查更新…** 做的是同一件事）。发布版必须满足已安装代码的签名要求，macOS 正是依据它来保留辅助功能、屏幕录制及其他权限，因此更新后这些权限不会丢失；不满足要求的版本会被拒绝，除非你加上 `--allow-new-signature`。检出目录中的源码构建不会被替换；请在那里拉取代码并再次运行 `make deploy`。旧的 `crok update` 命令保持关闭；更新请使用 `crok upgrade`。在 macOS 上，Crok Desktop 自带一份 `crok`，并可以把它链接到 `/usr/local/bin`。
 
 Crok 与官方的 `grok` 并存安装，并把状态保存在 `~/.crok`。如果想沿用现有 grok 的设置和会话，请在检出目录中运行一次 `make import-grok-config`。
 

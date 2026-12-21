@@ -356,7 +356,7 @@ pub fn manifest_for(files: &[(&str, &[u8])]) -> Vec<u8> {
         .into_bytes()
 }
 
-/// What GitHub serves for the fork: the newest release's tag behind `releases/latest`, the files of each release,
+/// What GitHub serves for Crok: the newest release's tag behind `releases/latest`, the files of each release,
 /// and release notes from the API.
 #[derive(Clone, Debug, Default)]
 pub struct Feed {

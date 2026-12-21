@@ -147,7 +147,7 @@ See ~/.crok/README.md for more information.
         #[arg(long, hide = true)]
         auto: bool,
     },
-    /// Upgrade crok to the latest release of the fork. When this crok comes with Crok Desktop,
+    /// Upgrade crok to the latest Crok release. When this crok comes with Crok Desktop,
     /// the whole app is upgraded and the crok command with it.
     Upgrade(UpgradeArgs),
     /// Remote control: follow and steer this computer's sessions from your phone or the web.

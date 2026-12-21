@@ -34,6 +34,9 @@ stands in for `crok remote` (see `remote_cli`). Sessions of another computer (`r
 served the way the remote-control viewer serves them: `_x.ai/remote/new_session` starts one, its
 load lists that computer's models, and its first prompt runs there (see `load_relay_session`). Side questions
 (`_x.ai/btw`), the command catalog, MCPs, skills, and goals are also simulated over ACP.
+`trace view <session> --format html -o <file>` writes a small self-contained trace page for `/trace`
+(CROK_FIXTURE_TRACE_FAIL fails it, CROK_FIXTURE_TRACE_BYTES pads a long page, CROK_FIXTURE_TRACE_DELAY
+slows it and CROK_FIXTURE_TRACE_LOG appends each call's arguments).
 """
 
 import base64
@@ -338,6 +341,20 @@ class MockHarness:
         os.makedirs(folder, exist_ok=True)
         with open(os.path.join(folder, "output.json"), "w", encoding="utf-8") as output:
             json.dump({"schema_version": 1, "output": self.SUBAGENT_ANSWER}, output)
+
+    def record_session(self, session_id):
+        """Writes the session's folder where the harness keeps it. Only under a CROK_HOME a test has
+        set, never the user's own; `/trace` resolves the folder like the harness's readers do."""
+        home = os.environ.get("CROK_HOME")
+        cwd = self.sessions.get(session_id, {}).get("cwd")
+        if not home or not cwd:
+            return
+        folder = os.path.join(home, "sessions", urllib.parse.quote(cwd, safe=""), session_id)
+        os.makedirs(folder, exist_ok=True)
+        summary = os.path.join(folder, "summary.json")
+        if not os.path.exists(summary):
+            with open(summary, "w", encoding="utf-8") as handle:
+                json.dump({"sessionId": session_id, "cwd": cwd, "title": "Desktop task (fixture)", "updatedAt": "2026-09-21T12:00:00Z"}, handle)
 
     @staticmethod
     def mixed_round(index):
@@ -1467,6 +1484,7 @@ Final paragraph.
                 self.error(request_id, -32602, "An absolute cwd and session ID are required.")
                 return
             self.sessions.setdefault(session_id, {"sessionId": session_id, "cwd": params["cwd"], "title": "Desktop task (fixture)", "updatedAt": "2026-09-21T12:00:00Z"})
+            self.record_session(session_id)
             if method == "session/load":
                 time.sleep(float(os.environ.get("CROK_FIXTURE_LOAD_DELAY", "0")))
                 for update in list(self.history.get(session_id, [])):
@@ -1571,6 +1589,53 @@ def remote_cli(args):
         sys.exit(2)
 
 
+def trace_cli(argv):
+    """Stands in for `crok trace view <session folder> --format html -o <file>`: a small offline report."""
+    log = os.environ.get("CROK_FIXTURE_TRACE_LOG")
+    if log:
+        with open(log, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps(argv) + "\n")
+    if len(argv) < 5 or argv[0] != "view" or "--format" not in argv or "html" not in argv or "-o" not in argv:
+        print("error: unexpected arguments for `crok trace view`", file=sys.stderr)
+        sys.exit(2)
+    source = argv[1]
+    output = argv[argv.index("-o") + 1]
+    delay = float(os.environ.get("CROK_FIXTURE_TRACE_DELAY", "0") or 0)
+    if delay > 0:
+        time.sleep(delay)
+    if os.environ.get("CROK_FIXTURE_TRACE_FAIL") == "1":
+        print("Error: could not read events.jsonl", file=sys.stderr)
+        print("  caused by: unexpected end of file", file=sys.stderr)
+        sys.exit(1)
+    session = os.path.basename(os.path.normpath(source))
+    head = (
+        "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">"
+        "<title>Trace - Crok Build</title></head><body>"
+        "<header id=\"fixture-trace-header\"><h1 id=\"fixture-trace-title\">Trace - Crok Build</h1>"
+        "<span id=\"fixture-trace-session\">{0}</span></header>"
+        "<section id=\"fixture-trace-timeline\" aria-label=\"Execution timeline\">"
+        "<div class=\"lane\" data-lane=\"user\">User</div><div class=\"lane\" data-lane=\"reasoning\">Reasoning</div>"
+        "<div class=\"lane\" data-lane=\"assistant\">Assistant</div><div class=\"lane\" data-lane=\"tool\">Tools</div></section>"
+        "<ol id=\"fixture-trace-transcript\"><li data-kind=\"user\">Fixture prompt</li>"
+        "<li data-kind=\"assistant\">Fixture reply</li></ol>"
+        "<script type=\"application/json\" id=\"trace-data\">{1}</script>"
+        "<script>document.documentElement.dataset.traceLoaded = \"true\";</script>"
+    ).format(session, json.dumps({"session_id": session, "events": [], "transcript": []}))
+    size = int(os.environ.get("CROK_FIXTURE_TRACE_BYTES", "0") or 0)
+    padding = ""
+    if size > 0:
+        row = "<p class=\"fixture-row\">" + ("long trace row " * 6) + "</p>\n"
+        needed = max(0, size - len(head) - 120)
+        padding = row * (needed // len(row) + 1)
+    tail = "<div id=\"fixture-trace-tail\">END-OF-LONG-TRACE</div></body></html>\n"
+    folder = os.path.dirname(os.path.abspath(output))
+    if folder:
+        os.makedirs(folder, exist_ok=True)
+    with open(output, "w", encoding="utf-8") as handle:
+        handle.write(head + padding + tail)
+    print("Trace saved to " + output, file=sys.stderr)
+
+
 if __name__ == "__main__":
     if sys.argv[1:] == ["agent", "stdio"]:
         MockHarness().run()
@@ -1578,6 +1643,8 @@ if __name__ == "__main__":
         print("Offline fixture: authentication is simulated. No credentials were used.")
     elif sys.argv[1:] and sys.argv[1] == "remote":
         remote_cli(sys.argv[2:])
+    elif sys.argv[1:] and sys.argv[1] == "trace":
+        trace_cli(sys.argv[2:])
     else:
         print(__doc__, file=sys.stderr)
         sys.exit(2)

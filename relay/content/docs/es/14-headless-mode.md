@@ -648,7 +648,7 @@ crok -p "..." --no-auto-update
 
 ## Supresión de la comprobación de actualizaciones
 
-El Crok compilado a partir de este fork nunca comprueba si hay actualizaciones ni se actualiza solo, así que los ajustes siguientes no cambian nada en él. Se conservan por compatibilidad con los scripts escritos para grok.
+Crok nunca comprueba si hay actualizaciones ni se actualiza solo, así que los ajustes siguientes no tienen efecto. Se conservan por compatibilidad con scripts existentes.
 
 | Método                          | Ámbito     |
 | ------------------------------- | --------- |

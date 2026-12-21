@@ -7,16 +7,17 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { HarnessLaunch, RpcMessage } from "../shared/acp-client";
-import { CHANNELS, DEFAULT_PREFERENCES, type AppInfo, type CliResult, type ImageData, type Preferences } from "../shared/ipc";
+import { CHANNELS, DEFAULT_PREFERENCES, type AppInfo, type CliResult, type ImageData, type Preferences, type TraceExportRequest } from "../shared/ipc";
 import { menuAccelerators, type MenuAction } from "../shared/shortcuts";
 import { accountStatus, PROVIDERS, type AccountStatus, type ProviderID } from "../shared/accounts";
 import { setLanguage, parseLanguage } from "../shared/l10n";
 import * as cliTool from "./cli-tool";
 import * as files from "./files";
 import * as git from "./git";
-import { HarnessHost } from "./harness-host";
+import { HarnessHost, killTree } from "./harness-host";
 import { crokHome, locateHarness, sessionDirectory, stateLocation, subagentRecordFile, transcriptFile, writeFileAtomic } from "./paths";
 import { TerminalHost } from "./terminal";
+import { TraceHost, copyTraceExport } from "./trace";
 import * as web from "./web";
 import * as memory from "./memory";
 import * as upgrade from "./upgrade";
@@ -58,6 +59,8 @@ const terminals = new TerminalHost({
   exit: (id, code) => send(CHANNELS.termExit, id, code),
 });
 
+const traceHost = new TraceHost({ run: (args, options) => runCli(args, options) });
+
 const location = () => stateLocation(process.env, app.getPath("userData"));
 const preferencesFile = () => path.join(location().directory, "preferences.json");
 
@@ -77,9 +80,10 @@ function harnessPath(projectPath?: string) {
 }
 
 /** Runs the crok command line (`crok login`, `crok version --json`, `crok upgrade`, …). */
-function runCli(args: string[], options: { input?: string; timeoutMs?: number; cwd?: string } = {}, onLine?: (line: string) => void): Promise<CliResult> {
+function runCli(args: string[], options: { input?: string; timeoutMs?: number; cwd?: string; signal?: AbortSignal } = {}, onLine?: (line: string) => void): Promise<CliResult> {
   const located = harnessPath();
   return new Promise((resolve) => {
+    if (options.signal?.aborted) { resolve({ code: null, stdout: "", stderr: "" }); return; }
     if (!located.path) { resolve({ code: null, stdout: "", stderr: "No Crok harness was found." }); return; }
     const isScript = /\.(py|m?js|cjs)$/i.test(located.path);
     let install: upgrade.UpgradeLaunch | null = null;
@@ -94,8 +98,19 @@ function runCli(args: string[], options: { input?: string; timeoutMs?: number; c
     const env: NodeJS.ProcessEnv = { ...process.env, CROK_DISABLE_AUTOUPDATER: "1", CROK_REMOTE_BRIDGE: "0", ...install?.env };
     if (isScript && !located.path.endsWith(".py")) env.ELECTRON_RUN_AS_NODE = "1"; else delete env.ELECTRON_RUN_AS_NODE;
     const child = spawn(command, commandArgs, { cwd: options.cwd || os.homedir(), env, windowsHide: true, detached: install?.detached ?? false });
-    let stdout = "", stderr = "", partial = "";
-    const timer = options.timeoutMs ? setTimeout(() => child.kill(), options.timeoutMs) : null;
+    let stdout = "", stderr = "", partial = "", settled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const stop = () => killTree(child, process.platform);
+    const onAbort = () => stop();
+    const finish = (result: CliResult) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      options.signal?.removeEventListener("abort", onAbort);
+      resolve(result);
+    };
+    timer = options.timeoutMs ? setTimeout(stop, options.timeoutMs) : null;
+    options.signal?.addEventListener("abort", onAbort, { once: true });
     child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");
     child.stdout.on("data", (chunk: string) => {
@@ -107,11 +122,10 @@ function runCli(args: string[], options: { input?: string; timeoutMs?: number; c
       for (const line of lines) if (line.trim()) onLine(line);
     });
     child.stderr.on("data", (chunk: string) => { stderr += chunk; });
-    child.on("error", (error) => { if (timer) clearTimeout(timer); resolve({ code: null, stdout, stderr: stderr || error.message }); });
+    child.on("error", (error) => finish({ code: null, stdout, stderr: stderr || error.message }));
     child.on("close", (code) => {
-      if (timer) clearTimeout(timer);
       if (onLine && partial.trim()) onLine(partial);
-      resolve({ code, stdout, stderr });
+      finish({ code, stdout, stderr });
     });
     if (options.input !== undefined) child.stdin.end(options.input); else child.stdin.end();
   });
@@ -324,6 +338,24 @@ function registerIpc(): void {
   handle(CHANNELS.cliToolStatus, () => cliTool.status(app.isPackaged ? process.resourcesPath : undefined));
   handle(CHANNELS.cliToolInstall, () => cliTool.install(app.isPackaged ? process.resourcesPath : undefined));
 
+  handle(CHANNELS.traceLocate, (cwd: string, sessionID: string) => sessionDirectory(cwd, sessionID, crokHome()));
+  handle(CHANNELS.traceExport, (request: TraceExportRequest) => traceHost.export(request));
+  on(CHANNELS.traceCancel, (requestID: string) => traceHost.cancel(requestID));
+  on(CHANNELS.traceDiscard, (file: string) => traceHost.discard(file));
+  handle(CHANNELS.traceSave, async (file: string, defaultName: string) => {
+    let destination = process.env.CROK_DESKTOP_TEST_SAVE_FILE;
+    if (!destination) {
+      const result = await dialog.showSaveDialog(mainWindow!, {
+        defaultPath: path.join(app.getPath("documents"), defaultName), title: "Save Trace As",
+        filters: [{ name: "HTML", extensions: ["html"] }],
+      });
+      if (result.canceled || !result.filePath) return null;
+      destination = result.filePath;
+    }
+    await copyTraceExport(file, destination);
+    return destination;
+  });
+
   handle(CHANNELS.releaseNotes, async () => {
     const result = await runCli(["version", "--json"], { timeoutMs: 10_000 });
     const runtime = result.code === 0 ? web.parseCliVersion(result.stdout) : null;
@@ -473,7 +505,7 @@ function main(): void {
     if (process.platform === "win32") setTimeout(() => upgrade.removeStaleCopies(os.tmpdir()), 10_000);
   });
   app.on("before-quit", () => { quitting = true; });
-  app.on("will-quit", () => { harnesses.stopAll(); terminals.killAll(); });
+  app.on("will-quit", () => { traceHost.cancel(); harnesses.stopAll(); terminals.killAll(); });
   app.on("window-all-closed", () => { if (process.platform !== "darwin") app.quit(); });
   app.on("activate", () => { if (!mainWindow) createWindow(); });
 }

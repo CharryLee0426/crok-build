@@ -10,26 +10,25 @@ Protocol (ACP). It also ships **Crok Desktop**, a native macOS client for the
 same harness, and Crok Desktop for Windows. The TUI runs on macOS, Linux and
 Windows (PowerShell).
 
-Crok is a personal fork. It is not an official product of any company. Install
-one of the fork's own [releases](https://github.com/CharryLee0426/crok-build/releases),
+Crok is an independent open-source project. It is not an official product of
+any company. Install a [release](https://github.com/CharryLee0426/crok-build/releases),
 or build it from this checkout.
 
-[What this fork changes](#what-this-fork-changes) ·
+[What Crok includes](#what-crok-includes) ·
 [Building from source](#building-from-source) ·
 [macOS desktop app](#macos-desktop-app) ·
 [Windows desktop app](#windows-desktop-app) ·
-[Syncing with upstream](#syncing-with-upstream) ·
 [Development](#development) ·
 [License](#license)
 
 </div>
 
-## What this fork changes
+## What Crok includes
 
 - **Name and home.** The command is `crok`, the desktop app is **Crok Desktop**,
   and state lives in `~/.crok` (override with `CROK_HOME`). Every `CROK_X`
-  environment variable overrides the matching upstream `GROK_X`. Project `.grok/`
-  folders and `AGENTS.md` files are read exactly as upstream reads them.
+  environment variable overrides the matching `GROK_X` variable. Project `.grok/`
+  folders and `AGENTS.md` files keep their existing names and format.
 - **Model providers.** Sign in with `crok login openrouter` or
   `crok login openai-codex`, add a key with `crok login anthropic` (the Claude
   API), `crok login deepseek`, `crok login meta` (the Meta Model API) or
@@ -39,14 +38,14 @@ or build it from this checkout.
   launch asks which provider to use. Vendor account sign-in is removed; use any
   model through OpenRouter or an OpenAI-compatible endpoint. See the
   [authentication guide](crates/codegen/xai-grok-pager/docs/user-guide/02-authentication.md).
-- **Updates from this fork's releases.** `crok upgrade` installs the latest
+- **Updates from Crok's releases.** `crok upgrade` installs the latest
   [GitHub release](https://github.com/CharryLee0426/crok-build/releases) over
   itself, or into Crok Desktop's own bundle when it is the app's bundled copy;
   **Crok Desktop › Check for Updates…** does the same from the app. Releases are
   signed, and the public key is built in (see [`release/README.md`](release/README.md)).
   An update must meet the installed copy's code signature requirement, so the
   permissions macOS gave it (Accessibility, Screen Recording…) carry over.
-  grok's own `crok update` is off: it would install the official grok.
+  The old `crok update` command is off; updates come from `crok upgrade`.
 - **Trace viewers.** `crok trace` and the in-TUI `/trace` show an agent's turns,
   tool calls, and reasoning in the terminal or as a self-contained HTML page.
 - **Voice dictation** transcribes with OpenRouter models.
@@ -72,7 +71,7 @@ or build it from this checkout.
   `CROK_SHELL` chooses another shell on any platform.
 
 Model ids, theme ids, the Rust crate names (`xai-grok-*`), and config file names
-are unchanged, so upstream merges stay small.
+keep their existing names for compatibility with existing configs and sessions.
 
 ## Building from source
 
@@ -140,23 +139,6 @@ where computers are approved.
 - `crates/codegen/crok-remote` and `xai-grok-shell/src/remote_control` — the
   computer side, which mirrors each running crok process's sessions.
 
-## Syncing with upstream
-
-An `upstream` remote tracks the original source this fork is derived from.
-Merge `upstream/main` into `charlie/dev`, then:
-
-- Keep removed vendor-account features out: `/login`, `/logout`, `/privacy`, the
-  vendor entries in the first-run chooser and welcome screen, vendor voice, and
-  the desktop's account, billing, and subscription screens.
-- Rebrand new user-visible strings from `grok` to `crok`. Only string
-  literals, help text, and docs change; identifiers and crate names stay.
-  Code that upstream moves to another file loses its crok wording, so check
-  moved text too.
-- Keep the SpaceXAI name out of the text. Name xAI where a reader needs to
-  know who receives data, and leave the vendor unnamed elsewhere. `LICENSE`
-  keeps its copyright line.
-- Rebuild with `make build-test-tui` and `make build-test-desktop`.
-
 ## Development
 
 `make check` runs the checks that need no build, and `make test-shell` runs the whole `xai-grok-shell`
@@ -164,18 +146,18 @@ suite with the larger stack and the home of its own that it needs.
 
 ### Testing
 
-The fork's capabilities are covered at three layers, all offline (no model, no network, no signed-in
+Crok's capabilities are covered at three layers, all offline (no model, no network, no signed-in
 `~/.crok`): **unit** tests of single functions, **component** tests of one crate or module wired to its real
 collaborators with fake HTTP servers and temp homes, and **end-to-end** tests across process and network
 boundaries (the real `crok` binary against a mock model, a real A2A client and server, the relay's flows across
 computers and phones, the web app in Chromium).
 
-- `make test` runs the quick suites: the fork's crates (`crok-remote`, `crok-upgrade`, `xai-grok-a2a`,
+- `make test` runs the quick suites: Crok's crates (`crok-remote`, `crok-upgrade`, `xai-grok-a2a`,
   `xai-grok-models`, `xai-grok-i18n`, `xai-grok-agento11y`), the relay's vitest projects (`unit`, `component`,
   `convex`, under `relay/tests/`), the telemetry bridge's tests, and `make check`, which runs the scripts' Python
   suites (`evals/`, `observability/`, `release/`, `bin/`, `.github/scripts/`, `desktop/macOS/scripts/`).
 - `make test-e2e` builds the whole binary and runs `crates/codegen/xai-grok-pager-bin/tests/` (CLI, headless and
-  ACP over stdio), the TUI in a pseudo-terminal, the fork's modules inside the large upstream crates, and the
+  ACP over stdio), the TUI in a pseudo-terminal, Crok's modules inside the larger crates, and the
   relay's Playwright suite (`relay/tests/e2e/`, against `next dev`).
 
 - `make test-tui-pc` runs the TUI's Linux and PowerShell suites: the upgrader's Linux and Windows assets and
@@ -203,8 +185,7 @@ typecheck, unit, component and end-to-end tests and packages it.
 The ruleset is kept in
 [`.github/rulesets/protect-main.json`](.github/rulesets/protect-main.json).
 Apply it as a repository admin, to a new repository or after changing the file
-(name the repository: `gh api`'s `{owner}/{repo}` can resolve to the `upstream`
-remote):
+(name the repository: `{owner}/{repo}` is `CharryLee0426/crok-build`):
 
 ```sh
 gh api repos/CharryLee0426/crok-build/rulesets      # the ruleset's <id>
@@ -223,9 +204,8 @@ SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX15.4.sdk \
 ## License
 
 First-party code in this repository is licensed under the **Apache License,
-Version 2.0** — see [`LICENSE`](LICENSE). This fork's changes are offered under
-the same license. The Grok and Grok Build names belong to their owner; crok is
-not affiliated with or endorsed by the upstream project.
+Version 2.0** — see [`LICENSE`](LICENSE). The Grok and Grok Build names belong
+to their owner.
 
 Third-party and vendored code remains under its original licenses. See:
 

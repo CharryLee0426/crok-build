@@ -1,6 +1,6 @@
 # Getting Started
 
-Crok Build is a terminal-based AI coding assistant, built from a personal fork of Grok Build. It runs as a TUI (Terminal User Interface) that understands your codebase, executes shell commands, edits files, searches the web, and manages tasks.
+Crok Build is a terminal-based AI coding assistant. It runs as a TUI (Terminal User Interface) that understands your codebase, executes shell commands, edits files, searches the web, and manages tasks.
 
 You can use it interactively as a full-screen TUI, run it headlessly for scripting and CI/CD, or integrate it into editors via the Agent Client Protocol (ACP).
 
@@ -20,7 +20,7 @@ Put `~/.local/bin` on your `PATH`, then verify the installation:
 crok --version
 ```
 
-`crok upgrade` installs the latest release of this fork from GitHub into what is installed: a standalone `crok` at its own path, or Crok Desktop inside its own bundle when it is the app's bundled copy (the app's **Check for Updates…** does the same). A release must meet the installed code's signature requirement, which is what macOS keeps Accessibility, Screen Recording and its other permissions for, so an update keeps them; one that would not is refused unless you add `--allow-new-signature`. A source build inside a checkout is not replaced; pull and run `make deploy` again there. grok's own `crok update` stays off, because it would install the official grok. On macOS, Crok Desktop bundles its own copy of `crok` and can link it into `/usr/local/bin`.
+`crok upgrade` installs the latest Crok release from GitHub into what is installed: a standalone `crok` at its own path, or Crok Desktop inside its own bundle when it is the app's bundled copy (the app's **Check for Updates…** does the same). A release must meet the installed code's signature requirement, which is what macOS keeps Accessibility, Screen Recording and its other permissions for, so an update keeps them; one that would not is refused unless you add `--allow-new-signature`. A source build inside a checkout is not replaced; pull and run `make deploy` again there. The legacy `crok update` command stays off; updates come from `crok upgrade`. On macOS, Crok Desktop bundles its own copy of `crok` and can link it into `/usr/local/bin`.
 
 Crok installs beside an official `grok` and keeps its state in `~/.crok`. To start with an existing grok's settings and sessions, run `make import-grok-config` once from the checkout.
 

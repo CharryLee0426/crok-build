@@ -1,4 +1,4 @@
-Crok Desktop 2.2.1 是本 fork 的原生 macOS 应用。它内置了 crok，也就是智能体运行时和 `crok` 终端界面，无需另外安装任何东西。它紧随 2.2.0 之后：那个版本聚焦于轨迹性能、可靠性与细节打磨。2.2.1 在后端和各端加入了 Google A2A 智能体团队协作与原生 A2UI v1.0 交互界面渲染，在 Crok Desktop 中新增概览侧边栏与模型提供商图标，在 Android 上内置了 GitHub Releases 更新检查与安装，并在终端界面带来了 Crok 版本显示、完整指南以及 `/btw` 图片闪烁修复。
+Crok Desktop 2.2.1 是 Crok 的原生 macOS 应用。它内置了 crok，也就是智能体运行时和 `crok` 终端界面，无需另外安装任何东西。它紧随 2.2.0 之后：那个版本聚焦于轨迹性能、可靠性与细节打磨。2.2.1 在后端和各端加入了 Google A2A 智能体团队协作与原生 A2UI v1.0 交互界面渲染，在 Crok Desktop 中新增概览侧边栏与模型提供商图标，在 Android 上内置了 GitHub Releases 更新检查与安装，并在终端界面带来了 Crok 版本显示、完整指南以及 `/btw` 图片闪烁修复。
 
 这个版本和 2.2.0 一样，在拉取请求合并后随即由 GitHub Actions 构建并发布。
 

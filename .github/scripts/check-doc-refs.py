@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
-"""Checks that what the fork's documents and code comments point at is still there.
+"""Checks that what Crok's documents and code comments point at is still there.
 
 A document that names a file, a make target or a relay function is right until the code moves; this
 fails the moment it does, so the prose cannot drift from the tree unnoticed. `make check` and the CI
 job "Checks" run it (.github/scripts/checks.sh). No build, no network.
 
-In the fork's own Markdown (not upstream's crates, release notes, changelogs or fixtures):
+In Crok's own Markdown (not the crates, release notes, changelogs or fixtures):
   - a relative link target exists;
   - a path in backticks or in a code block exists, when it starts with a real top-level entry of the
     repository or of the document's folder (so `convex/schema.ts` in relay/ is checked, `x.ai/...` is not);
   - `make <target>` is a target of the root Makefile;
   - `module:function` names an exported function of relay/convex/<module>.ts, when that module exists.
-In every tracked text file (code, comments, resources, the fork's documents; not records such as
-release notes and changelogs, and not upstream's documents):
-  - a path to one of the fork's documents (`mobile/DESIGN.md`) names a file that exists;
+In every tracked text file (code, comments, resources, Crok's documents; not records such as
+release notes and changelogs, and not the crates' documents):
+  - a path to one of Crok's documents (`mobile/DESIGN.md`) names a file that exists;
   - a citation of one of them by section (`README.md, "Building from source"`, `DESIGN.md §3`) points
     at a heading numbered N for "§N", and at a heading or a bold lead-in ("**Layout.**") for a title.
 
@@ -29,11 +29,11 @@ import sys
 ROOT = pathlib.Path(subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=pathlib.Path(__file__).resolve().parent,
                                    check=True, capture_output=True, text=True).stdout.strip())
 
-# The fork's documents. Everything else that is Markdown is upstream's, a record, or a fixture.
-# relay/content/docs/<lang>/ holds the online docs: the terminal's user guide (upstream's, under crates/)
+# Crok's documents. Everything else that is Markdown is a record or a fixture.
+# relay/content/docs/<lang>/ holds the online docs: the terminal's user guide (under crates/)
 # and its translations. Their links are the guide's, relative to its folder in the crate, and their
 # paths are examples in a reader's project (`bin/verify.sh`); the relay's docs tests check that every
-# link resolves on the site. relay/content/docs/TRANSLATING.md is the fork's and is checked here.
+# link resolves on the site. relay/content/docs/TRANSLATING.md is Crok's and is checked here.
 OWN = re.compile(
     r"^(?:[^/]+\.md"  # the root's
     r"|relay/(?!scripts/markdown-showcase\.md|content/docs/[^/]+/).+\.md"
@@ -45,7 +45,7 @@ OWN = re.compile(
     r"|\.github/.+\.md"
     r"|crates/codegen/(?:xai-grok-agento11y|crok-remote|crok-upgrade)/[^/]+\.md)$"
 )
-# Where citations are looked for: everything but records, upstream's documents and this script.
+# Where citations are looked for: everything but records, the crates' documents and this script.
 CITING = (".", ":(exclude)release/notes", ":(exclude,glob)**/CHANGELOG.md", ":(exclude,glob)crates/**/*.md",
           ":(exclude,glob)relay/content/docs/*/*.md",
           ":(exclude)third_party", ":(exclude).github/scripts/check-doc-refs.py")
@@ -204,7 +204,7 @@ def check_citations(problems: list[str]) -> None:
         # A path that starts at a top-level folder names a file that is there.
         for m in re.finditer(r"(?<![\w/.@-])((?:[\w.-]+/)+[\w.-]+\.md)\b", line):
             path = m.group(1)
-            if OWN.match(path) and not (ROOT / path).is_file():  # upstream's code names documents it never shipped
+            if OWN.match(path) and not (ROOT / path).is_file():  # shared code names documents it never shipped
                 missing.append((source, number, path))
         for m in re.finditer(r"(?<![\w/.@-])((?:[\w.-]+/)*[\w.-]+\.md)\b(?=(.{0,160}))", line):
             cited, rest = m.group(1), m.group(2)

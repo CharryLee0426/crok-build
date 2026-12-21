@@ -1,6 +1,6 @@
 > **简体中文 · 日本語 · Español · Français · Deutsch**: translations of these notes follow the English text, under **Translations**.
 
-Crok Desktop 2.0.4 is the native macOS app for this fork. It bundles crok, the agent runtime and the `crok` terminal UI, so there is nothing else to install. It follows 2.0.3, which kept every device's list of sessions current. 2.0.4 lets a prompt from the web, a phone or another computer carry photos and files, and shows them in the transcript on every device. Every session list can now be refreshed by hand, which has each online computer list its sessions again at once. Crok Desktop puts copy and thumbs up/down under every reply, the terminal asks one short question after a turn, and more reasoning models on OpenRouter now name their sessions.
+Crok Desktop 2.0.4 is the native macOS app for Crok. It bundles crok, the agent runtime and the `crok` terminal UI, so there is nothing else to install. It follows 2.0.3, which kept every device's list of sessions current. 2.0.4 lets a prompt from the web, a phone or another computer carry photos and files, and shows them in the transcript on every device. Every session list can now be refreshed by hand, which has each online computer list its sessions again at once. Crok Desktop puts copy and thumbs up/down under every reply, the terminal asks one short question after a turn, and more reasoning models on OpenRouter now name their sessions.
 
 This release is built and published by GitHub Actions, as soon as its pull request merged, as 2.0.3 was.
 

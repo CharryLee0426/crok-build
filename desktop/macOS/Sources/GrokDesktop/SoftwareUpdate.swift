@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Check for Updates: the bundled `crok upgrade --json` finds the latest GitHub release of the fork,
+/// Check for Updates: the bundled `crok upgrade --json` finds the latest GitHub release of Crok,
 /// downloads the disk image for this Mac, checks it against the release signature, and installs it
 /// into this app bundle once Crok Desktop has quit: the bundle stays, only its contents change, and
 /// a new version that would not keep the permissions macOS gave this one is refused. The TUI inside
@@ -108,7 +108,7 @@ struct SoftwareUpdateHelper {
         )
     }
 
-    /// `crok upgrade` is the fork's updater; grok's own must stay off, as everywhere the app runs crok.
+    /// `crok upgrade` is Crok's updater; the separate grok updater must stay off, as everywhere the app runs crok.
     private static let environment = ["CROK_DISABLE_AUTOUPDATER": "1"]
 }
 

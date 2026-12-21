@@ -1,15 +1,13 @@
 # Security Policy
 
-Crok is a personal fork of [xai-org/grok-build](https://github.com/xai-org/grok-build).
+Crok is a terminal-based AI coding assistant and agentic harness maintained at this
+repository.
 
-- **Vulnerabilities in upstream Grok Build code** (anything that also exists in
-  the official `grok`): report them to the upstream project through its
-  HackerOne program, https://hackerone.com/x.
-- **Vulnerabilities in this fork's own changes**: report them privately to the
-  fork's maintainer through
-  [GitHub private vulnerability reporting](https://github.com/CharryLee0426/crok-build/security).
+Report vulnerabilities privately to the maintainer through
+[GitHub private vulnerability reporting](https://github.com/CharryLee0426/crok-build/security).
+Do not open public GitHub issues for security reports.
 
-What is this fork's own:
+What this repository contains:
 
 - the crok rebrand and the OpenRouter, OpenAI Codex, Anthropic, DeepSeek, Meta
   Model API and GLM Coding Plan providers;
@@ -22,5 +20,3 @@ What is this fork's own:
 - the `browser`, `computer` and `phone` tools;
 - the trace viewers, the Agent Observability reporting (`observability/`) and
   the evals (`evals/`).
-
-Do not open public GitHub issues for security reports.

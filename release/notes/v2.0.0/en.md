@@ -1,6 +1,6 @@
 > **简体中文 · 日本語 · Español · Français · Deutsch**: translations of these notes follow the English text, under **Translations**.
 
-Crok Desktop 2.0.0 is the native macOS app for this fork. It bundles crok, the agent runtime and the `crok` terminal UI, so there is nothing else to install. This release gives remote control a production relay of its own, at https://crok.chenli.dev, and for the first time carries the iOS and Android apps. Replies on the web and on phones now render as full Markdown. Updates install into the app you already have, and closing the window keeps Crok Desktop running. Because of the new relay, every computer and phone signs in to remote control once more: **Remote control** below says how.
+Crok Desktop 2.0.0 is the native macOS app for Crok. It bundles crok, the agent runtime and the `crok` terminal UI, so there is nothing else to install. This release gives remote control a production relay of its own, at https://crok.chenli.dev, and for the first time carries the iOS and Android apps. Replies on the web and on phones now render as full Markdown. Updates install into the app you already have, and closing the window keeps Crok Desktop running. Because of the new relay, every computer and phone signs in to remote control once more: **Remote control** below says how.
 
 This is also the first release built and published by GitHub Actions, as soon as its pull request merged.
 

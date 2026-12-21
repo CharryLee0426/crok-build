@@ -1,4 +1,4 @@
-Crok Desktop 2.0.1 是本 fork 的原生 macOS 应用。它内置了 crok，也就是智能体运行时和 `crok` 终端界面，无需另外安装任何东西。它紧随 2.0.0 之后：那个版本让远程控制有了自己的正式中继，位于 https://crok.chenli.dev 的网页应用，并首次附带 iOS 和 Android 应用。2.0.1 承接的正是其后的工作。两个手机应用都以电脑、项目和话题重新设计；另一台电脑上的会话会在 Crok Desktop 中显示其分支和 token 数据，其 Git Graph 也会读取那台电脑的仓库；远程会话可以在创建时选择模型和思考级别；Agent Observability 还会为 Codex、GLM 和 DeepSeek 的调用计价。
+Crok Desktop 2.0.1 是 Crok 的原生 macOS 应用。它内置了 crok，也就是智能体运行时和 `crok` 终端界面，无需另外安装任何东西。它紧随 2.0.0 之后：那个版本让远程控制有了自己的正式中继，位于 https://crok.chenli.dev 的网页应用，并首次附带 iOS 和 Android 应用。2.0.1 承接的正是其后的工作。两个手机应用都以电脑、项目和话题重新设计；另一台电脑上的会话会在 Crok Desktop 中显示其分支和 token 数据，其 Git Graph 也会读取那台电脑的仓库；远程会话可以在创建时选择模型和思考级别；Agent Observability 还会为 Codex、GLM 和 DeepSeek 的调用计价。
 
 这个版本和 2.0.0 一样，在拉取请求合并后随即由 GitHub Actions 构建并发布。
 

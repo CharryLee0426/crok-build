@@ -1,4 +1,4 @@
-//! A whole release as `release/publish.sh` lays it out on disk, for every platform the fork ships: the standalone
+//! A whole release as `release/publish.sh` lays it out on disk, for every platform Crok ships: the standalone
 //! archives (tarballs for Linux and macOS, zips for Windows, `crok`/`crok.exe` at their root), the Crok Desktop for
 //! Windows installer, `SHA256SUMS.txt` and its signature. `crok upgrade --verify-dir` checks the folder the way an
 //! installing crok would; then the same folder is served as the GitHub release, and a standalone crok in a temporary

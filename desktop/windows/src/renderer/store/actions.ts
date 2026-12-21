@@ -25,7 +25,7 @@ import { alwaysApproveCommand, toggleAutoPermission } from "./composer";
 import { adoptRecordedAnswer, inspectSubagent, loadMissingAnswers } from "./subagents";
 import {
   addProject, appendMessage, bridge, cancel, currentRun, ensureConversation, errorText, featureSession, newTask, noteContext, openPanel,
-  openProjectPath, openSheet, queueMode, selectedProject, selectedTask, send, sessionFor, setBanner, setDraft, setPreferences,
+  openProjectPath, openSheet, projectOf, queueMode, selectedProject, selectedTask, send, sessionFor, setBanner, setDraft, setPreferences,
   setSessionOption, setState, setTranscript, showSidePanel, storeGet, storeSet, taskByID, updateRun, withHelper, deleteTask,
   renameTask, selectTask, discardConnection, prepareSessionOptions, flushSaves, stopOperation, ensureTranscript, connectionInfo,
 } from "./store";
@@ -71,7 +71,7 @@ export function handleDesktopCommand(name: string, args: string): boolean {
     case "rename": renameCommand(args); break;
     case "history": openSheet({ kind: "history" }); break;
     case "transcript": void exportTranscript("markdown", true); break;
-    case "trace": void sessionState(); break;
+    case "trace": void openTrace(); break;
     case "export": void exportTranscript(args || "markdown"); break;
     case "copy": void copyCommand(args); break;
     case "find": openSheet({ kind: "find", query: args }); break;
@@ -404,14 +404,17 @@ async function requestRecap(): Promise<void> {
   } catch (error) { setBanner(`Could not recap: ${errorText(error)}`, "error"); }
 }
 
-async function sessionState(): Promise<void> {
-  const project = selectedProject();
-  if (!project) { setBanner(t("open_project_first", "Open a project first.")); return; }
-  try {
-    const { client, session } = await featureSession();
-    const result = unwrapExtension(await client.request("_x.ai/session/state", { sessionId: session, cwd: project.path }));
-    openSheet({ kind: "text", title: "Trace", text: "```json\n" + JSON.stringify(result.summary ?? result, null, 2) + "\n```", markdown: true });
-  } catch (error) { setBanner(errorText(error), "error"); }
+/** `/trace`: open the selected task's trace explorer (macOS SessionFeatures.openTrace). */
+export async function openTrace(): Promise<void> {
+  const task = selectedTask();
+  const project = task ? projectOf(task) : null;
+  if (!task || !task.sessionID || !project) { setBanner("No active session to trace"); return; }
+  let directory: string | null;
+  try { directory = await bridge().trace.locate(project.path, task.sessionID); }
+  catch (error) { setBanner(errorText(error), "error"); return; }
+  if (get().state.selectedConversationID !== task.id) return;
+  if (!directory) { setBanner("This session has not been recorded yet"); return; }
+  openSheet({ kind: "trace" });
 }
 
 // ---- Usage ----

@@ -192,7 +192,7 @@ struct RemoteCLIRunner {
     /// Runs `crok` with the arguments to the end.
     var run: @MainActor (_ arguments: [String]) async throws -> GrokCLI.Output
 
-    /// `crok` is the fork's updater; grok's own stays off, as everywhere the app runs crok.
+    /// `crok` is Crok's updater; the separate grok updater stays off, as everywhere the app runs crok.
     static let environment = ["CROK_DISABLE_AUTOUPDATER": "1"]
 
     /// `environment` is added to the app's own (tests give crok a `CROK_HOME` of their own).

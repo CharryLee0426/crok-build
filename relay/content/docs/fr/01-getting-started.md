@@ -1,6 +1,6 @@
 # Premiers pas
 
-Crok Build est un assistant de codage IA en terminal, issu d'un fork personnel de Grok Build. Il s'exécute sous forme de TUI (Terminal User Interface, interface utilisateur en terminal) qui comprend votre base de code, exécute des commandes shell, modifie des fichiers, effectue des recherches sur le web et gère des tâches.
+Crok Build est un assistant de codage IA en terminal. Il s'exécute sous forme de TUI (Terminal User Interface, interface utilisateur en terminal) qui comprend votre base de code, exécute des commandes shell, modifie des fichiers, effectue des recherches sur le web et gère des tâches.
 
 Vous pouvez l'utiliser de manière interactive en TUI plein écran, l'exécuter en mode headless pour le scripting et le CI/CD, ou l'intégrer à vos éditeurs via l'Agent Client Protocol (ACP).
 
@@ -20,7 +20,7 @@ Ajoutez `~/.local/bin` à votre `PATH`, puis vérifiez l'installation :
 crok --version
 ```
 
-`crok upgrade` installe la dernière release de ce fork depuis GitHub à l'emplacement de ce qui est installé : un `crok` autonome à son propre chemin, ou Crok Desktop dans son propre bundle lorsqu'il s'agit de la copie intégrée à l'app (**Rechercher des mises à jour…** dans l'app fait la même chose). Une release doit satisfaire l'exigence de signature du code installé, c'est ce à quoi macOS rattache l'Accessibilité, l'Enregistrement de l'écran et ses autres autorisations ; une mise à jour conserve donc ces autorisations, et celle qui ne les conserverait pas est refusée, sauf si vous ajoutez `--allow-new-signature`. Un build depuis les sources dans un checkout n'est pas remplacé ; faites un pull et relancez `make deploy` à cet endroit. La commande `crok update` de grok reste désactivée, car elle installerait le grok officiel. Sur macOS, Crok Desktop embarque sa propre copie de `crok` et peut la lier dans `/usr/local/bin`.
+`crok upgrade` installe la dernière version de Crok depuis GitHub à l'emplacement de ce qui est installé : un `crok` autonome à son propre chemin, ou Crok Desktop dans son propre bundle lorsqu'il s'agit de la copie intégrée à l'app (**Rechercher des mises à jour…** dans l'app fait la même chose). Une release doit satisfaire l'exigence de signature du code installé, c'est ce à quoi macOS rattache l'Accessibilité, l'Enregistrement de l'écran et ses autres autorisations ; une mise à jour conserve donc ces autorisations, et celle qui ne les conserverait pas est refusée, sauf si vous ajoutez `--allow-new-signature`. Un build depuis les sources dans un checkout n'est pas remplacé ; faites un pull et relancez `make deploy` à cet endroit. L'ancienne commande `crok update` reste désactivée ; les mises à jour passent par `crok upgrade`. Sur macOS, Crok Desktop embarque sa propre copie de `crok` et peut la lier dans `/usr/local/bin`.
 
 Crok s'installe à côté d'un `grok` officiel et conserve son état dans `~/.crok`. Pour démarrer avec les réglages et les sessions d'un grok existant, exécutez une fois `make import-grok-config` depuis le checkout.
 
