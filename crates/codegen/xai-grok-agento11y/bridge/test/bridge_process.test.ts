@@ -487,7 +487,8 @@ test("a stack that is down: the bridge logs the failed exports and exits within 
   assert.match(exit.stderr, /INFO stopped/);
 });
 
-test("SIGTERM makes the bridge flush what it recorded and exit 0", async () => {
+// Windows has no SIGTERM: ending a process there gives it no chance to flush.
+test("SIGTERM makes the bridge flush what it recorded and exit 0", { skip: process.platform === "win32" }, async () => {
   const stack = await FakeStack.start();
   try {
     const bridge = BridgeProcess.start(stackEnv(stack));

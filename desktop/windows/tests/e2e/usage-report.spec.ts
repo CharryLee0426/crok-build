@@ -12,7 +12,7 @@ import os from "node:os";
 import path from "node:path";
 import { gunzipSync } from "node:zlib";
 import { removeTree } from "../remove-tree";
-import { launch, openProject, sendPrompt, waitForIdle } from "./app";
+import { launch, sendPrompt, waitForIdle } from "./app";
 
 const CROK = process.env.CROK_E2E_CROK;
 
@@ -46,14 +46,17 @@ function json(response: http.ServerResponse, body: unknown): void {
 
 const USAGE = { prompt_tokens: 1200, completion_tokens: 34, total_tokens: 1234 };
 
-/** An OpenAI-compatible model that answers every request with the same words and usage. */
-const startModel = () => serve((request, response) => {
+/** An OpenAI-compatible model that answers the conversation's turns "Answer 1.", "Answer 2.", … with the same
+ * usage each, and the calls beside them (the task's title) with other words. */
+const startModel = () => { let turns = 0; return serve((request, response) => {
   if (request.path.endsWith("/models")) { json(response, { object: "list", data: [{ id: "smoke-model", object: "model" }] }); return; }
   const chunk = (choices: unknown[], usage?: unknown) =>
     `data: ${JSON.stringify({ id: "chatcmpl-e2e", object: "chat.completion.chunk", created: 1, model: "smoke-model", choices, usage })}\n\n`;
+  const isTurn = (request.body.tools ?? []).some((tool: any) => tool.function?.name !== "session_title");
+  const content = isTurn ? `Answer ${++turns}.` : "Mock title";
   response.writeHead(200, { "content-type": "text/event-stream" });
-  response.end(chunk([{ index: 0, delta: { role: "assistant", content: "Counted." }, finish_reason: "stop" }]) + chunk([], USAGE) + "data: [DONE]\n\n");
-});
+  response.end(chunk([{ index: 0, delta: { role: "assistant", content }, finish_reason: "stop" }]) + chunk([], USAGE) + "data: [DONE]\n\n");
+}); };
 
 const startStack = () => serve((request, response) =>
   json(response, { results: (request.body.generations ?? []).map((g: any) => ({ generationId: g.id, accepted: true })) }));
@@ -84,13 +87,19 @@ test("model usage is reported to Grafana, and quitting the app loses none of it"
       },
     });
     try {
-      await openProject(crok.page);
-      await sendPrompt(crok.page, "count this");
-      await expect(crok.page.getByText("Counted.").first()).toBeVisible({ timeout: 30_000 });
+      // Not openProject: it waits for the welcome greeting to go, which a real crok's empty task keeps.
+      await crok.page.getByTestId("open-first-project").click();
+      await crok.page.getByTestId("project-group").first().waitFor();
+      // Enter does nothing until crok has opened the session: press it again until the prompt is sent.
+      await expect(async () => {
+        await sendPrompt(crok.page, "count this");
+        await expect(crok.page.getByTestId("welcome")).toHaveCount(0, { timeout: 2_000 });
+      }).toPass({ timeout: 45_000 });
+      await expect(crok.page.getByText("Answer 1.").first()).toBeVisible({ timeout: 30_000 });
       await waitForIdle(crok.page);
       await expect.poll(log, { message: "crok found Node and started the bridge", timeout: 30_000 }).toContain("INFO started: pid ");
       await sendPrompt(crok.page, "and this");
-      await expect(crok.page.getByText("Counted.")).toHaveCount(2, { timeout: 30_000 });
+      await expect(crok.page.getByText("Answer 2.").first()).toBeVisible({ timeout: 30_000 });
       await waitForIdle(crok.page);
     } finally {
       await crok.close();
