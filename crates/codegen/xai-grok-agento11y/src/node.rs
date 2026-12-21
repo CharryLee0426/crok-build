@@ -1,11 +1,12 @@
 //! Finding a JavaScript runtime for the bridge, and fetching one for a machine that has none.
 //!
 //! Crok Desktop starts from Finder with launchd's short PATH (plus Homebrew's), so a Node
-//! installed by nvm is not on it: the usual install places are searched too. A machine with no
+//! installed by nvm is not on it: the usual install places are searched too, on Windows its own
+//! ([`windows_install_places`]). A machine with no
 //! Node 20 or newer (or Bun) gets the official Node build pinned below, downloaded once into
 //! `~/.crok/agento11y/` and checked against its SHA-256, so every install can report.
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io::{self, Read, Seek, Write};
 use std::path::{Component, Path, PathBuf};
@@ -19,8 +20,11 @@ const MIN_NODE_MAJOR: u32 = 20;
 /// The Node a machine without one gets: an active LTS release.
 const NODE_VERSION: &str = "v24.21.0";
 const NODE_DIST: &str = "https://nodejs.org/dist";
-/// SHA-256 of each `node-<version>-<platform>.tar.gz`, from the release's SHASUMS256.txt.
-const NODE_SHA256: [(&str, &str); 4] = [
+/// The file name of Node.js on this system.
+const NODE_EXE: &str = if cfg!(windows) { "node.exe" } else { "node" };
+/// SHA-256 of each `node-<version>-<platform>.tar.gz` (`.zip` for Windows, the only archive both it
+/// and crok unpack), from the release's SHASUMS256.txt.
+const NODE_SHA256: [(&str, &str); 6] = [
     (
         "darwin-arm64",
         "bed7eea5325e1108f32ce5228ddd6a5f0f08a499ee42aa7442aea583702f6057",
@@ -36,6 +40,14 @@ const NODE_SHA256: [(&str, &str); 4] = [
     (
         "linux-x64",
         "6e1db87ef58b8819e5d5402eff1536491b18edd8eb7bee5ef7897876e88dc5ff",
+    ),
+    (
+        "win-arm64",
+        "8779b1bde1d39f8d420e3b57aa657b39891af434d3de44a919044cec06785921",
+    ),
+    (
+        "win-x64",
+        "158f7685b44de51f6c0df1d153526cbcd3e1bc739a8dfc607721cef75de9e541",
     ),
 ];
 
@@ -68,8 +80,8 @@ pub(crate) fn ensure_runtime(
 }
 
 /// The runtime on this machine to start the bridge with: `explicit` when set, else the first of
-/// `node` on `path`, the newest nvm Node, the Homebrew and Volta ones, then Bun. A Node older than
-/// [`MIN_NODE_MAJOR`] is passed over.
+/// `node` on `path`, the newest nvm Node, the Homebrew and Volta ones (on Windows,
+/// [`windows_install_places`]), then Bun. A Node older than [`MIN_NODE_MAJOR`] is passed over.
 pub fn find_runtime(
     explicit: Option<&str>,
     path: Option<&OsStr>,
@@ -81,10 +93,15 @@ pub fn find_runtime(
     }
     if let Some(found) = path.and_then(|path| {
         std::env::split_paths(path)
-            .map(|dir| dir.join("node"))
+            .map(|dir| dir.join(NODE_EXE))
             .find(|candidate| is_usable(candidate))
     }) {
         return Some(found);
+    }
+    if cfg!(windows) {
+        return windows_install_places(|name| std::env::var_os(name), home)
+            .into_iter()
+            .find(|candidate| is_usable(candidate));
     }
     if let Some(found) = home
         .and_then(newest_nvm_node)
@@ -104,6 +121,28 @@ pub fn find_runtime(
     fallbacks.into_iter().find(|candidate| is_usable(candidate))
 }
 
+/// Where Node is on Windows when it is not on `PATH` (installed since Crok Desktop started, say):
+/// the installer's folder, the newest nvm-windows Node, Volta's and Scoop's, then Bun.
+fn windows_install_places(
+    var: impl Fn(&str) -> Option<OsString>,
+    home: Option<&Path>,
+) -> Vec<PathBuf> {
+    let folder = |name: &str| var(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let mut places = Vec::new();
+    places.extend(folder("ProgramFiles").map(|dir| dir.join("nodejs").join("node.exe")));
+    let nvm = folder("NVM_HOME").or_else(|| folder("APPDATA").map(|dir| dir.join("nvm")));
+    places.extend(nvm.and_then(|dir| newest_node_in(&dir, Path::new("node.exe"))));
+    places.extend(folder("LOCALAPPDATA").map(|dir| dir.join("Volta").join("bin").join("node.exe")));
+    if let Some(home) = home {
+        for app in ["nodejs", "nodejs-lts"] {
+            let current = home.join("scoop").join("apps").join(app).join("current");
+            places.push(current.join("node.exe"));
+        }
+        places.push(home.join(".bun").join("bin").join("bun.exe"));
+    }
+    places
+}
+
 /// Runs, and is Bun or a Node new enough for the bridge.
 fn is_usable(runtime: &Path) -> bool {
     if !is_executable(runtime) {
@@ -118,13 +157,14 @@ fn is_usable(runtime: &Path) -> bool {
 
 /// The major version `node --version` prints.
 fn node_major(node: &Path) -> Option<u32> {
-    let output = Command::new(node)
-        .arg("--version")
+    let mut cmd = Command::new(node);
+    cmd.arg("--version")
         .env_remove("NODE_OPTIONS")
         .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
+        .stderr(Stdio::null());
+    // No console window flashes up on Windows.
+    xai_tty_utils::detach_std_command(&mut cmd);
+    let output = cmd.output().ok()?;
     if !output.status.success() {
         return None;
     }
@@ -149,20 +189,47 @@ impl NodeBuild {
             ("macos", "x86_64") => "darwin-x64",
             ("linux", "aarch64") => "linux-arm64",
             ("linux", "x86_64") => "linux-x64",
+            ("windows", "aarch64") => "win-arm64",
+            ("windows", "x86_64") => "win-x64",
             _ => return None,
         };
+        Self::pinned_for(platform, dist)
+    }
+
+    /// The pinned build for nodejs.org's `platform`.
+    fn pinned_for(platform: &str, dist: &str) -> Option<Self> {
         let (_, sha256) = NODE_SHA256.iter().find(|(p, _)| *p == platform)?;
         let name = format!("node-{NODE_VERSION}-{platform}");
+        let archive = if platform.starts_with("win-") {
+            "zip"
+        } else {
+            "tar.gz"
+        };
         Some(Self {
-            url: format!("{dist}/{NODE_VERSION}/{name}.tar.gz"),
+            url: format!("{dist}/{NODE_VERSION}/{name}.{archive}"),
             name,
             sha256: (*sha256).to_owned(),
         })
     }
 
-    /// `dir/<name>/bin/node`, whether or not it is there yet.
+    fn is_zip(&self) -> bool {
+        self.url.ends_with(".zip")
+    }
+
+    /// Node's place in the archive and under the folder it is unpacked to: `<name>/bin/node`, or
+    /// `<name>/node.exe` in a Windows build.
+    fn member(&self) -> PathBuf {
+        let folder = PathBuf::from(&self.name);
+        if self.is_zip() {
+            folder.join("node.exe")
+        } else {
+            folder.join("bin").join("node")
+        }
+    }
+
+    /// The build's `node` under `dir`, whether or not it is there yet.
     fn node_in(&self, dir: &Path) -> PathBuf {
-        dir.join(&self.name).join("bin").join("node")
+        dir.join(self.member())
     }
 
     /// The build's `node` under `dir`, downloaded and unpacked first unless an earlier run did.
@@ -226,31 +293,18 @@ impl NodeBuild {
         Ok(format!("{:x}", hashing.hasher.finalize()))
     }
 
-    /// Unpacks `<name>/bin/node` from the archive into `dir/<name>`, replacing a partial one.
-    fn unpack(&self, archive: impl Read, dir: &Path) -> io::Result<()> {
+    /// Unpacks [`NodeBuild::member`] from the archive into `dir/<name>`, replacing a partial one.
+    fn unpack(&self, archive: File, dir: &Path) -> io::Result<()> {
         let staging = tempfile::Builder::new().prefix(".node-").tempdir_in(dir)?;
-        let wanted = Path::new(&self.name).join("bin").join("node");
+        let wanted = self.member();
         let unpacked = staging.path().join(&self.name);
-        let out = unpacked.join("bin").join("node");
-        let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(archive));
-        let mut found = false;
-        for entry in tar.entries()? {
-            let mut entry = entry?;
-            let path: PathBuf = entry
-                .path()?
-                .components()
-                .filter(|c| !matches!(c, Component::CurDir))
-                .collect();
-            if path != wanted || !entry.header().entry_type().is_file() {
-                continue;
-            }
-            std::fs::create_dir_all(out.parent().unwrap_or(&unpacked))?;
-            let mut file = File::create(&out)?;
-            io::copy(&mut entry, &mut file)?;
-            file.flush()?;
-            found = true;
-            break;
-        }
+        let out = staging.path().join(&wanted);
+        std::fs::create_dir_all(out.parent().unwrap_or(&unpacked))?;
+        let found = if self.is_zip() {
+            unzip_member(archive, &wanted, &out)?
+        } else {
+            untar_member(archive, &wanted, &out)?
+        };
         if !found {
             return Err(io::Error::other(format!(
                 "the archive has no {}",
@@ -268,6 +322,43 @@ impl NodeBuild {
         }
         std::fs::rename(&unpacked, &target)
     }
+}
+
+/// Copies the file `wanted` of a `.tar.gz` to `out`; `false` when it has none.
+fn untar_member(archive: impl Read, wanted: &Path, out: &Path) -> io::Result<bool> {
+    let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(archive));
+    for entry in tar.entries()? {
+        let mut entry = entry?;
+        let path: PathBuf = entry
+            .path()?
+            .components()
+            .filter(|c| !matches!(c, Component::CurDir))
+            .collect();
+        if path == wanted && entry.header().entry_type().is_file() {
+            write_member(&mut entry, out)?;
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Copies the file `wanted` of a `.zip` to `out`; `false` when it has none.
+fn unzip_member(archive: impl Read + Seek, wanted: &Path, out: &Path) -> io::Result<bool> {
+    let mut zip = zip::ZipArchive::new(archive)?;
+    for index in 0..zip.len() {
+        let mut entry = zip.by_index(index)?;
+        if entry.is_file() && entry.enclosed_name().as_deref() == Some(wanted) {
+            write_member(&mut entry, out)?;
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn write_member(entry: &mut impl Read, out: &Path) -> io::Result<()> {
+    let mut file = File::create(out)?;
+    io::copy(entry, &mut file)?;
+    file.flush()
 }
 
 /// Removes the Node builds other crok versions downloaded into `dir` and none has started from for
@@ -328,14 +419,18 @@ impl Write for Hashing<'_> {
 
 /// `~/.nvm/versions/node/v<major>.<minor>.<patch>/bin/node` with the highest version.
 fn newest_nvm_node(home: &Path) -> Option<PathBuf> {
-    let versions = home.join(".nvm/versions/node");
+    newest_node_in(&home.join(".nvm/versions/node"), Path::new("bin/node"))
+}
+
+/// `versions/v<major>.<minor>.<patch>/<node>` with the highest version.
+fn newest_node_in(versions: &Path, node: &Path) -> Option<PathBuf> {
     std::fs::read_dir(versions)
         .ok()?
         .filter_map(Result::ok)
         .filter_map(|entry| {
             let name = entry.file_name().into_string().ok()?;
             let version = parse_version(&name)?;
-            let node = entry.path().join("bin/node");
+            let node = entry.path().join(node);
             is_executable(&node).then_some((version, node))
         })
         .max_by_key(|(version, _)| *version)
@@ -361,8 +456,193 @@ fn is_executable(path: &Path) -> bool {
     path.is_file()
 }
 
+/// What holds on every system, Windows included: these run there too.
+#[cfg(test)]
+mod any_system_tests {
+    use super::*;
+
+    /// Serves `body` to each of `requests` GETs on a local port; returns the base URL.
+    pub(super) fn serve(body: Vec<u8>, requests: usize) -> String {
+        use std::io::{BufRead, BufReader};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in listener.incoming().take(requests) {
+                let mut stream = stream.unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut line = String::new();
+                while reader.read_line(&mut line).unwrap() > 2 {
+                    line.clear();
+                }
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                stream.write_all(head.as_bytes()).unwrap();
+                stream.write_all(&body).unwrap();
+            }
+        });
+        url
+    }
+
+    /// A `node-<version>-win-<arch>.zip` like nodejs.org's: `node.exe` at the top of the folder.
+    fn windows_archive(name: &str, files: &[&str]) -> Vec<u8> {
+        let mut zip = zip::ZipWriter::new(io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        zip.add_directory(format!("{name}/"), options).unwrap();
+        for file in files {
+            zip.start_file(format!("{name}/{file}"), options).unwrap();
+            zip.write_all(file.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn windows_has_pinned_builds_as_zip_archives_with_node_exe() {
+        for platform in ["win-x64", "win-arm64"] {
+            let build = NodeBuild::pinned_for(platform, "https://mirror.example/dist").unwrap();
+            let name = format!("node-{NODE_VERSION}-{platform}");
+            assert_eq!(
+                build.url,
+                format!("https://mirror.example/dist/{NODE_VERSION}/{name}.zip")
+            );
+            assert_eq!(
+                build.node_in(Path::new("x")),
+                Path::new("x").join(&name).join("node.exe")
+            );
+        }
+        assert!(NodeBuild::pinned_for("win-x86", NODE_DIST).is_none());
+        assert!(
+            NodeBuild::pinned(NODE_DIST).is_some(),
+            "this machine can get a Node"
+        );
+    }
+
+    #[test]
+    fn a_windows_build_is_downloaded_checked_and_unpacked_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = "node-v99.0.0-win-test".to_owned();
+        let archive = windows_archive(
+            &name,
+            &["README.md", "node_modules/npm/bin/node.exe", "node.exe"],
+        );
+        let sha256 = format!("{:x}", Sha256::digest(&archive));
+        let url = format!("{}/{name}.zip", serve(archive, 2));
+
+        let tampered = NodeBuild {
+            name: name.clone(),
+            url: url.clone(),
+            sha256: "0".repeat(64),
+        };
+        let err = tampered.fetch_into(dir.path()).unwrap_err();
+        assert!(err.contains("not the pinned"), "{err}");
+
+        let build = NodeBuild { name, url, sha256 };
+        let node = build.fetch_into(dir.path()).unwrap();
+        assert_eq!(
+            node,
+            dir.path().join("node-v99.0.0-win-test").join("node.exe")
+        );
+        assert_eq!(
+            std::fs::read_to_string(&node).unwrap(),
+            "node.exe",
+            "the one at the top, not a deeper file of that name"
+        );
+        // The server answered its two requests; a third would fail, and none is made.
+        assert_eq!(build.fetch_into(dir.path()).unwrap(), node);
+    }
+
+    #[test]
+    fn a_windows_archive_without_node_exe_is_an_error_and_leaves_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = "node-v99.0.0-win-test".to_owned();
+        let archive = windows_archive(&name, &["README.md"]);
+        let sha256 = format!("{:x}", Sha256::digest(&archive));
+        let url = format!("{}/{name}.zip", serve(archive, 1));
+        let err = NodeBuild { name, url, sha256 }
+            .fetch_into(dir.path())
+            .unwrap_err();
+        assert!(err.contains("the archive has no"), "{err}");
+        let left: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .filter(|n| n != ".node-download.lock")
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
+    }
+
+    #[test]
+    fn the_windows_install_places_are_searched_in_order() {
+        let root = tempfile::tempdir().unwrap();
+        let at = |name: &str| root.path().join(name);
+        let nvm = at("roaming").join("nvm");
+        for version in ["v18.1.0", "v24.2.0", "v22.9.0"] {
+            let node = nvm.join(version).join("node.exe");
+            std::fs::create_dir_all(node.parent().unwrap()).unwrap();
+            std::fs::write(&node, "").unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&node, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+        }
+        let var = |name: &str| match name {
+            "ProgramFiles" => Some(at("programs").into_os_string()),
+            "APPDATA" => Some(at("roaming").into_os_string()),
+            "LOCALAPPDATA" => Some(at("local").into_os_string()),
+            _ => None,
+        };
+        let home = at("home");
+        let scoop = home.join("scoop").join("apps");
+        let expected = [
+            at("programs").join("nodejs").join("node.exe"),
+            nvm.join("v24.2.0").join("node.exe"),
+            at("local").join("Volta").join("bin").join("node.exe"),
+            scoop.join("nodejs").join("current").join("node.exe"),
+            scoop.join("nodejs-lts").join("current").join("node.exe"),
+            home.join(".bun").join("bin").join("bun.exe"),
+        ];
+        assert_eq!(windows_install_places(var, Some(&home)), expected);
+
+        // NVM_HOME wins over the default folder; unset or empty variables name no place.
+        let nvm_home = |name: &str| match name {
+            "NVM_HOME" => Some(at("elsewhere").into_os_string()),
+            "ProgramFiles" => Some(OsString::new()),
+            other => var(other).filter(|_| other == "APPDATA"),
+        };
+        assert!(windows_install_places(nvm_home, None).is_empty());
+    }
+
+    /// The report of a machine that has Node: `node.exe` on `PATH` was looked for as `node`, so no
+    /// Windows install ever started the bridge.
+    #[cfg(windows)]
+    #[test]
+    fn node_exe_on_path_is_found() {
+        let path = std::env::var_os("PATH").unwrap();
+        let on_path = std::env::split_paths(&path).any(|dir| dir.join("node.exe").is_file());
+        if !on_path {
+            eprintln!("skipped: no node.exe on PATH");
+            return;
+        }
+        let found = find_runtime(None, Some(&path), None).expect("node.exe on PATH");
+        assert_eq!(found.file_name(), Some(OsStr::new("node.exe")));
+        assert!(node_major(&found).is_some_and(|major| major >= MIN_NODE_MAJOR));
+    }
+
+    /// Downloads the real pinned build. Run with `--ignored` when NODE_VERSION or a hash changes.
+    #[test]
+    #[ignore = "downloads about 50 MB from nodejs.org"]
+    fn the_pinned_build_downloads_and_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let build = NodeBuild::pinned(NODE_DIST).expect("a pinned build for this platform");
+        let node = build.fetch_into(dir.path()).unwrap();
+        assert_eq!(node_major(&node), Some(24));
+    }
+}
+
 #[cfg(all(test, unix))]
 mod tests {
+    use super::any_system_tests::serve;
     use super::*;
     use std::os::unix::fs::PermissionsExt;
 
@@ -449,30 +729,6 @@ mod tests {
             tar.finish().unwrap();
         }
         gz.finish().unwrap()
-    }
-
-    /// Serves `body` to each of `requests` GETs on a local port; returns the base URL.
-    fn serve(body: Vec<u8>, requests: usize) -> String {
-        use std::io::{BufRead, BufReader};
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
-        std::thread::spawn(move || {
-            for stream in listener.incoming().take(requests) {
-                let mut stream = stream.unwrap();
-                let mut reader = BufReader::new(stream.try_clone().unwrap());
-                let mut line = String::new();
-                while reader.read_line(&mut line).unwrap() > 2 {
-                    line.clear();
-                }
-                let head = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                    body.len()
-                );
-                stream.write_all(head.as_bytes()).unwrap();
-                stream.write_all(&body).unwrap();
-            }
-        });
-        url
     }
 
     #[test]
@@ -802,15 +1058,5 @@ mod tests {
             left.is_empty(),
             "no partial build or staging folder: {left:?}"
         );
-    }
-
-    /// Downloads the real pinned build. Run with `--ignored` when NODE_VERSION or a hash changes.
-    #[test]
-    #[ignore = "downloads about 50 MB from nodejs.org"]
-    fn the_pinned_build_downloads_and_runs() {
-        let dir = tempfile::tempdir().unwrap();
-        let build = NodeBuild::pinned(NODE_DIST).expect("a pinned build for this platform");
-        let node = build.fetch_into(dir.path()).unwrap();
-        assert_eq!(node_major(&node), Some(24));
     }
 }

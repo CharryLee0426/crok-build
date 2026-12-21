@@ -439,7 +439,7 @@ pub fn wait_until(
 pub fn node_on_path() -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     std::env::split_paths(&path)
-        .map(|dir| dir.join("node"))
+        .map(|dir| dir.join(if cfg!(windows) { "node.exe" } else { "node" }))
         .find(|node| {
             std::process::Command::new(node)
                 .arg("--version")
@@ -514,10 +514,13 @@ pub fn stack_settings(url: &str, extra: &[(&str, &str)]) -> String {
 
 /// Writes `home/agento11y.env` with mode 0600, as `setup.sh` does.
 pub fn write_settings(home: &Path, text: &str) {
-    use std::os::unix::fs::PermissionsExt;
     let path = home.join("agento11y.env");
     std::fs::write(&path, text).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
 }
 
 pub fn log(home: &Path) -> String {

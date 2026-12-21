@@ -1,7 +1,8 @@
 //! End-to-end checks of `crok agent stdio`, the Agent Client Protocol (JSON-RPC over stdin/stdout)
 //! that editors drive crok with: the handshake, a prompt streamed back as `session/update`
 //! notifications, permission requests answered by the client, cancelling a turn mid-stream,
-//! reloading a saved session in a new process, protocol errors, and a clean exit when stdin closes.
+//! reloading a saved session in a new process, protocol errors, a clean exit when stdin closes, and
+//! usage reports that survive Crok Desktop killing the agent.
 //! Runs on macOS, Linux and Windows (where the agent's shell is PowerShell).
 
 mod common;
@@ -498,5 +499,112 @@ fn protocol_errors_are_reported_and_survived() {
         "failed requests never reach the model"
     );
     acp.finish();
+    sandbox.assert_offline();
+}
+
+/// Ends the agent the way Crok Desktop does (`killTree` in `desktop/windows/src/main/harness-host.ts`):
+/// the whole process tree by force on Windows, the process itself elsewhere.
+fn kill_as_desktop_does(pid: u32) {
+    let pid = pid.to_string();
+    let (program, args) = if cfg!(windows) {
+        ("taskkill", vec!["/pid", &pid, "/T", "/F"])
+    } else {
+        ("kill", vec!["-TERM", &pid])
+    };
+    let killed = std::process::Command::new(program)
+        .args(args)
+        .output()
+        .unwrap_or_else(|e| panic!("{program}: {e}"));
+    assert!(killed.status.success(), "{program}: {killed:?}");
+}
+
+/// Crok Desktop's model calls reach Agent Observability with their token usage, tagged as the
+/// desktop's, and closing the conversation does not lose the ones still waiting to be sent.
+#[test]
+fn desktop_usage_is_reported_even_when_the_agent_is_killed() {
+    if !node_on_path() {
+        eprintln!("skipped: no Node 20+ on PATH, and this test must not download one");
+        return;
+    }
+    let stack = MockHttp::start(|request| {
+        let ids: Vec<Value> = request
+            .json()
+            .and_then(|body| body["generations"].as_array().cloned())
+            .unwrap_or_default()
+            .iter()
+            .map(|generation| json!({"generationId": generation["id"], "accepted": true}))
+            .collect();
+        HttpReply::json(json!({"results": ids}))
+    });
+    let model = MockModel::echo();
+    let mut sandbox = Sandbox::with_model(&model);
+    let config = model_config(&model.base_url(), "")
+        .replace("agent_observability = false", "agent_observability = true");
+    sandbox.write_config(&config);
+    sandbox.remove_env("CROK_AGENT_OBSERVABILITY");
+    std::fs::write(
+        sandbox.crok_home.join("agento11y.env"),
+        format!(
+            "AGENTO11Y_ENDPOINT={0}\nOTEL_EXPORTER_OTLP_ENDPOINT={0}\n",
+            stack.url()
+        ),
+    )
+    .expect("write agento11y.env");
+    let log = || {
+        std::fs::read_to_string(sandbox.crok_home.join("logs").join("agento11y.log"))
+            .unwrap_or_default()
+    };
+    let wait_for_log = |text: &str| {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while !log().contains(text) {
+            assert!(Instant::now() < deadline, "no {text:?} in:\n{}", log());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+
+    let mut acp = Acp::start(&sandbox);
+    acp.call(
+        "initialize",
+        json!({
+            "protocolVersion": 1,
+            "clientInfo": {"name": "grok-desktop", "title": "Crok Desktop", "version": "0.0.0"},
+            "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false},
+        }),
+    );
+    let session = acp.new_session(&sandbox.project);
+    assert_eq!(acp.prompt(&session, "first"), "end_turn");
+    wait_for_log("INFO started: pid ");
+    assert_eq!(acp.prompt(&session, "second"), "end_turn");
+    // The record leaves crok for the bridge's pipe right after the turn.
+    std::thread::sleep(Duration::from_millis(500));
+    kill_as_desktop_does(acp.agent.pid());
+    wait_for_log("INFO stopping (stdin closed)");
+    wait_for_log("INFO stopped");
+
+    let turns: Vec<Value> = stack
+        .requests_to("/api/v1/generations:export")
+        .iter()
+        .filter_map(HttpRequest::json)
+        .flat_map(|body| body["generations"].as_array().cloned().unwrap_or_default())
+        .filter(|generation| {
+            generation["conversation_id"] == session.as_str()
+                && generation["tags"]["call_kind"] == "turn"
+        })
+        .collect();
+    assert_eq!(turns.len(), 2, "one report per turn: {turns:#?}\n{}", log());
+    for turn in &turns {
+        assert_eq!(turn["tags"]["surface"], "desktop", "{turn}");
+        assert_eq!(turn["model"]["name"], MOCK_MODEL_ID, "{turn}");
+        assert_eq!(
+            turn["usage"]["input_tokens"],
+            MOCK_PROMPT_TOKENS.to_string(),
+            "{turn}"
+        );
+        assert_eq!(
+            turn["usage"]["output_tokens"],
+            MOCK_COMPLETION_TOKENS.to_string(),
+            "{turn}"
+        );
+    }
     sandbox.assert_offline();
 }

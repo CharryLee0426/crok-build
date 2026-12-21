@@ -13,6 +13,7 @@ import { createInterface } from "node:readline";
 import { Agento11yClient, configFromEnv, createSecretRedactionSanitizer, SDK_VERSION } from "@grafana/agento11y-core";
 import { trace } from "@opentelemetry/api";
 
+import { DETACH_VAR, handOver } from "./detach.js";
 import { type HarnessDeps, HarnessMetrics, recordHarness, ScoreExporter, settle } from "./harness.js";
 import { describe, sdkLogger, stderrLog } from "./log.js";
 import { flushOtel, shutdownOtel, startOtel } from "./otel.js";
@@ -24,6 +25,9 @@ const SHUTDOWN_DEADLINE_MS = 45_000;
 
 const env = process.env;
 const log = stderrLog(isOn(env.AGENTO11Y_DEBUG));
+if (isOn(env[DETACH_VAR])) {
+  await handOver(log);
+}
 const otel = startOtel({
   serviceVersion: env.AGENTO11Y_AGENT_VERSION,
   metricIntervalMs: positiveInt(env.CROK_AGENTO11Y_METRIC_INTERVAL_MS) ?? 15_000,

@@ -3,7 +3,6 @@
 //! set up; model calls work and no bridge is ever started.
 //!
 //! This binary installs the process-wide sink and sets `GROK_HOME`, so it holds a single test.
-#![cfg(unix)]
 
 mod support;
 

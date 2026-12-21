@@ -5,8 +5,8 @@
 //! for the first call, writes one JSON line per call to its stdin, and closes that stdin after an
 //! idle spell, which makes the bridge flush and exit; the next call starts a new one. A call for
 //! other settings (`agento11y.env` was edited) closes the bridge and starts one with the new
-//! settings. When crok exits, the pipe closes the same way. The bridge runs in its own session so
-//! it can finish that flush.
+//! settings. When crok exits, the pipe closes the same way. The bridge runs in its own session, and on
+//! Windows outside crok's process tree ([`DETACH_VAR`]), so it can finish that flush.
 
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
@@ -36,6 +36,10 @@ const RESTART_BACKOFF: Duration = Duration::from_secs(60);
 const LAUNCH_RETRY: Duration = Duration::from_secs(15 * 60);
 /// Idle time after which the bridge is told to flush and exit; the next call starts a new one.
 const DEFAULT_IDLE: Duration = Duration::from_secs(300);
+/// Tells the bridge to start itself again as a process of its own and exit (`bridge/src/detach.ts`).
+/// Windows ends a harness with `taskkill /T`, which follows parent process ids: a bridge started by
+/// crok directly would be killed with it, and everything it had not sent yet would be lost.
+const DETACH_VAR: &str = "CROK_AGENTO11Y_DETACH";
 /// How long a bridge script or a downloaded Node that this crok does not use is kept after its last
 /// use. Another crok version may still be running (a terminal left open across an update), and it
 /// starts its bridge from them again after every idle spell.
@@ -408,6 +412,9 @@ fn spawn(launch: &Launch, base: &Base) -> io::Result<Bridge> {
     // A user's NODE_OPTIONS (--require hooks, inspectors) has no business in the bridge.
     cmd.env_remove("NODE_OPTIONS");
     cmd.envs(&launch.env);
+    if cfg!(windows) {
+        cmd.env(DETACH_VAR, "1");
+    }
     let surface = xai_grok_sampler::observe::surface();
     let eval = EvalRun::from_env();
     cmd.env(
@@ -555,9 +562,27 @@ pub(crate) fn write_script(home: &Path) -> io::Result<PathBuf> {
 
 /// Records that a crok uses `path` now (its modification time), so other versions keep it.
 pub(crate) fn mark_used(path: &Path) {
-    if let Ok(file) = File::open(path) {
+    if let Ok(file) = open_attributes(path) {
         let _ = file.set_modified(std::time::SystemTime::now());
     }
+}
+
+/// Opens the file or folder at `path` to change its times.
+fn open_attributes(path: &Path) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_WRITE_ATTRIBUTES: u32 = 0x100;
+        // Without it Windows opens no folder.
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        options
+            .access_mode(FILE_WRITE_ATTRIBUTES)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS);
+    }
+    #[cfg(not(windows))]
+    options.read(true);
+    options.open(path)
 }
 
 /// Whether no crok has written or [`mark_used`] `path` for [`KEEP_OTHER_VERSIONS`]. One whose age
@@ -627,7 +652,7 @@ mod tests {
 
     /// Sets `path`'s modification time to `age` ago.
     fn age(path: &Path, age: Duration) {
-        let file = File::open(path).unwrap();
+        let file = open_attributes(path).unwrap();
         file.set_modified(std::time::SystemTime::now() - age)
             .unwrap();
     }

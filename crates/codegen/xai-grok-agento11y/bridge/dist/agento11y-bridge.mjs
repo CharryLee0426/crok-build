@@ -19523,8 +19523,8 @@ var consoleLogger = {
 // src/main.ts
 init_esm();
 
-// src/harness.ts
-init_esm();
+// src/detach.ts
+import { spawn } from "node:child_process";
 
 // src/log.ts
 function stderrLog(debugEnabled) {
@@ -19564,6 +19564,31 @@ function describe(value) {
     return String(value);
   }
 }
+
+// src/detach.ts
+var DETACH_VAR = "CROK_AGENTO11Y_DETACH";
+async function handOver(log2) {
+  const env2 = { ...process.env };
+  delete env2[DETACH_VAR];
+  const error = await new Promise((resolve2) => {
+    try {
+      const child = spawn(process.execPath, [...process.execArgv, ...process.argv.slice(1)], {
+        detached: true,
+        env: env2,
+        stdio: "inherit",
+        windowsHide: true
+      });
+      child.once("error", resolve2);
+      child.once("spawn", () => process.exit(0));
+    } catch (failure) {
+      resolve2(failure);
+    }
+  });
+  log2.warn(`could not detach from crok, so closing it may cut a report short: ${describe(error)}`);
+}
+
+// src/harness.ts
+init_esm();
 
 // src/otel.ts
 init_esm();
@@ -20246,6 +20271,9 @@ function recordGenerationHere(client2, line, spanAttributes) {
 var SHUTDOWN_DEADLINE_MS = 45e3;
 var env = process.env;
 var log = stderrLog(isOn(env.AGENTO11Y_DEBUG));
+if (isOn(env[DETACH_VAR])) {
+  await handOver(log);
+}
 var otel = startOtel({
   serviceVersion: env.AGENTO11Y_AGENT_VERSION,
   metricIntervalMs: positiveInt(env.CROK_AGENTO11Y_METRIC_INTERVAL_MS) ?? 15e3,
