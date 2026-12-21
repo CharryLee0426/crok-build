@@ -32,7 +32,9 @@ prompt "from a phone" the way the remote-control bridge does (see `remote_turn`)
 CROK_FIXTURE_REMOTE_STATUS reports the bridge's link, and `remote login|logout|status`
 stands in for `crok remote` (see `remote_cli`). Sessions of another computer (`relay:` ids) are
 served the way the remote-control viewer serves them: `_x.ai/remote/new_session` starts one, its
-load lists that computer's models, and its first prompt runs there (see `load_relay_session`). Side questions
+load lists that computer's models, and its first prompt runs there (see `load_relay_session`).
+`_x.ai/remote/sessions` returns the JSON in CROK_FIXTURE_REMOTE_COMPUTERS (else no computers), and
+CROK_FIXTURE_REMOTE_REFRESH_LOG records each `_x.ai/remote/refresh`. Side questions
 (`_x.ai/btw`), the command catalog, MCPs, skills, and goals are also simulated over ACP.
 `trace view <session> --format html -o <file>` writes a small self-contained trace page for `/trace`
 (CROK_FIXTURE_TRACE_FAIL fails it, CROK_FIXTURE_TRACE_BYTES pads a long page, CROK_FIXTURE_TRACE_DELAY
@@ -1282,6 +1284,22 @@ Final paragraph.
             self.remote_new_session(request_id, params)
         elif method == "_x.ai/remote/models":
             self.remote_models(request_id, params)
+        elif method == "_x.ai/remote/sessions":
+            payload = {"signedIn": True, "computers": []}
+            path = os.environ.get("CROK_FIXTURE_REMOTE_COMPUTERS")
+            if path:
+                try:
+                    with open(path, encoding="utf-8") as file:
+                        payload = json.load(file)
+                except (OSError, ValueError):
+                    pass
+            self.result(request_id, payload)
+        elif method == "_x.ai/remote/refresh":
+            log = os.environ.get("CROK_FIXTURE_REMOTE_REFRESH_LOG")
+            if log:
+                with open(log, "a", encoding="utf-8") as file:
+                    file.write("refresh\n")
+            self.result(request_id, {})
         elif method == "session/load" and str(params.get("sessionId", "")).startswith("relay:"):
             self.load_relay_session(request_id, params)
         elif method == "session/set_config_option" and str(params.get("sessionId", "")).startswith("relay:"):

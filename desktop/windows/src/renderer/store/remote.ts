@@ -56,7 +56,7 @@ const HOST_ID = "remote-host";
 /** Keeps the remote host running while `isWanted` (signed in to remote control) holds. */
 export function startRemoteHostLoop(isWanted: () => boolean): void {
   wanted = isWanted;
-  if (loop || storeGet().info?.testMode) return;
+  if (loop) return;
   setRemoteReceiver(receiveRemote);
   loop = setInterval(tendRemoteHost, 5000);
   tendRemoteHost();

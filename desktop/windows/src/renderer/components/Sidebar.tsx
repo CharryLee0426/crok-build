@@ -2,8 +2,11 @@
 // archive, sessions on other computers, and Settings — the macOS SidebarView.
 import { useMemo, useRef, useState } from "react";
 import type { DragEvent, MouseEvent as ReactMouseEvent } from "react";
-import { t } from "@shared/l10n";
-import { computerSessions, isWorking, needsInput, type RemoteComputer } from "@shared/remote";
+import { t, tCount } from "@shared/l10n";
+import { isWorking, needsInput, type RemoteComputer } from "@shared/remote";
+import {
+  FOLDER_LIMIT, limitList, REMOTE_FOLDER_LIMIT, remoteComputerKey, remoteProjectKey, remoteSessionListKey, toggleFold,
+} from "@shared/sidebar";
 import {
   abbreviatePath, compactAge, pinnedTasks, projectName, projectTasks, reorder, searchTasks, REMOTE_PROJECT_ID, type Conversation, type Project,
 } from "@shared/state";
@@ -19,7 +22,17 @@ import {
 } from "./icons";
 import { ContextMenu, Spinner, type MenuEntry } from "./ui";
 
-const VISIBLE_TASKS = 5;
+interface Folds {
+  /** Local project ids and remote session-list keys whose lists show every row. */
+  lists: ReadonlySet<string>;
+  /** Other-computer fold keys that are folded. */
+  computers: ReadonlySet<string>;
+  /** Remote project fold keys that are folded. */
+  projects: ReadonlySet<string>;
+  toggleList: (key: string) => void;
+  toggleComputer: (key: string) => void;
+  toggleProject: (key: string) => void;
+}
 
 export function Sidebar({ width }: { width: number }) {
   const state = useStore((s) => s.state);
@@ -27,11 +40,20 @@ export function Sidebar({ width }: { width: number }) {
   const harness = useStore((s) => s.harness);
   const [showArchived, setShowArchived] = useState(false);
   const [menu, setMenu] = useState<{ at: { x: number; y: number }; entries: MenuEntry[] } | null>(null);
+  const [expandedLists, setExpandedLists] = useState<Set<string>>(() => new Set());
+  const [collapsedComputers, setCollapsedComputers] = useState<Set<string>>(() => new Set());
+  const [collapsedProjects, setCollapsedProjects] = useState<Set<string>>(() => new Set());
   const computers = useRemote((r) => r.computers);
   const pinned = useMemo(() => pinnedTasks(state), [state]);
   const results = useMemo(() => searchTasks(state, search), [state, search]);
   const archived = useMemo(() => state.conversations.filter((c) => c.isArchived).sort((a, b) => b.updatedAt - a.updatedAt), [state.conversations]);
   const openMenu = (event: ReactMouseEvent, entries: MenuEntry[]) => { event.preventDefault(); setMenu({ at: { x: event.clientX, y: event.clientY }, entries }); };
+  const folds: Folds = {
+    lists: expandedLists, computers: collapsedComputers, projects: collapsedProjects,
+    toggleList: (key) => setExpandedLists((keys) => toggleFold(keys, key)),
+    toggleComputer: (key) => setCollapsedComputers((keys) => toggleFold(keys, key)),
+    toggleProject: (key) => setCollapsedProjects((keys) => toggleFold(keys, key)),
+  };
 
   return (
     <aside className="relative flex h-full shrink-0 flex-col border-r border-line bg-sidebar" style={{ width }} data-testid="sidebar">
@@ -76,9 +98,9 @@ export function Sidebar({ width }: { width: number }) {
                 <button className="btn mt-1 w-full justify-start" onClick={() => void addProject()} data-testid="open-first-project">
                   <FolderIcon size={15} /> {t("open_first_project", "Open your first project")}
                 </button>
-              ) : state.projects.map((project) => <ProjectGroup key={project.id} project={project} openMenu={openMenu} />)}
+              ) : state.projects.map((project) => <ProjectGroup key={project.id} project={project} openMenu={openMenu} folds={folds} />)}
             </Section>
-            {computers.length ? <OtherComputers computers={computers} /> : null}
+            {computers.length ? <OtherComputers computers={computers} folds={folds} /> : null}
           </>
         )}
       </nav>
@@ -142,14 +164,14 @@ function Section({ title, action, children }: { title: string; action?: React.Re
 
 type OpenMenu = (event: ReactMouseEvent, entries: MenuEntry[]) => void;
 
-function ProjectGroup({ project, openMenu }: { project: Project; openMenu: OpenMenu }) {
+function ProjectGroup({ project, openMenu, folds }: { project: Project; openMenu: OpenMenu; folds: Folds }) {
   const state = useStore((s) => s.state);
   const selected = useStore((s) => s.state.selectedProjectID === project.id && !s.state.selectedConversationID);
   const home = useStore((s) => s.info?.homeDir ?? "");
   const collapsed = state.collapsedProjectIDs.includes(project.id);
   const tasks = useMemo(() => projectTasks(state, project.id), [state, project.id]);
-  const [expanded, setExpanded] = useState(false);
-  const shown = expanded ? tasks : tasks.slice(0, VISIBLE_TASKS);
+  const expanded = folds.lists.has(project.id);
+  const { shown, hidden } = limitList(tasks, FOLDER_LIMIT, expanded);
   const name = projectName(project.path);
   const entries: MenuEntry[] = [
     { id: "new", label: t("new_task", "New Task"), onSelect: () => { selectProject(project.id); newTask(); } },
@@ -169,7 +191,7 @@ function ProjectGroup({ project, openMenu }: { project: Project; openMenu: OpenM
         onContextMenu={(e) => openMenu(e, entries)}
         title={abbreviatePath(project.path, home)}
       >
-        <button className="text-muted" onClick={(e) => { e.stopPropagation(); toggleProjectExpanded(project.id); }} aria-label={collapsed ? t("expand", "Expand") : t("collapse", "Collapse")}>
+        <button className="text-muted" onClick={(e) => { e.stopPropagation(); toggleProjectExpanded(project.id); }} aria-label={collapsed ? t("expand", "Expand") : t("collapse", "Collapse")} aria-expanded={!collapsed} data-testid="project-toggle">
           {collapsed ? <ChevronRightIcon size={13} /> : <ChevronDownIcon size={13} />}
         </button>
         <FolderIcon size={15} className="shrink-0 text-muted" />
@@ -182,9 +204,9 @@ function ProjectGroup({ project, openMenu }: { project: Project; openMenu: OpenM
         <div className="ml-3 border-l border-line pl-1">
           {tasks.length === 0 ? <div className="px-2 py-1 text-xs text-muted">{t("no_tasks_yet", "No tasks yet")}</div> : null}
           <TaskList listKey={project.id} tasks={shown} allIDs={tasks.map((c) => c.id)} openMenu={openMenu} />
-          {tasks.length > VISIBLE_TASKS ? (
-            <button className="px-2 py-0.5 text-xs text-muted hover:text-ink" onClick={() => setExpanded((v) => !v)}>
-              {expanded ? t("show_less", "Show less") : t("show_n_more", "Show %d more").replace("%d", String(tasks.length - VISIBLE_TASKS))}
+          {tasks.length > FOLDER_LIMIT ? (
+            <button type="button" className="px-2 py-0.5 text-xs text-muted hover:text-ink" onClick={() => folds.toggleList(project.id)} data-testid="project-show-more">
+              {expanded ? t("show_less", "Show less") : tCount("show_n_more", "Show %d more", hidden)}
             </button>
           ) : null}
         </div>
@@ -194,7 +216,7 @@ function ProjectGroup({ project, openMenu }: { project: Project; openMenu: OpenM
 }
 
 /** A list of tasks that can be dragged into another order. */
-function TaskList({ listKey, tasks, allIDs, openMenu, showProject }: { listKey: string; tasks: Conversation[]; allIDs?: string[]; openMenu: OpenMenu; showProject?: boolean }) {
+function TaskList({ listKey, tasks, allIDs, openMenu, showProject }: { listKey: string; tasks: readonly Conversation[]; allIDs?: string[]; openMenu: OpenMenu; showProject?: boolean }) {
   const [dragging, setDragging] = useState<string | null>(null);
   const ids = allIDs ?? tasks.map((c) => c.id);
   const onDrop = (event: DragEvent, target: string) => {
@@ -299,7 +321,7 @@ function ArchivedList({ tasks, onBack, openMenu }: { tasks: Conversation[]; onBa
   );
 }
 
-function OtherComputers({ computers }: { computers: RemoteComputer[] }) {
+function OtherComputers({ computers, folds }: { computers: RemoteComputer[]; folds: Folds }) {
   const refreshing = useRemote((r) => r.refreshing);
   const selectedProjectID = useStore((s) => s.state.selectedProjectID);
   const selectedSession = useStore((s) => s.state.conversations.find((c) => c.id === s.state.selectedConversationID)?.sessionID);
@@ -308,48 +330,99 @@ function OtherComputers({ computers }: { computers: RemoteComputer[] }) {
     <Section
       title={t("remote_other_computers", "Other computers")}
       action={
-        <button className="icon-btn !h-6 !w-6" title={refreshing ? t("remote_refreshing", "Listing every computer's sessions again…") : t("remote_refresh_help", "Refresh: list every computer's sessions again")} onClick={() => void refreshRemoteSessions()}>
+        <button className="icon-btn !h-6 !w-6" title={refreshing ? t("remote_refreshing", "Listing every computer's sessions again…") : t("remote_refresh_help", "Refresh: list every computer's sessions again")} onClick={() => void refreshRemoteSessions()} data-testid="remote-refresh">
           {refreshing ? <Spinner size={12} /> : <RefreshIcon size={13} />}
         </button>
       }
     >
-      {computers.map((computer) => (
-        <div key={computer.deviceID} className="mb-1" data-testid="remote-computer">
-          <div className="flex items-center gap-1.5 px-1.5 py-1 text-[13px]">
-            <ComputerIcon size={15} className="text-muted" />
-            <span className="min-w-0 flex-1 truncate font-medium">{computer.name}</span>
-            <span className={`text-[11px] ${computer.online ? "text-good" : "text-muted"}`}>{computer.online ? t("remote_computer_online", "online") : t("remote_computer_offline", "offline")}</span>
+      {computers.map((computer) => {
+        const computerKey = remoteComputerKey(computer.deviceID);
+        const collapsed = folds.computers.has(computerKey);
+        return (
+          <div key={computer.deviceID} className="mb-1" data-testid="remote-computer" data-computer={computer.name}>
+            <button
+              type="button"
+              className="row-hover flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-[13px]"
+              onClick={() => folds.toggleComputer(computerKey)}
+              aria-expanded={!collapsed}
+              data-testid="remote-computer-toggle"
+            >
+              <span className="flex w-3 shrink-0 justify-center text-muted">
+                {collapsed ? <ChevronRightIcon size={13} /> : <ChevronDownIcon size={13} />}
+              </span>
+              <ComputerIcon size={15} className="shrink-0 text-muted" />
+              <span className="min-w-0 flex-1 truncate font-medium">{computer.name}</span>
+              <span className={`text-[11px] ${computer.online ? "text-good" : "text-muted"}`}>{computer.online ? t("remote_computer_online", "online") : t("remote_computer_offline", "offline")}</span>
+            </button>
+            {!collapsed ? (
+              <>
+                {computer.projects.map((project) => {
+                  const projectKey = remoteProjectKey(computer.deviceID, project.key);
+                  const projectCollapsed = folds.projects.has(projectKey);
+                  const listKey = remoteSessionListKey(computer.deviceID, project.key);
+                  const expanded = folds.lists.has(listKey);
+                  const { shown, hidden } = limitList(project.sessions, REMOTE_FOLDER_LIMIT, expanded);
+                  const label = project.name || projectName(project.path);
+                  return (
+                    <div key={project.key} className="ml-3 border-l border-line pl-1" data-testid="remote-project" data-project={label}>
+                      <div
+                        className={`group flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[12px] text-muted ${selectedProjectID === REMOTE_PROJECT_ID && newTask?.deviceID === computer.deviceID && newTask.path === project.path ? "bg-hover" : "row-hover"}`}
+                        title={project.path}
+                      >
+                        <button
+                          type="button"
+                          className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                          onClick={() => folds.toggleProject(projectKey)}
+                          aria-expanded={!projectCollapsed}
+                          data-testid="remote-project-toggle"
+                        >
+                          <span className="flex w-3 shrink-0 justify-center">
+                            {projectCollapsed ? <ChevronRightIcon size={11} /> : <ChevronDownIcon size={11} />}
+                          </span>
+                          <FolderIcon size={13} className="shrink-0" />
+                          <span className="min-w-0 flex-1 truncate">{label}</span>
+                        </button>
+                        <button className="icon-btn !h-5 !w-5 opacity-0 group-hover:opacity-100" title={t("remote_new_task_help", "New task in {folder} on {computer}", { folder: project.name, computer: computer.name })} onClick={() => newRemoteTask(computer, project)} data-testid="remote-new-task">
+                          <PlusIcon size={12} />
+                        </button>
+                      </div>
+                      {!projectCollapsed ? (
+                        <>
+                          {shown.map((entry) => (
+                            <div
+                              key={entry.sessionID}
+                              role="button"
+                              className={`flex items-center gap-2 rounded-md px-2 py-1 text-[13px] ${selectedSession === entry.sessionID ? "bg-hover" : "row-hover"}`}
+                              title={t("remote_open_session_help", "Open this session of {computer}", { computer: computer.name })}
+                              onClick={() => openRemoteSession(entry, computer)}
+                              data-testid="remote-session"
+                            >
+                              <span className="flex w-3 justify-center">{isWorking(entry) ? <Spinner size={11} /> : needsInput(entry) ? <span className="h-2 w-2 rounded-full bg-bad" /> : null}</span>
+                              <span className="min-w-0 flex-1 truncate">{entry.title}</span>
+                              <span className="text-[11px] text-muted">{entry.lastActivityAt ? compactAge(entry.lastActivityAt) : ""}</span>
+                            </div>
+                          ))}
+                          {project.sessions.length > REMOTE_FOLDER_LIMIT ? (
+                            <button
+                              type="button"
+                              className="block w-full px-2 py-0.5 text-left text-xs text-muted hover:text-ink"
+                              onClick={() => folds.toggleList(listKey)}
+                              data-testid="remote-show-more"
+                            >
+                              {expanded ? t("show_less", "Show less") : tCount("show_n_more", "Show %d more", hidden)}
+                            </button>
+                          ) : null}
+                        </>
+                      ) : null}
+                    </div>
+                  );
+                })}
+                {computer.projects.length === 0 ? <div className="ml-6 text-xs text-muted">{t("remote_no_sessions", "No sessions")}</div> : null}
+              </>
+            ) : null}
           </div>
-          {computer.projects.map((project) => (
-            <div key={project.key} className="ml-3 border-l border-line pl-1">
-              <div
-                className={`group flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-[12px] text-muted ${selectedProjectID === REMOTE_PROJECT_ID && newTask?.deviceID === computer.deviceID && newTask.path === project.path ? "bg-hover" : "row-hover"}`}
-                title={project.path}
-              >
-                <FolderIcon size={13} />
-                <span className="min-w-0 flex-1 truncate">{project.name || projectName(project.path)}</span>
-                <button className="icon-btn !h-5 !w-5 opacity-0 group-hover:opacity-100" title={t("remote_new_task_help", "New task in {folder} on {computer}", { folder: project.name, computer: computer.name })} onClick={() => newRemoteTask(computer, project)}>
-                  <PlusIcon size={12} />
-                </button>
-              </div>
-              {project.sessions.map((entry) => (
-                <div
-                  key={entry.sessionID}
-                  role="button"
-                  className={`flex items-center gap-2 rounded-md px-2 py-1 text-[13px] ${selectedSession === entry.sessionID ? "bg-hover" : "row-hover"}`}
-                  title={t("remote_open_session_help", "Open this session of {computer}", { computer: computer.name })}
-                  onClick={() => openRemoteSession(entry, computer)}
-                >
-                  <span className="flex w-3 justify-center">{isWorking(entry) ? <Spinner size={11} /> : needsInput(entry) ? <span className="h-2 w-2 rounded-full bg-bad" /> : null}</span>
-                  <span className="min-w-0 flex-1 truncate">{entry.title}</span>
-                  <span className="text-[11px] text-muted">{entry.lastActivityAt ? compactAge(entry.lastActivityAt) : ""}</span>
-                </div>
-              ))}
-            </div>
-          ))}
-          {computerSessions(computer).length === 0 && computer.projects.length === 0 ? <div className="ml-6 text-xs text-muted">{t("remote_no_sessions", "No sessions")}</div> : null}
-        </div>
-      ))}
+        );
+      })}
     </Section>
   );
 }

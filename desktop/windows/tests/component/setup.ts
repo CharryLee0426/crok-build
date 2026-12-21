@@ -6,6 +6,7 @@ import { afterEach, beforeEach, vi } from "vitest";
 import { DEFAULT_PREFERENCES, type AppInfo, type DesktopBridge } from "@shared/ipc";
 import { emptyState, type Conversation, type Project } from "@shared/state";
 import { emptyRun, useStore } from "@renderer/store/store";
+import { useRemote } from "@renderer/store/remote";
 
 const noop = () => undefined;
 const off = () => noop;
@@ -95,6 +96,7 @@ const initial = useStore.getState();
 beforeEach(() => {
   window.crok = fakeBridge();
   useStore.setState({ ...initial, state: emptyState(), runs: {}, transcripts: {}, prefs: { ...DEFAULT_PREFERENCES } }, true);
+  useRemote.setState({ computers: [], link: null, hostReady: false, refreshing: false, workingElsewhere: [], newTask: null });
 });
 
 afterEach(() => {
