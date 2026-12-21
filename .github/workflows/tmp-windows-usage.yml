@@ -35,7 +35,7 @@ jobs:
       - if: matrix.variant == 'no-detach'
         run: sed -i 's/if cfg!(windows) {/if false {/' crates/codegen/xai-grok-agento11y/src/bridge.rs && git diff --stat
       - if: matrix.variant == 'before'
-        run: sed -i 's/if cfg!(windows) { "node.exe" }/if false { "node.exe" }/; s/("windows", "x86_64") => "win-x64",//' crates/codegen/xai-grok-agento11y/src/node.rs && git diff
+        run: sed -i 's/if cfg!(windows) {/if false {/; s/("windows", "x86_64") => "win-x64",//' crates/codegen/xai-grok-agento11y/src/node.rs && git diff
       - name: agento11y crate
         if: matrix.variant == 'fixed'
         run: cargo test --locked -p xai-grok-agento11y --no-fail-fast
