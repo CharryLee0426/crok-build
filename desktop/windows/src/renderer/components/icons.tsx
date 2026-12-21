@@ -1,4 +1,5 @@
 // Copied from relay/components/icons.tsx (the web app's icon set); desktop-only icons are at the end.
+import { useId } from "react";
 import type { ReactNode, SVGProps } from "react";
 
 type IconProps = SVGProps<SVGSVGElement> & { size?: number };
@@ -149,6 +150,36 @@ export const CheckIcon = (p: IconProps) => (
     <path d="m5 12.5 4.5 4.5L19 7.5" />
   </Icon>
 );
+/** A tool call that completed: a filled circle with a knocked-out check (SF Symbol `checkmark.circle.fill`). */
+export const CheckCircleFillIcon = ({ size = 14, ...rest }: IconProps) => {
+  const id = `check-circle-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false" {...rest}>
+      <defs>
+        <mask id={id} maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
+          <rect width="24" height="24" fill="#fff" />
+          <path d="m7.2 12.3 3.1 3.1 6.4-6.6" fill="none" stroke="#000" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" />
+        </mask>
+      </defs>
+      <circle cx="12" cy="12" r="9.5" mask={`url(#${id})`} />
+    </svg>
+  );
+};
+/** A tool call that failed: a filled circle with a knocked-out cross (SF Symbol `xmark.circle.fill`). */
+export const XCircleFillIcon = ({ size = 14, ...rest }: IconProps) => {
+  const id = `x-circle-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false" {...rest}>
+      <defs>
+        <mask id={id} maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
+          <rect width="24" height="24" fill="#fff" />
+          <path d="m8.7 8.7 6.6 6.6M15.3 8.7l-6.6 6.6" fill="none" stroke="#000" strokeWidth="2.3" strokeLinecap="round" />
+        </mask>
+      </defs>
+      <circle cx="12" cy="12" r="9.5" mask={`url(#${id})`} />
+    </svg>
+  );
+};
 export const DoubleCheckIcon = (p: IconProps) => (
   <Icon {...p}>
     <path d="m2.5 12.5 4.5 4.5 9.5-9.5" />
