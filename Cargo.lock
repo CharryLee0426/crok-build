@@ -13876,6 +13876,7 @@ dependencies = [
  "xai-grok-sampler",
  "xai-grok-sampling-types",
  "xai-tty-utils",
+ "zip 3.0.0",
 ]
 
 [[package]]

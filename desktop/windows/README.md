@@ -68,6 +68,9 @@ The tests run offline. The end-to-end tests run the macOS UI tests' fixture harn
 | `npm run test:e2e` | `tests/e2e/`: the built app in Electron, driven by Playwright (conversation, permissions and questions, queue, slash commands, sheets, side panel, terminal, shortcuts, restarts, subagents' answers and spend) |
 | `npm run typecheck`, `npm run typecheck:tests` | TypeScript, for the app and the tests |
 
+`usage-report.spec.ts` is the one that needs a real crok, and is skipped unless `CROK_E2E_CROK` names it
+(`target/debug/xai-grok-pager`, `.exe` on Windows): it checks that model usage reaches Grafana.
+
 Build before `test:e2e`. On Linux the end-to-end tests need a display (`xvfb-run -a npm run test:e2e`)
 and node-pty built from source (`npx node-gyp rebuild` in `node_modules/node-pty`); Windows uses its
 prebuilt binary. `make test-desktop-windows`, from the repository root, runs all of the above.

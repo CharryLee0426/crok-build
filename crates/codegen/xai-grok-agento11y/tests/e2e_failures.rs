@@ -3,7 +3,6 @@
 //! and the bridge log says what happened.
 //!
 //! This binary installs the process-wide sink and sets `GROK_HOME`, so it holds a single test.
-#![cfg(unix)]
 
 mod support;
 
@@ -47,6 +46,13 @@ fn bridge_pid(log: &str) -> u32 {
 
 /// Whether `pid` has exited (gone, or a zombie crok has not reaped yet).
 fn has_exited(pid: u32) -> bool {
+    if cfg!(windows) {
+        let out = std::process::Command::new("tasklist")
+            .args(["/NH", "/FI", &format!("PID eq {pid}")])
+            .output()
+            .unwrap();
+        return !String::from_utf8_lossy(&out.stdout).contains(&pid.to_string());
+    }
     let out = std::process::Command::new("ps")
         .args(["-o", "stat=", "-p", &pid.to_string()])
         .output()
@@ -112,11 +118,16 @@ fn a_missing_node_a_crashed_bridge_and_a_stack_that_is_down_leave_the_agent_work
         || support::log(home),
     );
     let pid = bridge_pid(&log_since(home, offset));
-    let killed = std::process::Command::new("kill")
-        .args(["-9", &pid.to_string()])
-        .status()
-        .unwrap();
-    assert!(killed.success());
+    let mut kill = if cfg!(windows) {
+        let mut kill = std::process::Command::new("taskkill");
+        kill.args(["/F", "/PID"]);
+        kill
+    } else {
+        let mut kill = std::process::Command::new("kill");
+        kill.arg("-9");
+        kill
+    };
+    assert!(kill.arg(pid.to_string()).status().unwrap().success());
     support::wait_until(
         "the bridge to die",
         WAIT,

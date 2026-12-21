@@ -60,6 +60,20 @@ pub const MOCK_MODEL_ID: &str = "smoke-model";
 /// The catalog key `config.toml` gives the mock model.
 pub const MOCK_MODEL_KEY: &str = "mock";
 
+/// Whether crok will find a Node 20 or newer on `PATH`, so that it downloads none.
+pub fn node_on_path() -> bool {
+    Command::new("node")
+        .arg("--version")
+        .output()
+        .ok()
+        .and_then(|out| String::from_utf8(out.stdout).ok())
+        .and_then(|version| {
+            let major = version.trim().strip_prefix('v')?.split('.').next()?;
+            major.parse::<u32>().ok()
+        })
+        .is_some_and(|major| major >= 20)
+}
+
 // ── temp dirs ─────────────────────────────────────────────────────────────────
 
 /// A directory removed on drop (kept when `CROK_E2E_KEEP` is set, for debugging).
@@ -1344,6 +1358,10 @@ impl Running {
             lines,
             stderr,
         }
+    }
+
+    pub fn pid(&self) -> u32 {
+        self.child.id()
     }
 
     pub fn write_line(&mut self, line: &str) {

@@ -4,7 +4,6 @@
 //! work the same either way, and nothing made while switched off reaches the stack.
 //!
 //! This binary installs the process-wide sink and sets `GROK_HOME`, so it holds a single test.
-#![cfg(unix)]
 
 mod support;
 
