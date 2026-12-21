@@ -13,6 +13,9 @@ entry with `params` is a recorded record, sent with its own method and metadata)
 `fixture:wait` waits for Stop and `fixture:error` returns a protocol error.
 `fixture:cost` bills the turn as one model response (`response_completed` with the session's totals),
 and `_x.ai/session/usage` then answers with the session's tokens and cost, as the harness's ledger does.
+`fixture:live-cost` bills a first model response ($0.10) while the turn is still running, holds the
+turn open until CROK_FIXTURE_GATE_FILE exists (CROK_FIXTURE_GATE_FILE unset: no hold), then bills a
+second response ($0.20) and finishes: the cost moves mid-turn as a real turn's does.
 With `fixture:subagent-bill` the child of `fixture:subagents` spends too: the session's usage counts what
 it has spent so far while it works, and its final bill once it completes (a stopped one leaves the bill
 incomplete, with only a floor for the cost). The child's final answer is Markdown; `_x.ai/subagent/get`
@@ -603,22 +606,47 @@ Final paragraph.
     # One `fixture:cost` turn: $0.01234 (10^10 ticks to the dollar) for 1,200 prompt tokens, 800 of them cached.
     TURN_BILL = {"inputTokens": 1_200, "cachedReadTokens": 800, "outputTokens": 300, "reasoningTokens": 20,
                  "modelCalls": 1, "apiDurationMs": 1_500, "costUsdTicks": 123_400_000}
+    # `fixture:live-cost`: a first response mid-turn ($0.10), then a second when the turn completes ($0.20).
+    LIVE_FIRST_BILL = {"inputTokens": 1_000, "cachedReadTokens": 0, "outputTokens": 200, "reasoningTokens": 0,
+                       "modelCalls": 1, "apiDurationMs": 500, "costUsdTicks": 1_000_000_000}
+    LIVE_SECOND_BILL = {"inputTokens": 1_500, "cachedReadTokens": 0, "outputTokens": 300, "reasoningTokens": 0,
+                        "modelCalls": 1, "apiDurationMs": 700, "costUsdTicks": 2_000_000_000}
 
-    def bill_turn(self, session_id):
-        """`fixture:cost`: counts the turn as one model response, reported as the harness reports it."""
+    def bill_response(self, session_id, bill):
+        """Counts `bill` as one model response, reported as the harness reports it: the call's usage
+        and the session's totals since it began, with a running subagent's spend so far included."""
         with self.state_lock:
             usage = self.billed.setdefault(session_id, dict.fromkeys(self.TURN_BILL, 0))
-            for key, value in self.TURN_BILL.items():
+            for key, value in bill.items():
                 usage[key] += value
             usage = dict(usage)
-        call = {"input_tokens": self.TURN_BILL["inputTokens"] - self.TURN_BILL["cachedReadTokens"],
-                "output_tokens": self.TURN_BILL["outputTokens"],
-                "cache_read_input_tokens": self.TURN_BILL["cachedReadTokens"], "cache_creation_input_tokens": 0}
-        totals = {"input_tokens": usage["inputTokens"] - usage["cachedReadTokens"], "output_tokens": usage["outputTokens"],
-                  "cache_read_input_tokens": usage["cachedReadTokens"], "cache_creation_input_tokens": 0}
+            running = dict(self.subagent_spend.get(session_id, {}))
+        for key, value in running.items():
+            usage[key] = usage.get(key, 0) + value
+        call = {"input_tokens": max(0, bill["inputTokens"] - bill["cachedReadTokens"]),
+                "output_tokens": bill["outputTokens"],
+                "cache_read_input_tokens": bill["cachedReadTokens"],
+                "cache_creation_input_tokens": bill.get("cacheCreationTokens", 0)}
+        totals = {"input_tokens": max(0, usage["inputTokens"] - usage["cachedReadTokens"] - usage.get("cacheCreationTokens", 0)),
+                  "output_tokens": usage["outputTokens"],
+                  "cache_read_input_tokens": usage["cachedReadTokens"],
+                  "cache_creation_input_tokens": usage.get("cacheCreationTokens", 0)}
         self.emit({"method": "_x.ai/session/update", "params": {"sessionId": session_id, "update": {
             "sessionUpdate": "response_completed", "stop_reason": "end_turn", "usage": call, "session_usage": totals,
             "tokens_per_sec": 200.0}}})
+
+    def bill_turn(self, session_id):
+        """`fixture:cost`: counts the turn as one model response, reported as the harness reports it."""
+        self.bill_response(session_id, self.TURN_BILL)
+
+    def wait_for_fixture_gate(self, stop):
+        """`fixture:live-cost`: holds the running turn until CROK_FIXTURE_GATE_FILE exists (or Stop)."""
+        gate = os.environ.get("CROK_FIXTURE_GATE_FILE")
+        if not gate:
+            return
+        deadline = time.time() + 60
+        while not stop.is_set() and not os.path.exists(gate) and time.time() < deadline:
+            stop.wait(0.05)
 
     def session_usage(self, request_id, params):
         """`_x.ai/session/usage` for a session of this computer: its totals since it began, with what
@@ -1120,6 +1148,15 @@ Final paragraph.
                 self.update(session_id, {"sessionUpdate": "tool_call_update", "toolCallId": tool_id, "status": "failed"})
                 finish("cancelled")
                 return
+            if "fixture:live-cost" in prompt:
+                # A model response while the turn is still running: the cost moves before the turn ends.
+                self.bill_response(session_id, self.LIVE_FIRST_BILL)
+                self.wait_for_fixture_gate(stop)
+                if stop.is_set():
+                    self.finish_fixture_subagent(session_id, "cancelled")
+                    self.update(session_id, {"sessionUpdate": "tool_call_update", "toolCallId": tool_id, "status": "failed"})
+                    finish("cancelled")
+                    return
             detail = "Offline fixture completed. No commands were executed and no files were changed."
             if interaction is not None:
                 detail += "\nClient reply: " + json.dumps(interaction, sort_keys=True)
@@ -1200,7 +1237,9 @@ Final paragraph.
             ]})
             self.finish_fixture_subagent(session_id, silent="fixture:subagent-silent" in prompt,
                                          record="fixture:subagent-record" in prompt)
-            if "fixture:cost" in prompt:
+            if "fixture:live-cost" in prompt:
+                self.bill_response(session_id, self.LIVE_SECOND_BILL)
+            elif "fixture:cost" in prompt:
                 self.bill_turn(session_id)
             finish("end_turn")
             if "fixture:remote" in prompt:

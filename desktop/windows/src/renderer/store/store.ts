@@ -10,13 +10,14 @@ import { approvalDetail, deviceCall } from "@shared/device-call";
 import type { FeaturePanel, FeatureRow } from "@shared/features";
 import { DEFAULT_PREFERENCES, type AppInfo, type DesktopBridge, type HarnessInfo, type Preferences } from "@shared/ipc";
 import { parseLanguage, setLanguage, setSystemLocale, t } from "@shared/l10n";
+import type { SessionCost } from "@shared/overview";
 import { promptBlocks, messageAttachment, type PromptAttachment } from "@shared/prompt";
 import {
   applySubagentUpdate, configChoices, parseGoal, parseModels, parsePlan, parseQuestion, parseTeam,
   type A2ATeam, type AgentQuestion, type GoalState, type ModelOption, type PermissionOption, type PlanEntry, type SubagentState,
 } from "@shared/session";
 import { emptyState, normalizeState, titleFrom, DEFAULT_TITLE, REMOTE_PROJECT_ID, type Conversation, type DesktopState, type Project } from "@shared/state";
-import { cacheMissText, observeUpdate, parseHarnessUsage, TokenMeter, type ContextUsage, type MeterEvent, type SavedTokenUsage } from "@shared/tokens";
+import { cacheMissText, observeUpdate, parseHarnessUsage, TokenMeter, type ContextUsage, type MeterEvent, type SavedTokenUsage, type TokenCounts } from "@shared/tokens";
 import { applyUpdate, message, newId, sameContent, type Message } from "@shared/transcript";
 import type { UsageTab } from "@shared/usage";
 import { IpcTransport } from "./transport";
@@ -93,6 +94,9 @@ export type Sheet =
 
 export interface Banner { text: string; tone: "info" | "error" | "success" }
 
+/** One task's session cost and token totals, as last read from its harness or `usage.json`. */
+export interface SessionUsageState { sessionID: string | null; cost: SessionCost | null; tokens: TokenCounts | null }
+
 export interface StoreState {
   ready: boolean;
   info: AppInfo | null;
@@ -104,8 +108,8 @@ export interface StoreState {
   /** The models and commands of the selected project when no task is selected. */
   catalog: RunState;
   meters: Record<string, MeterEvent>;
-  /** Moves when a task's subagents have spent something worth reading the session's cost again for. */
-  subagentSpend: Record<string, number>;
+  /** Each task's session cost and token totals, read again as its responses and subagents bill. */
+  sessionUsage: Record<string, SessionUsageState>;
   harness: HarnessInfo | null;
   draft: string;
   drafts: Record<string, string>;
@@ -136,7 +140,7 @@ const initialPrefs: Preferences = { ...DEFAULT_PREFERENCES };
 
 export const useStore = create<StoreState>(() => ({
   ready: false, info: null, prefs: initialPrefs, systemIsDark: false, state: emptyState(), transcripts: {}, runs: {}, catalog: emptyRun(),
-  meters: {}, subagentSpend: {}, harness: null, draft: "", drafts: {}, attachments: {}, banner: null, sheet: null, featurePanel: null, featureRows: [],
+  meters: {}, sessionUsage: {}, harness: null, draft: "", drafts: {}, attachments: {}, banner: null, sheet: null, featurePanel: null, featureRows: [],
   featureLoading: false, featureError: null, featureNotice: null, showSidebar: true, sidePanel: null, palette: null, settingsOpen: false,
   settingsTab: "general", unread: [], minimalMode: false, sidebarSearch: "", workspaceRevision: 0, browserAddress: null, sideChats: {},
   showOverview: false,
@@ -398,7 +402,8 @@ function forgetTask(id: string): void {
     const transcripts = { ...s.transcripts }; delete transcripts[id];
     const runs = { ...s.runs }; delete runs[id];
     const meters = { ...s.meters }; delete meters[id];
-    return { transcripts, runs, meters };
+    const sessionUsage = { ...s.sessionUsage }; delete sessionUsage[id];
+    return { transcripts, runs, meters, sessionUsage };
   });
 }
 
@@ -687,6 +692,7 @@ export async function connect(id: string, project: Project, operationID: string)
   await loadCommands(client, id, project).catch(() => undefined);
   loaded.add(id);
   persistSessionOptions(id);
+  void import("./cost").then(({ refreshSessionCost }) => refreshSessionCost(id));
   return client;
 }
 

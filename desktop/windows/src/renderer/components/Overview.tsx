@@ -3,17 +3,17 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { displayAgentName } from "@shared/agents";
 import { t } from "@shared/l10n";
-import { changeSummary, costFromUsageFile, costFromUsageResponse, costHeadline, costPrecise, mayUndercount, mergeCost, type ChangeSummary, type SessionCost } from "@shared/overview";
+import { changeSummary, costHeadline, costPrecise, mayUndercount, type ChangeSummary } from "@shared/overview";
 import { repoWebURL, type PullRequestInfo, type PullRequestSnapshot } from "@shared/pull-requests";
 import { failureReason, finalAnswer, orderSubagents, subagentIsRunning, type SubagentState } from "@shared/session";
-import { cacheHitRate, formatCount, latestCounts, sessionUsageCounts, type TokenCounts } from "@shared/tokens";
+import { cacheHitRate, formatCount, latestCounts } from "@shared/tokens";
 import { invokeFeature } from "../store/actions";
+import { refreshSessionCost } from "../store/cost";
 import { adoptRecordedAnswer, inspectSubagent } from "../store/subagents";
 import { renderMarkdown } from "../markdown/markdown";
 import { EMPTY,
-  bridge, connectionInfo, featureSession, openPanel, openSheet, selectedProject, selectedTask, setDraft, showSidePanel, storeSet, useStore,
+  bridge, openPanel, openSheet, selectedProject, selectedTask, setDraft, showSidePanel, storeSet, useStore,
 } from "../store/store";
-import { unwrapExtension, type JsonObject } from "@shared/acp-client";
 import { subagentRows } from "@shared/features";
 import { BranchIcon, ChevronDownIcon, ChevronRightIcon, CopyIcon, ExternalIcon, GlobeIcon, MoreIcon, RefreshIcon, StopIcon, XIcon } from "./icons";
 import { Popover, MenuList, Spinner, useCopy } from "./ui";
@@ -61,40 +61,22 @@ function CostSection() {
   const project = useStore(selectedProject);
   const running = useStore((s) => (task ? s.runs[task.id]?.isRunning ?? false : false));
   const meter = useStore((s) => (task ? s.meters[task.id] : undefined));
-  // Subagents move the cost between turns: their spend is in the session's usage, read again as they work.
-  const spend = useStore((s) => (task ? s.subagentSpend[task.id] ?? 0 : 0));
+  const reading = useStore((s) => (task ? s.sessionUsage[task.id] : undefined));
   const hasSubagents = useStore((s) => (task ? (s.runs[task.id]?.subagents.length ?? 0) > 0 : false));
-  const [cost, setCost] = useState<SessionCost | null>(null);
-  const [sessionTokens, setSessionTokens] = useState<TokenCounts | null>(null);
-  const read = useCallback(async (isLive: () => boolean) => {
-    if (!task?.sessionID || !project) return;
-    const text = await bridge().fs.sessionUsage(project.path, task.sessionID).catch(() => null);
-    let next = text ? costFromUsageFile(text) : null;
-    if (connectionInfo().loaded.has(task.id)) {
-      try {
-        const { client, session } = await featureSession();
-        const result = unwrapExtension(await client.request("_x.ai/session/usage", { sessionId: session }, { timeout: 15 }));
-        const open = costFromUsageResponse(result as Record<string, unknown>);
-        if (open) next = mergeCost(open, next);
-        const usage = result.usage;
-        if (usage && typeof usage === "object" && !Array.isArray(usage) && isLive()) setSessionTokens(sessionUsageCounts(usage as JsonObject));
-      } catch { /* the file's figure stands */ }
-    }
-    if (isLive()) setCost(next);
-  }, [task?.id, task?.sessionID, project?.path]);
+  const totals = meter?.meter?.totals ?? null;
+  // The session's usage is read again when its totals move (each model response), as a turn starts
+  // or ends, and as subagents report (store/subagents.ts). While the session is open the harness's
+  // ledger counts its subagents too; when it is closed, the file's figure stands.
+  const taskID = task?.id;
+  const sessionID = task?.sessionID;
+  const projectPath = project?.path;
+  const totalsKey = totals ? `${totals.input}:${totals.output}:${totals.cacheRead}:${totals.cacheCreation}` : "";
   useEffect(() => {
-    if (running) return;
-    let live = true;
-    void read(() => live);
-    return () => { live = false; };
-  }, [read, running]);
-  useEffect(() => {
-    if (!spend) return;
-    let live = true;
-    void read(() => live);
-    return () => { live = false; };
-  }, [read, spend]);
-  const counts = latestCounts(meter?.meter?.totals ?? null, sessionTokens);
+    if (!taskID || !sessionID || !projectPath) return;
+    void refreshSessionCost(taskID);
+  }, [taskID, sessionID, projectPath, running, totalsKey]);
+  const cost = reading?.cost ?? null;
+  const counts = latestCounts(totals, reading?.tokens ?? null);
   const caption = !task ? t("overview_cost_no_task", "Start a task to track its cost.")
     : !cost ? t("overview_cost_no_usage", "No usage recorded yet.")
     : cost.ticks === null ? t("overview_cost_unreported", "The provider reports no cost.")
