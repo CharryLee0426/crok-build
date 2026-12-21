@@ -1,14 +1,28 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
+import type { ModelOption } from "@shared/session";
 import { Composer } from "@renderer/components/Composer";
-import { useStore } from "@renderer/store/store";
+import { emptyRun, useStore } from "@renderer/store/store";
 import { seed, task } from "./setup";
 
 function renderComposer() {
   seed([task("t1", "First task")]);
   render(<Composer />);
   return screen.getByTestId("prompt-input") as HTMLTextAreaElement;
+}
+
+const MODELS: ModelOption[] = [
+  { id: "fixture-grok-build", name: "Grok Build (fixture)", reasoningOptions: [], defaultReasoningID: "" },
+  { id: "fixture-grok-fast", name: "Grok Fast (fixture)", reasoningOptions: [], defaultReasoningID: "" },
+  { id: "anthropic/claude-opus-4.1", name: "Claude Opus 4.1", reasoningOptions: [], defaultReasoningID: "" },
+];
+
+function renderModelPicker(models = MODELS, modelID = models[0]?.id ?? "") {
+  seed([], null);
+  useStore.setState((s) => ({ catalog: { ...emptyRun(), models, modelID } }));
+  render(<Composer />);
+  return screen.getByTestId("model-picker");
 }
 
 describe("Composer", () => {
@@ -104,5 +118,68 @@ describe("Composer", () => {
     render(<Composer />);
     expect(screen.getByTestId("stop-button")).toBeInTheDocument();
     expect(screen.queryByTestId("send-button")).not.toBeInTheDocument();
+  });
+
+  it("searches models by name or id in the model picker", async () => {
+    const trigger = renderModelPicker();
+    await userEvent.click(trigger);
+    const search = screen.getByTestId("model-search");
+    expect(search).toHaveFocus();
+    expect(search).toHaveAttribute("placeholder", "Search models or providers");
+    expect(screen.getAllByTestId("model-option")).toHaveLength(3);
+
+    await userEvent.type(search, "opus");
+    expect(screen.getAllByTestId("model-option").map((option) => option.getAttribute("data-model"))).toEqual(["anthropic/claude-opus-4.1"]);
+
+    await userEvent.clear(search);
+    await userEvent.type(search, "GROK");
+    expect(screen.getAllByTestId("model-option").map((option) => option.getAttribute("data-model"))).toEqual(["fixture-grok-build", "fixture-grok-fast"]);
+  });
+
+  it("moves the highlight with arrow keys and picks a filtered model with Enter", async () => {
+    const trigger = renderModelPicker();
+    await userEvent.click(trigger);
+    await userEvent.type(screen.getByTestId("model-search"), "fixture");
+    expect(screen.getAllByTestId("model-option")).toHaveLength(2);
+    // The current model starts highlighted; ArrowDown moves to the second match.
+    expect(screen.getAllByTestId("model-option")[0]).toHaveAttribute("aria-selected", "true");
+    await userEvent.keyboard("{ArrowDown}");
+    expect(screen.getAllByTestId("model-option")[1]).toHaveAttribute("aria-selected", "true");
+    await userEvent.keyboard("{Enter}");
+    expect(useStore.getState().catalog.modelID).toBe("fixture-grok-fast");
+    expect(useStore.getState().state.selectedModelID).toBe("fixture-grok-fast");
+    expect(screen.queryByTestId("model-search")).not.toBeInTheDocument();
+    expect(trigger).toHaveTextContent("Grok Fast (fixture)");
+  });
+
+  it("says when no model matches, and Escape closes the picker and clears the query on reopen", async () => {
+    const trigger = renderModelPicker();
+    await userEvent.click(trigger);
+    await userEvent.type(screen.getByTestId("model-search"), "no-such-model");
+    expect(screen.queryAllByTestId("model-option")).toHaveLength(0);
+    expect(screen.getByTestId("model-empty")).toHaveTextContent("No matching models");
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByTestId("model-search")).not.toBeInTheDocument();
+    await userEvent.click(trigger);
+    expect(screen.getByTestId("model-search")).toHaveValue("");
+    expect(screen.getAllByTestId("model-option")).toHaveLength(3);
+  });
+
+  it("selects a model with the mouse and marks the current one", async () => {
+    const trigger = renderModelPicker();
+    await userEvent.click(trigger);
+    await userEvent.click(screen.getAllByTestId("model-option")[2]!);
+    expect(useStore.getState().catalog.modelID).toBe("anthropic/claude-opus-4.1");
+    expect(useStore.getState().state.selectedModelID).toBe("anthropic/claude-opus-4.1");
+    expect(trigger).toHaveTextContent("Claude Opus 4.1");
+    await userEvent.click(trigger);
+    expect(screen.getAllByTestId("model-option")[2]).toHaveAttribute("data-checked", "true");
+    expect(screen.getAllByTestId("model-option")[0]).toHaveAttribute("data-checked", "false");
+  });
+
+  it("/model opens the picker with its search box focused", async () => {
+    renderModelPicker();
+    act(() => { window.dispatchEvent(new CustomEvent("crok:open-picker", { detail: "model" })); });
+    expect(await screen.findByTestId("model-search")).toHaveFocus();
   });
 });
