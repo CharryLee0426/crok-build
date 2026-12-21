@@ -6,7 +6,7 @@
 //! idle spell, which makes the bridge flush and exit; the next call starts a new one. A call for
 //! other settings (`agento11y.env` was edited) closes the bridge and starts one with the new
 //! settings. When crok exits, the pipe closes the same way. The bridge runs in its own session, and on
-//! Windows outside crok's process tree ([`DETACH_VAR`]), so it can finish that flush.
+//! Windows outside crok's process tree ([`DETACHED_START`]), so it can finish that flush.
 
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
@@ -36,10 +36,13 @@ const RESTART_BACKOFF: Duration = Duration::from_secs(60);
 const LAUNCH_RETRY: Duration = Duration::from_secs(15 * 60);
 /// Idle time after which the bridge is told to flush and exit; the next call starts a new one.
 const DEFAULT_IDLE: Duration = Duration::from_secs(300);
-/// Tells the bridge to start itself again as a process of its own and exit (`bridge/src/detach.ts`).
-/// Windows ends a harness with `taskkill /T`, which follows parent process ids: a bridge started by
-/// crok directly would be killed with it, and everything it had not sent yet would be lost.
-const DETACH_VAR: &str = "CROK_AGENTO11Y_DETACH";
+/// Starts the script named after it as a process of its own, on the same stdin and log, and exits.
+///
+/// This is `setsid` for Windows, where Crok Desktop ends a harness with `taskkill /T`: that follows
+/// parent process ids, so a bridge crok started directly would die with it, and with it everything
+/// not sent yet. Once the process between them has gone, nothing links the bridge to crok.
+const DETACHED_START: &str = "require('node:child_process').spawn(process.execPath, process.argv.slice(1), \
+     { detached: true, stdio: 'inherit', windowsHide: true }).unref()";
 /// How long a bridge script or a downloaded Node that this crok does not use is kept after its last
 /// use. Another crok version may still be running (a terminal left open across an update), and it
 /// starts its bridge from them again after every idle spell.
@@ -397,6 +400,9 @@ fn spawn(launch: &Launch, base: &Base) -> io::Result<Bridge> {
         ),
     );
     let mut cmd = Command::new(&launch.runtime);
+    if cfg!(windows) {
+        cmd.args(["-e", DETACHED_START]);
+    }
     cmd.arg(&launch.script)
         .current_dir(&base.home)
         .stdin(Stdio::piped())
@@ -412,9 +418,6 @@ fn spawn(launch: &Launch, base: &Base) -> io::Result<Bridge> {
     // A user's NODE_OPTIONS (--require hooks, inspectors) has no business in the bridge.
     cmd.env_remove("NODE_OPTIONS");
     cmd.envs(&launch.env);
-    if cfg!(windows) {
-        cmd.env(DETACH_VAR, "1");
-    }
     let surface = xai_grok_sampler::observe::surface();
     let eval = EvalRun::from_env();
     cmd.env(

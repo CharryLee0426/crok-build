@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [fixed, no-detach, before]
+        variant: [fixed, no-detach]
     env:
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -34,21 +34,15 @@ jobs:
       - run: .github/scripts/install-protoc.sh
       - if: matrix.variant == 'no-detach'
         run: sed -i 's/if cfg!(windows) {/if false {/' crates/codegen/xai-grok-agento11y/src/bridge.rs && git diff --stat
-      - if: matrix.variant == 'before'
-        run: sed -i 's/if cfg!(windows) {/if false {/; s/("windows", "x86_64") => "win-x64",//' crates/codegen/xai-grok-agento11y/src/node.rs && git diff
       - name: agento11y crate
         if: matrix.variant == 'fixed'
         run: cargo test --locked -p xai-grok-agento11y --no-fail-fast
       - name: pinned Node downloads
         if: matrix.variant == 'fixed' && !cancelled()
         run: cargo test --locked -p xai-grok-agento11y --lib the_pinned_build_downloads_and_runs -- --ignored
-      - name: bridge on Windows
-        if: matrix.variant == 'fixed' && !cancelled()
-        working-directory: crates/codegen/xai-grok-agento11y/bridge
-        run: npm ci --no-audit --no-fund && npm test
       - name: real crok.exe killed like the desktop does
         if: "!cancelled()"
-        run: cargo test --locked -p xai-grok-pager-bin --test acp_stdio_e2e -- desktop_usage
+        run: cargo test --locked -p xai-grok-pager-bin --test acp_stdio_e2e
       - name: real desktop app + real crok.exe
         if: "!cancelled()"
         working-directory: desktop/windows

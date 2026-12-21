@@ -1,12 +1,11 @@
 //! Finding a JavaScript runtime for the bridge, and fetching one for a machine that has none.
 //!
 //! Crok Desktop starts from Finder with launchd's short PATH (plus Homebrew's), so a Node
-//! installed by nvm is not on it: the usual install places are searched too, on Windows its own
-//! ([`windows_install_places`]). A machine with no
-//! Node 20 or newer (or Bun) gets the official Node build pinned below, downloaded once into
+//! installed by nvm is not on it: the usual install places are searched too. Windows needs no such
+//! list, as its apps get the same `PATH` as a terminal. A machine with no Node 20 or newer (or Bun) gets the official Node build pinned below, downloaded once into
 //! `~/.crok/agento11y/` and checked against its SHA-256, so every install can report.
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, Read, Seek, Write};
 use std::path::{Component, Path, PathBuf};
@@ -22,8 +21,7 @@ const NODE_VERSION: &str = "v24.21.0";
 const NODE_DIST: &str = "https://nodejs.org/dist";
 /// The file name of Node.js on this system.
 const NODE_EXE: &str = if cfg!(windows) { "node.exe" } else { "node" };
-/// SHA-256 of each `node-<version>-<platform>.tar.gz` (`.zip` for Windows, the only archive both it
-/// and crok unpack), from the release's SHASUMS256.txt.
+/// SHA-256 of each `node-<version>-<platform>.tar.gz` (`.zip` for Windows, which has no `.tar.gz`), from the release's SHASUMS256.txt.
 const NODE_SHA256: [(&str, &str); 6] = [
     (
         "darwin-arm64",
@@ -80,8 +78,8 @@ pub(crate) fn ensure_runtime(
 }
 
 /// The runtime on this machine to start the bridge with: `explicit` when set, else the first of
-/// `node` on `path`, the newest nvm Node, the Homebrew and Volta ones (on Windows,
-/// [`windows_install_places`]), then Bun. A Node older than [`MIN_NODE_MAJOR`] is passed over.
+/// `node` on `path`, the newest nvm Node, the Homebrew and Volta ones, then Bun. A Node older than
+/// [`MIN_NODE_MAJOR`] is passed over.
 pub fn find_runtime(
     explicit: Option<&str>,
     path: Option<&OsStr>,
@@ -97,11 +95,6 @@ pub fn find_runtime(
             .find(|candidate| is_usable(candidate))
     }) {
         return Some(found);
-    }
-    if cfg!(windows) {
-        return windows_install_places(|name| std::env::var_os(name), home)
-            .into_iter()
-            .find(|candidate| is_usable(candidate));
     }
     if let Some(found) = home
         .and_then(newest_nvm_node)
@@ -119,28 +112,6 @@ pub fn find_runtime(
         fallbacks.push(home.join(".bun/bin/bun"));
     }
     fallbacks.into_iter().find(|candidate| is_usable(candidate))
-}
-
-/// Where Node is on Windows when it is not on `PATH` (installed since Crok Desktop started, say):
-/// the installer's folder, the newest nvm-windows Node, Volta's and Scoop's, then Bun.
-fn windows_install_places(
-    var: impl Fn(&str) -> Option<OsString>,
-    home: Option<&Path>,
-) -> Vec<PathBuf> {
-    let folder = |name: &str| var(name).filter(|v| !v.is_empty()).map(PathBuf::from);
-    let mut places = Vec::new();
-    places.extend(folder("ProgramFiles").map(|dir| dir.join("nodejs").join("node.exe")));
-    let nvm = folder("NVM_HOME").or_else(|| folder("APPDATA").map(|dir| dir.join("nvm")));
-    places.extend(nvm.and_then(|dir| newest_node_in(&dir, Path::new("node.exe"))));
-    places.extend(folder("LOCALAPPDATA").map(|dir| dir.join("Volta").join("bin").join("node.exe")));
-    if let Some(home) = home {
-        for app in ["nodejs", "nodejs-lts"] {
-            let current = home.join("scoop").join("apps").join(app).join("current");
-            places.push(current.join("node.exe"));
-        }
-        places.push(home.join(".bun").join("bin").join("bun.exe"));
-    }
-    places
 }
 
 /// Runs, and is Bun or a Node new enough for the bridge.
@@ -419,18 +390,14 @@ impl Write for Hashing<'_> {
 
 /// `~/.nvm/versions/node/v<major>.<minor>.<patch>/bin/node` with the highest version.
 fn newest_nvm_node(home: &Path) -> Option<PathBuf> {
-    newest_node_in(&home.join(".nvm/versions/node"), Path::new("bin/node"))
-}
-
-/// `versions/v<major>.<minor>.<patch>/<node>` with the highest version.
-fn newest_node_in(versions: &Path, node: &Path) -> Option<PathBuf> {
+    let versions = home.join(".nvm/versions/node");
     std::fs::read_dir(versions)
         .ok()?
         .filter_map(Result::ok)
         .filter_map(|entry| {
             let name = entry.file_name().into_string().ok()?;
             let version = parse_version(&name)?;
-            let node = entry.path().join(node);
+            let node = entry.path().join("bin/node");
             is_executable(&node).then_some((version, node))
         })
         .max_by_key(|(version, _)| *version)
@@ -569,48 +536,6 @@ mod any_system_tests {
             .filter(|n| n != ".node-download.lock")
             .collect();
         assert!(left.is_empty(), "{left:?}");
-    }
-
-    #[test]
-    fn the_windows_install_places_are_searched_in_order() {
-        let root = tempfile::tempdir().unwrap();
-        let at = |name: &str| root.path().join(name);
-        let nvm = at("roaming").join("nvm");
-        for version in ["v18.1.0", "v24.2.0", "v22.9.0"] {
-            let node = nvm.join(version).join("node.exe");
-            std::fs::create_dir_all(node.parent().unwrap()).unwrap();
-            std::fs::write(&node, "").unwrap();
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                std::fs::set_permissions(&node, std::fs::Permissions::from_mode(0o755)).unwrap();
-            }
-        }
-        let var = |name: &str| match name {
-            "ProgramFiles" => Some(at("programs").into_os_string()),
-            "APPDATA" => Some(at("roaming").into_os_string()),
-            "LOCALAPPDATA" => Some(at("local").into_os_string()),
-            _ => None,
-        };
-        let home = at("home");
-        let scoop = home.join("scoop").join("apps");
-        let expected = [
-            at("programs").join("nodejs").join("node.exe"),
-            nvm.join("v24.2.0").join("node.exe"),
-            at("local").join("Volta").join("bin").join("node.exe"),
-            scoop.join("nodejs").join("current").join("node.exe"),
-            scoop.join("nodejs-lts").join("current").join("node.exe"),
-            home.join(".bun").join("bin").join("bun.exe"),
-        ];
-        assert_eq!(windows_install_places(var, Some(&home)), expected);
-
-        // NVM_HOME wins over the default folder; unset or empty variables name no place.
-        let nvm_home = |name: &str| match name {
-            "NVM_HOME" => Some(at("elsewhere").into_os_string()),
-            "ProgramFiles" => Some(OsString::new()),
-            other => var(other).filter(|_| other == "APPDATA"),
-        };
-        assert!(windows_install_places(nvm_home, None).is_empty());
     }
 
     /// The report of a machine that has Node: `node.exe` on `PATH` was looked for as `node`, so no

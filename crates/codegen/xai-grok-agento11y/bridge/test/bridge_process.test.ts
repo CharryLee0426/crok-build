@@ -4,13 +4,9 @@
 // and that it exits cleanly however the stack answers.
 
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { test } from "node:test";
 
-import { BridgeProcess, BUNDLE, FakeStack, type OtlpSpan, stackEnv, TENANT, TOKEN } from "./support/stack.js";
+import { BridgeProcess, FakeStack, type OtlpSpan, stackEnv, TENANT, TOKEN } from "./support/stack.js";
 
 const turn = { traceId: "4bf92f3577b34da6a3ce929d0e0e4736", spanId: "00f067aa0ba902b7" };
 const t0 = Date.now() - 60_000;
@@ -487,8 +483,7 @@ test("a stack that is down: the bridge logs the failed exports and exits within 
   assert.match(exit.stderr, /INFO stopped/);
 });
 
-// Windows has no SIGTERM: ending a process there gives it no chance to flush.
-test("SIGTERM makes the bridge flush what it recorded and exit 0", { skip: process.platform === "win32" }, async () => {
+test("SIGTERM makes the bridge flush what it recorded and exit 0", async () => {
   const stack = await FakeStack.start();
   try {
     const bridge = BridgeProcess.start(stackEnv(stack));
@@ -505,38 +500,5 @@ test("SIGTERM makes the bridge flush what it recorded and exit 0", { skip: proce
     assert.equal(stack.spans().length, 1);
   } finally {
     await stack.close();
-  }
-});
-
-test("CROK_AGENTO11Y_DETACH hands the work to a process of its own, which loses nothing", async () => {
-  const stack = await FakeStack.start();
-  const dir = mkdtempSync(join(tmpdir(), "crok-bridge-detach-"));
-  try {
-    // Files, not pipes: Node closes a child's stdin pipe when the child exits, and crok does not.
-    const input = join(dir, "lines");
-    const logPath = join(dir, "log");
-    writeFileSync(input, `${JSON.stringify(generation("gen_detached_1"))}\n${JSON.stringify(generation("gen_detached_2"))}\n`);
-    const stdin = openSync(input, "r");
-    const logFd = openSync(logPath, "a");
-    const started = spawn(process.execPath, [BUNDLE], {
-      env: { PATH: process.env.PATH ?? "", ...stackEnv(stack), CROK_AGENTO11Y_DETACH: "1" },
-      stdio: [stdin, logFd, logFd],
-    });
-    const code = await new Promise((resolve) => started.once("exit", resolve));
-    closeSync(stdin);
-    closeSync(logFd);
-    assert.equal(code, 0);
-    const log = () => readFileSync(logPath, "utf8");
-    await stack.waitFor("the detached bridge to stop", () => log().includes("INFO stopped"));
-
-    const pids = [...log().matchAll(/INFO started: pid (\d+)/g)].map((match) => Number(match[1]));
-    assert.equal(pids.length, 1, "it hands over once, before doing anything itself");
-    assert.notEqual(pids[0], started.pid);
-    assert.match(log(), /INFO stopping \(stdin closed\): 2 recorded, 0 rejected/);
-    assert.doesNotMatch(log(), /WARN|ERROR/);
-    assert.deepEqual(stack.generations().map((g) => g.id).sort(), ["gen_detached_1", "gen_detached_2"]);
-  } finally {
-    await stack.close();
-    rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
 });
