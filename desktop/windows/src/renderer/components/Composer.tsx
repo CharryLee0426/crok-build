@@ -17,9 +17,11 @@ import { EMPTY,
 } from "../store/store";
 import { useComposer, modeDetail, modeTitle, setFollowUpBehavior, setPermissionMode } from "../store/composer";
 import {
-  ArrowUpIcon, BrainIcon, ChevronDownIcon, FileIcon, FolderIcon, PaperclipIcon, PhotoIcon, PlanIcon, SearchIcon, ShieldIcon, SparkIcon, StopIcon, XIcon,
+  ArrowUpIcon, ChevronDownIcon, FileIcon, FolderIcon, PaperclipIcon, PhotoIcon, PlanIcon, SearchIcon, ShieldIcon, SparkIcon, StopIcon, XIcon,
   BoltIcon, TrashIcon, SendIcon,
 } from "./icons";
+import { GitFooter } from "./GitFooter";
+import { ModelLogo } from "./ModelLogo";
 import { MenuList, Popover, Spinner, useListNavigation, type MenuEntry } from "./ui";
 
 export function Composer() {
@@ -192,6 +194,7 @@ export function Composer() {
         </div>
       </div>
       <StatusLine />
+      <GitFooter />
     </div>
   );
 }
@@ -426,7 +429,7 @@ function ModelPicker() {
   if (!run.models.length) return null;
   const current = run.models.find((m) => m.id === run.modelID);
   return (
-    <PickerButton label={current?.name ?? t("choose_model", "Choose model")} title={t("model", "Model")} open={open} setOpen={setOpen} testID="model-picker" menuClassName="w-80">
+    <PickerButton label={current?.name ?? t("choose_model", "Choose model")} title={t("model", "Model")} icon={current ? <ModelLogo model={current} size={14} /> : undefined} open={open} setOpen={setOpen} testID="model-picker" menuClassName="w-80">
       <div className="px-2 py-1 text-[11px] font-semibold uppercase text-muted">{t("model", "Model")}</div>
       <div className="relative px-1 pb-1">
         <SearchIcon size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
@@ -460,6 +463,7 @@ function ModelPicker() {
             data-testid="model-option"
             data-model={model.id}
           >
+            <ModelLogo model={model} size={16} />
             <span className="min-w-0 flex-1">
               <span className="block truncate">{model.name}</span>
               {model.id !== model.name ? <span className="block truncate text-xs text-muted">{model.id}</span> : null}
@@ -482,7 +486,7 @@ function ReasoningPicker() {
     id: option.id, label: reasoningName(option.id, option.name), checked: option.id === run.reasoningID, onSelect: () => setReasoning(option.id),
   }));
   return (
-    <PickerButton label={current ? reasoningName(current.id, current.name) : t("effort_default", "Default")} title={t("thinking_level", "Thinking level")} icon={<BrainIcon size={13} />} open={open} setOpen={setOpen} testID="reasoning-picker">
+    <PickerButton label={current ? reasoningName(current.id, current.name) : t("effort_default", "Default")} title={t("thinking_level", "Thinking level")} open={open} setOpen={setOpen} testID="reasoning-picker">
       <div className="px-2 py-1 text-[11px] font-semibold uppercase text-muted">{t("thinking_level", "Thinking level")}</div>
       <MenuList entries={entries} onDone={() => setOpen(false)} />
     </PickerButton>

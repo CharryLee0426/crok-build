@@ -735,6 +735,14 @@ extension L10n {
         "git_remote_branches": "Remote",
         "git_graph_checkout_hint": "Double-click to check out",
         "git_graph_copy_hash": "Copy hash",
+        "switch_branch": "Switch branch",
+        "branch_search_placeholder": "Find or create a branch",
+        "branch_local": "Local",
+        "branch_create_named": "Create branch “{name}”",
+        "branch_create_from": "From {branch}, and switch to it",
+        "branch_busy_notice": "Crok is working in this project. Switch branches when the task finishes.",
+        "branch_empty": "No branches match “{query}”.",
+        "git_graph_hint": "Browse commits, branches, and merges · /git-graph",
     ]
 
     // MARK: Chinese Simplified
@@ -1467,6 +1475,14 @@ extension L10n {
         "git_remote_branches": "远程",
         "git_graph_checkout_hint": "双击签出",
         "git_graph_copy_hash": "拷贝哈希",
+        "switch_branch": "切换分支",
+        "branch_search_placeholder": "查找或创建分支",
+        "branch_local": "本地",
+        "branch_create_named": "创建分支“{name}”",
+        "branch_create_from": "基于 {branch} 创建并切换",
+        "branch_busy_notice": "Crok 正在此项目中工作。请在任务结束后切换分支。",
+        "branch_empty": "没有与“{query}”匹配的分支。",
+        "git_graph_hint": "浏览提交、分支和合并 · /git-graph",
     ]
 
     // MARK: Japanese
@@ -2199,6 +2215,14 @@ extension L10n {
         "git_remote_branches": "リモート",
         "git_graph_checkout_hint": "ダブルクリックでチェックアウト",
         "git_graph_copy_hash": "ハッシュをコピー",
+        "switch_branch": "ブランチを切り替え",
+        "branch_search_placeholder": "ブランチを検索または作成",
+        "branch_local": "ローカル",
+        "branch_create_named": "ブランチ「{name}」を作成",
+        "branch_create_from": "{branch} から作成して切り替え",
+        "branch_busy_notice": "Crok はこのプロジェクトで作業中です。タスクの終了後にブランチを切り替えてください。",
+        "branch_empty": "「{query}」に一致するブランチはありません。",
+        "git_graph_hint": "コミット、ブランチ、マージを閲覧 · /git-graph",
     ]
 
     // MARK: Spanish
@@ -2931,6 +2955,14 @@ extension L10n {
         "git_remote_branches": "Remotas",
         "git_graph_checkout_hint": "Doble clic para cambiar a esta rama",
         "git_graph_copy_hash": "Copiar hash",
+        "switch_branch": "Cambiar de rama",
+        "branch_search_placeholder": "Buscar o crear una rama",
+        "branch_local": "Locales",
+        "branch_create_named": "Crear rama «{name}»",
+        "branch_create_from": "Desde {branch} y cambiar a ella",
+        "branch_busy_notice": "Crok está trabajando en este proyecto. Cambia de rama cuando termine la tarea.",
+        "branch_empty": "Ninguna rama coincide con «{query}».",
+        "git_graph_hint": "Explorar confirmaciones, ramas y fusiones · /git-graph",
     ]
 
     // MARK: French
@@ -3663,6 +3695,14 @@ extension L10n {
         "git_remote_branches": "Distantes",
         "git_graph_checkout_hint": "Double-cliquez pour basculer dessus",
         "git_graph_copy_hash": "Copier le hash",
+        "switch_branch": "Changer de branche",
+        "branch_search_placeholder": "Rechercher ou créer une branche",
+        "branch_local": "Locales",
+        "branch_create_named": "Créer la branche « {name} »",
+        "branch_create_from": "Depuis {branch}, puis basculer dessus",
+        "branch_busy_notice": "Crok travaille dans ce projet. Changez de branche à la fin de la tâche.",
+        "branch_empty": "Aucune branche ne correspond à « {query} ».",
+        "git_graph_hint": "Parcourir les commits, branches et fusions · /git-graph",
     ]
 
     // MARK: German
@@ -4395,5 +4435,13 @@ extension L10n {
         "git_remote_branches": "Remote",
         "git_graph_checkout_hint": "Doppelklicken zum Auschecken",
         "git_graph_copy_hash": "Hash kopieren",
+        "switch_branch": "Branch wechseln",
+        "branch_search_placeholder": "Branch suchen oder erstellen",
+        "branch_local": "Lokal",
+        "branch_create_named": "Branch „{name}“ erstellen",
+        "branch_create_from": "Von {branch} und dorthin wechseln",
+        "branch_busy_notice": "Crok arbeitet in diesem Projekt. Wechsle den Branch, wenn die Aufgabe beendet ist.",
+        "branch_empty": "Keine Branches passen zu „{query}“.",
+        "git_graph_hint": "Commits, Branches und Merges durchsuchen · /git-graph",
     ]
 }

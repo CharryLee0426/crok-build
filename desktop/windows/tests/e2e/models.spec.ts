@@ -44,3 +44,23 @@ test("the model picker below the prompt searches models and switches the task's 
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("model-search")).toBeHidden();
 });
+
+test("the model picker shows each model's developer logo and the thinking level has no brain icon", async () => {
+  const { page } = crok;
+  await sendPrompt(page, "hello there");
+  await waitForIdle(page);
+
+  const picker = page.getByTestId("model-picker");
+  await expect(picker.getByTestId("model-logo")).toHaveAttribute("data-provider", "xai");
+  const reasoning = page.getByTestId("reasoning-picker");
+  await expect(reasoning).toBeVisible();
+  await expect(reasoning.locator("svg")).toHaveCount(1);
+  await expect(reasoning.locator("svg path")).toHaveAttribute("d", "m6 9.5 6 6 6-6");
+
+  await picker.click();
+  const options = page.getByTestId("model-option");
+  await expect(options).toHaveCount(2);
+  for (const index of [0, 1]) {
+    await expect(options.nth(index).getByTestId("model-logo")).toHaveAttribute("data-provider", "xai");
+  }
+});

@@ -426,6 +426,19 @@ export const BranchIcon = (p: IconProps) => (
     <path d="M6 7v10M18 9c0 5-6 4-11 8" />
   </Icon>
 );
+export const MergeIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <circle cx="6" cy="5" r="2" />
+    <circle cx="6" cy="19" r="2" />
+    <circle cx="18" cy="19" r="2" />
+    <path d="M6 7v10M18 17c0-4-6-3-9-6" />
+  </Icon>
+);
+export const CloudIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M7 18.5h10.2a3.8 3.8 0 0 0 .6-7.55A5.6 5.6 0 0 0 7.1 9.6 4.5 4.5 0 0 0 7 18.5Z" />
+  </Icon>
+);
 export const KeyboardIcon = (p: IconProps) => (
   <Icon {...p}>
     <rect x="2" y="6" width="20" height="12" rx="2" />

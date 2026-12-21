@@ -6,6 +6,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import * as git from "../../src/main/git";
+import { removeTree } from "../remove-tree";
 
 const NUL = "\0";
 
@@ -95,7 +96,7 @@ describe.skipIf(!hasGit)("against a repository", () => {
 
   afterAll(() => {
     for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
-    fs.rmSync(root, { recursive: true, force: true });
+    removeTree(root);
   });
 
   it("reports a folder outside any repository as no repository", async () => {

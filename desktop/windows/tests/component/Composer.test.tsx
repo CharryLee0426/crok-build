@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import type { ModelOption } from "@shared/session";
@@ -181,5 +181,44 @@ describe("Composer", () => {
     renderModelPicker();
     act(() => { window.dispatchEvent(new CustomEvent("crok:open-picker", { detail: "model" })); });
     expect(await screen.findByTestId("model-search")).toHaveFocus();
+  });
+
+  it("puts the developer's logo before the current model's name and each model option's name", async () => {
+    const models: ModelOption[] = [
+      { id: "anthropic/claude-opus-4.1", name: "Claude Opus 4.1", reasoningOptions: [], defaultReasoningID: "" },
+      { id: "openai/gpt-5.2", name: "GPT-5.2", reasoningOptions: [], defaultReasoningID: "" },
+      { id: "google/gemini-3-flash", name: "Gemini 3 Flash", reasoningOptions: [], defaultReasoningID: "" },
+      { id: "openrouter/deepseek/deepseek-v4", name: "DeepSeek V4", reasoningOptions: [], defaultReasoningID: "" },
+    ];
+    const trigger = renderModelPicker(models, models[0]!.id);
+    const triggerLogo = within(trigger).getByTestId("model-logo");
+    expect(triggerLogo).toHaveAttribute("data-provider", "anthropic");
+    const triggerLabel = within(trigger).getByText("Claude Opus 4.1");
+    expect(triggerLogo.compareDocumentPosition(triggerLabel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    await userEvent.click(trigger);
+    const options = screen.getAllByTestId("model-option");
+    const names = ["Claude Opus 4.1", "GPT-5.2", "Gemini 3 Flash", "DeepSeek V4"];
+    expect(options.map((option, index) => {
+      const logo = within(option).getByTestId("model-logo");
+      const label = within(option).getByText(names[index]!);
+      expect(logo.compareDocumentPosition(label) & Node.DOCUMENT_POSITION_FOLLOWING, names[index]).toBeTruthy();
+      return logo.getAttribute("data-provider");
+    })).toEqual(["anthropic", "openai", "google", "deepseek"]);
+  });
+
+  it("shows the thinking level picker without a leading brain icon", () => {
+    seed([], null);
+    const reasoningOptions: ModelOption[] = [
+      { id: "low", name: "Low", reasoningOptions: [], defaultReasoningID: "" },
+      { id: "high", name: "High", reasoningOptions: [], defaultReasoningID: "" },
+    ];
+    useStore.setState((s) => ({ catalog: { ...emptyRun(), models: MODELS, modelID: MODELS[0]!.id, reasoningOptions, reasoningID: "low" } }));
+    render(<Composer />);
+    const picker = screen.getByTestId("reasoning-picker");
+    expect(picker).toHaveTextContent("Low");
+    const svgs = picker.querySelectorAll("svg");
+    expect(svgs).toHaveLength(1);
+    expect(svgs[0]!.querySelector("path")?.getAttribute("d")).toBe("m6 9.5 6 6 6-6");
   });
 });
