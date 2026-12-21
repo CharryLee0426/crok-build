@@ -2,7 +2,8 @@
 //!
 //! Crok Desktop starts from Finder with launchd's short PATH (plus Homebrew's), so a Node
 //! installed by nvm is not on it: the usual install places are searched too. Windows needs no such
-//! list, as its apps get the same `PATH` as a terminal. A machine with no Node 20 or newer (or Bun) gets the official Node build pinned below, downloaded once into
+//! list, as its apps get the same `PATH` as a terminal. A machine with no
+//! Node 20 or newer (or Bun) gets the official Node build pinned below, downloaded once into
 //! `~/.crok/agento11y/` and checked against its SHA-256, so every install can report.
 
 use std::ffi::OsStr;
