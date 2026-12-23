@@ -15362,6 +15362,7 @@ dependencies = [
  "tracing-subscriber",
  "unicode-normalization",
  "url",
+ "urlencoding",
  "uuid",
  "which",
  "wildmatch",

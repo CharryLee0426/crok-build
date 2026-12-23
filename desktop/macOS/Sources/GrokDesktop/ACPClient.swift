@@ -109,6 +109,8 @@ final class ACPClient {
             .joined(separator: ":")
         // The harness ships with the app. A leader it starts must not replace itself with another release.
         environment["CROK_DISABLE_AUTOUPDATER"] = "1"
+        // Connect spawned harnesses to Crok Desktop's authenticated loopback computer-use companion bridge.
+        environment.merge(ComputerUseController.shared.bridgeEnvironment) { $1 }
         environment.merge(extra) { $1 }
         process.environment = environment
         process.standardInput = newConnection.input

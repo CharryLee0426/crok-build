@@ -4522,6 +4522,20 @@ Additional requirements / notices:
   Apache-2.0 additional terms: this package is used unmodified from its upstream source/crates.io (or git) release for this product build. Any NOTICE file shipped with the package (if present) is reproduced below.
 
 --------------------------------------------------------------------------------
+freefall (adapted computer-use architecture)
+--------------------------------------------------------------------------------
+Source:  https://github.com/walidboulanouar/freefall
+License: MIT
+
+Copyright notice:
+  Copyright (c) 2026 Freefall contributors
+
+License text: see Part II — MIT
+
+Additional requirements / notices:
+  Adapted architecture, safety gate, accessibility element table, privacy masking, companion overlay, and instant-command patterns for Crok macOS Desktop and TUI computer use.
+
+--------------------------------------------------------------------------------
 fs2 0.4.3
 --------------------------------------------------------------------------------
 Source:  https://github.com/danburkert/fs2-rs

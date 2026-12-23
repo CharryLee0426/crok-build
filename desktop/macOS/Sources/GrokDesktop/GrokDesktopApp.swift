@@ -23,6 +23,7 @@ struct GrokDesktopApp: App {
                 .preferredColorScheme(appearance == "system" ? nil : appearance == "dark" ? .dark : .light)
                 .onAppear {
                     delegate.store = store; NSApp.setActivationPolicy(.regular); NSApp.activate(ignoringOtherApps: true)
+                    ComputerUseController.shared.attach(store: store)
                     store.reportLastInstall()
                     store.installUpdateIfAsked()
                 }
@@ -95,6 +96,7 @@ private struct AppCommands: Commands {
             Button("Side Chat", action: inWindow { store.showSidePanel(.sideChat); store.features.sideChat.requestFocus() })
             Button(L10n.t("terminal", "Terminal"), action: inWindow { store.openTerminal() }).keyboardShortcut("`", modifiers: .control).disabled(!menu.hasProject)
             Button(L10n.t("browser", "Browser"), action: inWindow { store.openBrowser() }).keyboardShortcut("b", modifiers: [.command, .option])
+            Button(L10n.t("device_computer_companion_menu", "Computer Use Companion")) { ComputerUseController.shared.toggleCommandBox(preferFloating: true) }
             Button("Reveal Project in Finder") { store.revealProject() }.disabled(!menu.hasProject)
             Button("Git Graph") { store.features.gitGraph.open() }.keyboardShortcut("g", modifiers: [.command, .option]).disabled(!menu.hasProject)
         }

@@ -79,11 +79,15 @@ tokio = { workspace = true, features = [
     "sync",
 ] }
 tokio-util = { workspace = true, features = ["compat"] }
-tokio-tungstenite = { workspace = true }
+tokio-tungstenite = { workspace = true, features = [
+    "rustls-tls-native-roots",
+    "rustls-tls-webpki-roots",
+] }
 tonic = { workspace = true }
 tracing = { workspace = true }
 unicode-normalization = { workspace = true, optional = true }
 url = { workspace = true }
+urlencoding = { workspace = true }
 uuid = { workspace = true, features = ["v7"] }
 wildmatch = { workspace = true }
 xai-grok-env = { workspace = true }

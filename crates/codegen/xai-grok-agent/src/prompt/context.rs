@@ -138,6 +138,9 @@ pub struct PromptContext {
     /// When true, the system prompt includes an `<interactive_ui>` guide so the model can render rich A2UI cards without user setup.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub a2ui_enabled: bool,
+    /// Dynamic `<computer_use>` system prompt block rendered when `[features].computer_use` is enabled on macOS.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub computer_use_prompt: Option<String>,
     /// Identity in the primary grok-build system prompt (`You are <label>…`).
     /// Not the UI picker name. Defaults to [`DEFAULT_SYSTEM_PROMPT_LABEL`].
     #[serde(default = "default_system_prompt_label")]
@@ -199,6 +202,7 @@ impl Default for PromptContext {
             current_date: None,
             is_non_interactive: false,
             a2ui_enabled: false,
+            computer_use_prompt: None,
             system_prompt_label: default_system_prompt_label(),
         }
     }
@@ -249,6 +253,7 @@ impl PromptContext {
             "current_date": self.current_date.as_deref().unwrap_or(""),
             "is_non_interactive": self.is_non_interactive,
             "a2ui_enabled": self.a2ui_enabled,
+            "computer_use_prompt": self.computer_use_prompt.as_deref().unwrap_or(""),
             "system_prompt_label": self.system_prompt_label.as_str(),
             "include_browser_verification": self.include_browser_verification,
             "scratch_dir": scratch_dir(),
@@ -346,8 +351,21 @@ mod tests {
             current_date: None,
             is_non_interactive: false,
             a2ui_enabled: false,
+            computer_use_prompt: None,
             system_prompt_label: default_system_prompt_label(),
         }
+    }
+    #[test]
+    fn primary_template_renders_computer_use_prompt_when_present() {
+        let renderer = TemplateRenderer::new(Default::default(), Default::default());
+        let mut ctx = test_context();
+        let off = ctx.render_with_renderer(&renderer).unwrap();
+        assert!(!off.contains("<computer_use>"));
+
+        ctx.computer_use_prompt =
+            Some("<computer_use>\nCurrent mode: `background`.\n</computer_use>".into());
+        let on = ctx.render_with_renderer(&renderer).unwrap();
+        assert!(on.contains("<computer_use>\nCurrent mode: `background`.\n</computer_use>"));
     }
     #[test]
     fn standard_primary_template_renders_browser_verification_only_when_flagged() {
@@ -661,6 +679,7 @@ mod tests {
             current_date: None,
             is_non_interactive: false,
             a2ui_enabled: false,
+            computer_use_prompt: None,
             system_prompt_label: default_system_prompt_label(),
         }
     }

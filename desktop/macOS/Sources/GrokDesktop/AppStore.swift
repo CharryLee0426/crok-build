@@ -1756,6 +1756,7 @@ final class AppStore: ObservableObject {
         stopRemoteHost()
         features.terminals.terminateAll()
         features.browser.shutdown()
+        ComputerUseController.shared.shutdown()
     }
     /// Looks a task up by index: `first(where:)` would copy every task it passes, and this runs
     /// for each streamed update.

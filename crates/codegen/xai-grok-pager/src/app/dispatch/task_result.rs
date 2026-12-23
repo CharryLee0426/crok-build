@@ -2485,5 +2485,28 @@ pub(super) fn dispatch_task_result(result: TaskResult, app: &mut AppView) -> Vec
         TaskResult::FeatureOverridePersisted { feature, result } => {
             settings::handle_feature_override_persisted(app, feature, result)
         }
+        TaskResult::ComputerUseSubcommandFinished {
+            agent_id,
+            toast,
+            message,
+        } => {
+            if let Some(msg) = message {
+                let resolved_id = agent_id
+                    .filter(|id| app.agents.contains_key(id))
+                    .or_else(|| app.active_view.agent_id());
+                let target_agent = resolved_id.and_then(|id| app.agents.get_mut(&id));
+                if let Some(agent) = target_agent {
+                    agent.scrollback.push_block(RenderBlock::System(
+                        crate::scrollback::blocks::SystemMessageBlock::new(msg),
+                    ));
+                } else {
+                    app.show_toast(&msg);
+                }
+            }
+            if let Some(t) = toast {
+                app.show_toast(&t);
+            }
+            vec![]
+        }
     }
 }

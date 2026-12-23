@@ -1187,6 +1187,10 @@ fn dispatch_inner(action: Action, app: &mut AppView) -> Vec<Effect> {
         Action::ClearDeviceFeature(feature) => {
             super::settings::setters::set_device_feature(app, feature, None)
         }
+        Action::ComputerUseSubcommand(command) => vec![Effect::RunComputerUseSubcommand {
+            agent_id: app.active_view.agent_id(),
+            command,
+        }],
         Action::SetKeepTextSelection(v) => set_keep_text_selection(app, v),
         Action::SetScrollSpeed(v) => set_scroll_speed(app, v),
         Action::SetScrollMode(v) => set_scroll_mode(app, v),

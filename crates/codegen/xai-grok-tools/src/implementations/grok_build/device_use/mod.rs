@@ -12,12 +12,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::types::output::ImageContent;
 
-/// Whether the `browser` and `computer` tools are offered, and how the browser is set up.
+/// Whether the `browser`, `computer`, and `phone` tools are offered, and how browser/computer are set up.
 #[derive(Debug, Clone, Default)]
 pub struct DeviceUseConfig {
     pub browser: crate::implementations::grok_build::browser_use::BrowserUseConfig,
-    /// Offer the `computer` tool to the primary agent; only where it is supported (macOS).
-    pub computer: bool,
+    /// Offer the `computer` tool to the primary agent with `[toolset.computer]` configuration; only where supported (macOS).
+    pub computer: crate::implementations::grok_build::computer_use::ComputerUseConfig,
     /// Offer the `phone` tool to the primary agent.
     pub phone: bool,
 }

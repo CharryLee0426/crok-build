@@ -282,3 +282,7 @@ When steps have been completed, use `${{ tools.by_kind.plan }}` to mark each fin
 
 If all steps are complete, ensure you call `${{ tools.by_kind.plan }}` to mark all steps as `completed`.
 ${%- endif %}
+${%- if computer_use_prompt %}
+
+${{ computer_use_prompt }}
+${%- endif %}

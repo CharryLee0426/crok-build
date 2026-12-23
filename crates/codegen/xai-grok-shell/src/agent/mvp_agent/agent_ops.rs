@@ -2321,7 +2321,7 @@ impl MvpAgent {
         &self,
     ) -> xai_grok_tools::implementations::grok_build::device_use::DeviceUseConfig {
         use xai_grok_tools::implementations::grok_build::browser_use::BrowserUseConfig;
-        use xai_grok_tools::implementations::grok_build::computer_use;
+        use xai_grok_tools::implementations::grok_build::computer_use::{self, ComputerUseConfig};
         let cfg = self.cfg.borrow();
         let browser = if cfg.is_feature_enabled(crate::agent::config::Feature::BrowserUse) {
             BrowserUseConfig::Enabled {
@@ -2330,10 +2330,18 @@ impl MvpAgent {
         } else {
             BrowserUseConfig::Disabled
         };
+        let computer = if computer_use::is_supported()
+            && cfg.is_feature_enabled(crate::agent::config::Feature::ComputerUse)
+        {
+            ComputerUseConfig::Enabled {
+                params: cfg.toolset.computer.clone(),
+            }
+        } else {
+            ComputerUseConfig::Disabled
+        };
         xai_grok_tools::implementations::grok_build::device_use::DeviceUseConfig {
             browser,
-            computer: computer_use::is_supported()
-                && cfg.is_feature_enabled(crate::agent::config::Feature::ComputerUse),
+            computer,
             phone: cfg.is_feature_enabled(crate::agent::config::Feature::PhoneUse),
         }
     }

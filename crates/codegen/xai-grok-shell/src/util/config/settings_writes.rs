@@ -339,6 +339,74 @@ pub(super) fn write_feature_override(
     })
 }
 
+/// Persist or remove a `[toolset.computer]` key in the user `config.toml`.
+/// `None` removes the key so the default applies again.
+pub async fn set_computer_toolset_key(key: &'static str, value: Option<toml::Value>) -> Result<()> {
+    rewrite_user_config_locked("toolset.computer", move |path| {
+        write_computer_toolset_key(
+            path,
+            key,
+            value,
+            crate::util::config::persist::atomic_write_follow_bound,
+        )
+    })
+    .await
+}
+
+pub(super) fn write_computer_toolset_key(
+    path: &Path,
+    key: &str,
+    value: Option<toml::Value>,
+    write: impl FnOnce(&Path, &BoundDest, &str) -> std::io::Result<()>,
+) -> Result<()> {
+    let label = format!("toolset.computer.{key}");
+    rewrite_user_config_table(path, &label, write, |root| {
+        match value {
+            Some(val) => {
+                let toolset = root
+                    .entry("toolset".to_owned())
+                    .or_insert_with(|| toml::Value::Table(toml::map::Map::new()))
+                    .as_table_mut()
+                    .with_context(|| format!("{} [toolset] must be a table", path.display()))?;
+                let computer = toolset
+                    .entry("computer".to_owned())
+                    .or_insert_with(|| toml::Value::Table(toml::map::Map::new()))
+                    .as_table_mut()
+                    .with_context(|| {
+                        format!("{} [toolset.computer] must be a table", path.display())
+                    })?;
+                computer.insert(key.to_owned(), val);
+            }
+            None => {
+                if let Some(toolset) = root.get_mut("toolset").and_then(toml::Value::as_table_mut) {
+                    if let Some(computer) = toolset
+                        .get_mut("computer")
+                        .and_then(toml::Value::as_table_mut)
+                    {
+                        computer.remove(key);
+                        if computer.is_empty() {
+                            toolset.remove("computer");
+                        }
+                    }
+                    if toolset.is_empty() {
+                        root.remove("toolset");
+                    }
+                }
+            }
+        }
+        Ok(())
+    })
+}
+
+/// Read the effective `[toolset.computer]` configuration from disk (falling back to defaults).
+pub fn load_computer_params_sync() -> xai_grok_tools::implementations::grok_build::ComputerParams {
+    crate::util::config::load_effective_config_disk_only()
+        .ok()
+        .and_then(|root| root.get("toolset")?.get("computer").cloned())
+        .and_then(|val| val.try_into().ok())
+        .unwrap_or_default()
+}
+
 /// Persist `[ui].fork_secondary_model` via `update_config`. Caller must validate against the model catalog. Empty string restores the built-in default. A length over [`MAX_DEFAULT_MODEL_LEN`] returns `Err`.
 pub async fn set_fork_secondary_model(value: String) -> Result<()> {
     if value.len() > MAX_DEFAULT_MODEL_LEN {

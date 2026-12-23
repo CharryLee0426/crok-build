@@ -56,7 +56,11 @@ pub use bash::BashTool;
 pub use browser_use::{
     BROWSER_TOOL_NAME, BrowserParams, BrowserProfile, BrowserTool, BrowserUseConfig,
 };
-pub use computer_use::{COMPUTER_TOOL_NAME, ComputerTool};
+pub use computer_use::{
+    COMPUTER_ACCESS, COMPUTER_SENSITIVE_ACCESS, COMPUTER_TOOL_NAME, CaptureMode, CompanionSpeed,
+    ComputerParams, ComputerTool, ComputerUseConfig, InputMode, LiveBackendKind, PointerTolerance,
+    build_agent_computer_use_prompt,
+};
 pub use deploy_app::DEPLOY_APP_TOOL_NAME;
 pub use enter_plan_mode::EnterPlanModeTool;
 pub use exit_plan_mode::ExitPlanModeTool;

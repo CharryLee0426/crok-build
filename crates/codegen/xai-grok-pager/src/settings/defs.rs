@@ -1379,9 +1379,10 @@ pub fn default_settings() -> Vec<SettingMeta> {
             category: SettingCategory::Agent,
             owner: SettingOwner::Shell,
             label: "Computer use",
-            description: "Let Crok see the screen and use the mouse and keyboard (macOS). macOS \
-                          asks for Screen Recording and Accessibility permission. Applies to new \
-                          sessions.",
+            description: "Let Crok see the screen and use the mouse and keyboard in Freefall/Skydive \
+                          modes (dry-run, background AX, drive, or read-only guide) on macOS. Configure \
+                          modes, Private app capture, notes, instant commands, and doctor via /computer-use. \
+                          Applies to new sessions.",
             keywords: &[
                 "computer",
                 "desktop",
@@ -1391,6 +1392,10 @@ pub fn default_settings() -> Vec<SettingMeta> {
                 "screenshot",
                 "macos",
                 "automation",
+                "skydive",
+                "freefall",
+                "guide",
+                "background",
                 "tool",
                 "features",
             ],

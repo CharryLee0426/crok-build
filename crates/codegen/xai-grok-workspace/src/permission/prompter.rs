@@ -2224,4 +2224,16 @@ mod tests {
             .await;
         assert!(matches!(outcome, PromptOutcome::Error(_)));
     }
+
+    #[test]
+    fn computer_sensitive_access_never_gets_session_grant() {
+        use xai_grok_tools::implementations::grok_build::computer_use::{
+            COMPUTER_ACCESS, COMPUTER_SENSITIVE_ACCESS,
+        };
+        assert!(session_grant_label(COMPUTER_ACCESS).is_some());
+        assert!(
+            session_grant_label(COMPUTER_SENSITIVE_ACCESS).is_none(),
+            "quit/close/password computer actions must always ask per call"
+        );
+    }
 }
