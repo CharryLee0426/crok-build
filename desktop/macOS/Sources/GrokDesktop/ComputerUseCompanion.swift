@@ -4,6 +4,7 @@
 
 import AppKit
 import AVFoundation
+import Carbon
 import Combine
 import SwiftUI
 
