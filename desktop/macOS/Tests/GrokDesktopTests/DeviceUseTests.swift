@@ -240,6 +240,26 @@ final class DeviceUseTests: XCTestCase {
         let reloaded = DeviceUseSettings(configURL: url)
         XCTAssertEqual(reloaded.appNotes.apps["Safari"]?.first, "system Use Cmd+L for URL bar")
     }
+
+    func testLiveBackendSpeedAndAutoObserveSettingsPersist() {
+        let cfg = directory.appendingPathComponent("config.toml")
+        let settings = DeviceUseSettings(configURL: cfg)
+        XCTAssertTrue(settings.autoObserveAfterAct)
+        XCTAssertEqual(settings.companionSpeed, .fast)
+        XCTAssertEqual(settings.liveBackend, .auto)
+        XCTAssertTrue(settings.liveAudioOut)
+
+        _ = settings.command(.computer, arguments: "speed slow")
+        _ = settings.command(.computer, arguments: "auto-observe off")
+        _ = settings.command(.computer, arguments: "live backend gemini")
+        _ = settings.setLiveAudioOut(false)
+
+        let reloaded = DeviceUseSettings(configURL: cfg)
+        XCTAssertEqual(reloaded.companionSpeed, .slow)
+        XCTAssertFalse(reloaded.autoObserveAfterAct)
+        XCTAssertEqual(reloaded.liveBackend, .gemini)
+        XCTAssertFalse(reloaded.liveAudioOut)
+    }
 }
 
 // MARK: - Freefall / Skydive Computer Use Core & Overlay Tests
@@ -479,26 +499,7 @@ final class ComputerUseCoreTests: XCTestCase {
         XCTAssertEqual(ComputerFastStreamPlanner.extractSSEDelta(anth, format: .anthropicMessages), "press return\n")
     }
 
-    func testLiveBackendSpeedAndAutoObserveSettingsPersist() {
-        let cfg = directory.appendingPathComponent("config.toml")
-        let settings = DeviceUseSettings(configURL: cfg)
-        XCTAssertTrue(settings.autoObserveAfterAct)
-        XCTAssertEqual(settings.companionSpeed, .fast)
-        XCTAssertEqual(settings.liveBackend, .auto)
-        XCTAssertTrue(settings.liveAudioOut)
-
-        _ = settings.command(.computer, arguments: "speed slow")
-        _ = settings.command(.computer, arguments: "auto-observe off")
-        _ = settings.command(.computer, arguments: "live backend gemini")
-        _ = settings.setLiveAudioOut(false)
-
-        let reloaded = DeviceUseSettings(configURL: cfg)
-        XCTAssertEqual(reloaded.companionSpeed, .slow)
-        XCTAssertFalse(reloaded.autoObserveAfterAct)
-        XCTAssertEqual(reloaded.liveBackend, .gemini)
-        XCTAssertFalse(reloaded.liveAudioOut)
-
-        // Prompt builder includes fenced untrusted notes & Guide read-only rules.
+    func testGuidePromptTreatsAppNotesAsUntrusted() {
         let prompt = ComputerPromptBuilder.buildStreamingPlannerPrompt(
             mode: .guide,
             captureMode: .app,
