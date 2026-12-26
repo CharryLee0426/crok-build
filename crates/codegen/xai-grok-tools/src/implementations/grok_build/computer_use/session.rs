@@ -2062,7 +2062,9 @@ mod platform {
                     .ok_or_else(|| {
                         format!("stale_target: element #{n} not found in current table")
                     })?;
+                let (gx, gy) = entry.snapshot.center();
                 if bg {
+                    let pid = Some(entry.snapshot.pid);
                     match tokio::task::spawn_blocking(move || {
                         macos::ax_act_on_snapshot(&entry.snapshot, "press", None)
                     })
@@ -2071,8 +2073,6 @@ mod platform {
                     {
                         Ok(via) => Ok((via, format!("Pressed #{n}."))),
                         Err(_) => {
-                            let (gx, gy) = entry.snapshot.center();
-                            let pid = Some(entry.snapshot.pid);
                             macos::mouse_targeted(
                                 macos::LEFT_DOWN,
                                 gx,
@@ -2096,7 +2096,6 @@ mod platform {
                         }
                     }
                 } else {
-                    let (gx, gy) = entry.snapshot.center();
                     macos::mouse(macos::MOVED, gx, gy, macos::BUTTON_LEFT, 0, 0)?;
                     pause(35).await;
                     macos::mouse(macos::LEFT_DOWN, gx, gy, macos::BUTTON_LEFT, 1, 0)?;
