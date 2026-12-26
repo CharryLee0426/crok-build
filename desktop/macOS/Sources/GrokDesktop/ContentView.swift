@@ -77,6 +77,10 @@ struct ContentView: View {
         .onChange(of: store.showSearch) { _, visible in
             if visible { columnVisibility = .all } else { store.search = "" }
         }
+        .onChange(of: store.showInbox) { _, visible in
+            if visible { columnVisibility = .all }
+            else if store.minimalMode { columnVisibility = .detailOnly }
+        }
         .task {
             await store.refreshWorkspace()
             while !Task.isCancelled {

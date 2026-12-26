@@ -389,6 +389,7 @@ final class ComputerLiveSession {
     private var mode: Mode?
     private var wsTask: URLSessionWebSocketTask?
     private var recvTask: Task<Void, Never>?
+    var onDisconnect: (() -> Void)?
     private var audioOutEnabled = true
     private var lastFrameSentAt: Double = 0
     private var burstUntil: Double = 0
@@ -397,6 +398,7 @@ final class ComputerLiveSession {
     private var activeLabel = ""
 
     var isConnected: Bool { wsTask != nil }
+    private(set) var isActing = false
     var backendLabel: String { activeLabel }
     var isMuted: Bool { audioEngine.muted }
 
@@ -406,6 +408,7 @@ final class ComputerLiveSession {
 
     func start(backend: ComputerResolvedLiveBackend, audioOut: Bool) async throws -> String {
         stop()
+        try Task.checkCancellation()
         audioOutEnabled = audioOut
         activeLabel = backend.label
 
@@ -433,6 +436,7 @@ final class ComputerLiveSession {
 
             let setup = Self.geminiSetupPayload(model: model, systemPrompt: systemPrompt, audioOut: audioOut)
             try await sendJSON(setup)
+            try Task.checkCancellation()
             try? startAudio(sampleRate: 16_000)
 
         case .openAIRealtime(let apiKey, let model, let baseURL):
@@ -456,6 +460,7 @@ final class ComputerLiveSession {
 
             let update = Self.openAISessionUpdatePayload(systemPrompt: systemPrompt, audioOut: audioOut)
             try await sendJSON(update)
+            try Task.checkCancellation()
             try? startAudio(sampleRate: 24_000)
 
         case .fastStream:
@@ -464,9 +469,11 @@ final class ComputerLiveSession {
 
         // Send initial screen frame immediately so the live model sees the desktop on millisecond 0.
         if let obs = await host.liveObserve(includeElements: true), let jpeg = obs.jpegData {
+            try Task.checkCancellation()
             await pushRawJPEG(jpeg, mimeType: obs.mimeType)
         }
 
+        try Task.checkCancellation()
         recvTask = Task { [weak self] in
             await self?.receiveLoop()
         }
@@ -623,6 +630,7 @@ final class ComputerLiveSession {
         while let ws = wsTask, !Task.isCancelled {
             do {
                 let msg = try await ws.receive()
+                try Task.checkCancellation()
                 let rawText: String
                 switch msg {
                 case .string(let s): rawText = s
@@ -636,6 +644,7 @@ final class ComputerLiveSession {
                 if !Task.isCancelled {
                     host?.liveUpdateHUD(state: .error, text: error.localizedDescription, latencyMs: nil)
                     stop()
+                    onDisconnect?()
                 }
                 break
             }
@@ -752,16 +761,19 @@ final class ComputerLiveSession {
         let t0 = ProcessInfo.processInfo.systemUptime
         switch name {
         case "act", "draw":
+            isActing = true
+            defer { isActing = false }
             let lines = (args["lines"] as? [String] ?? []).prefix(12)
             var summaries: [String] = []
             var allOk = true
             for line in lines {
-                if host.liveIsStopped {
+                if Task.isCancelled || host.liveIsStopped {
                     allOk = false
                     summaries.append("stopped")
                     break
                 }
                 let res = await host.liveExecuteLine(line, confirmed: false)
+                if Task.isCancelled { return ["ok": false, "error": "stopped"] }
                 if !res.ok { allOk = false }
                 summaries.append(res.ok ? res.message : (res.error ?? "failed"))
             }
@@ -1114,6 +1126,7 @@ final class ComputerFastStreamPlanner {
             }
         }
 
+        try Task.checkCancellation()
         let totalMs = (ProcessInfo.processInfo.systemUptime - startedAt) * 1000
         if finalAnswer.isEmpty {
             finalAnswer = stoppedReason ?? "Completed \(totalActions) action(s)."

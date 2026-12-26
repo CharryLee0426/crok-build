@@ -34,6 +34,12 @@ export const PinIcon = (p: IconProps) => (
     <path d="M12 14v6" />
   </Icon>
 );
+export const InboxIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M3 12.5 6 5h12l3 7.5V18a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z" />
+    <path d="M3 12h5l2 3h4l2-3h5" />
+  </Icon>
+);
 export const ArchiveIcon = (p: IconProps) => (
   <Icon {...p}>
     <rect x="3.5" y="4.5" width="17" height="4" rx="1" />

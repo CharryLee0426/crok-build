@@ -9,6 +9,7 @@ import dev.chenli.crok.mobile.engine.CrokEngine
 import dev.chenli.crok.mobile.engine.delayedForDisplay
 import dev.chenli.crok.mobile.logic.ComputerAccount
 import dev.chenli.crok.mobile.logic.Forum
+import dev.chenli.crok.mobile.logic.SessionInbox
 import dev.chenli.crok.mobile.logic.SessionList
 import dev.chenli.crok.mobile.logic.SessionOrder
 import dev.chenli.crok.mobile.ui.ComputerState
@@ -47,6 +48,7 @@ data class SessionsUiState(
     val now: Long = 0,
     /** A Refresh is running (the top bar's spinner, pull to refresh). */
     val refreshing: Boolean = false,
+    val inbox: SessionInbox = SessionInbox(),
 ) {
     val searching: Boolean get() = query.isNotBlank()
 
@@ -76,6 +78,7 @@ data class SessionsUiState(
                 computers = computers.computers,
                 computer = computers.selected,
                 projects = projects,
+                inbox = computers.inbox,
                 archived = archived.orEmpty().filter { it.deviceId == selectedId },
                 query = query,
                 results = if (searching) Forum.search(projects, query) else emptyList(),

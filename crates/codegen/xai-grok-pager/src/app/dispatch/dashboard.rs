@@ -155,6 +155,34 @@ fn configure_dashboard_state(app: &mut AppView) {
         };
     }
 }
+/// Keep all dashboard access gates and membership loading. Opening the inbox only
+/// selects a row, never attaches to it or sends an answer.
+pub(super) fn dispatch_open_inbox(app: &mut AppView) -> Vec<Effect> {
+    let effects = if app.active_view == ActiveView::AgentDashboard {
+        vec![]
+    } else {
+        dispatch_open_dashboard(app)
+    };
+    if app.active_view == ActiveView::AgentDashboard
+        && let Some(d) = app.dashboard.as_mut()
+    {
+        if d.search_mode {
+            d.exit_search_mode();
+        }
+        d.restore_peek_viewport(&mut app.agents);
+        d.close_popup();
+        d.close_peek();
+        d.filter = crate::views::dashboard::Filter::Inbox;
+        d.list_focused = true;
+        d.last_send_at = None;
+        d.delete_confirm = None;
+        d.clear_manual_scroll();
+        d.focus_new_agent_button();
+        dispatch_dashboard_select(app, true);
+    }
+    effects
+}
+
 /// Open the dashboard view. Respects the [`crate::views::dashboard::dashboard_enabled`] feature flag (env var override and persisted setting).
 /// The dashboard is independent of leader mode: it renders local sessions from `app.agents`.
 /// When connected via a leader it also polls the leader roster (see the roster-poll gate in the event loop).
@@ -247,6 +275,9 @@ pub(super) fn dispatch_exit_dashboard(app: &mut AppView) -> Vec<Effect> {
     if let Some(d) = app.dashboard.as_mut() {
         d.restore_peek_viewport(&mut app.agents);
         d.close_popup();
+        if matches!(d.filter, crate::views::dashboard::Filter::Inbox) {
+            d.filter = crate::views::dashboard::Filter::None;
+        }
         if crate::slash::commands::exit::is_exit_alias(d.dispatch.text()) {
             d.dispatch.set_text("");
             d.error_toast = None;
@@ -434,6 +465,24 @@ pub(super) fn dispatch_dashboard_attach(
             surface_yolo_launch_block_notice(app, agent_id);
         }
         DashboardRowId::Roster { session_id } => {
+            if session_id.starts_with("relay:")
+                && app
+                    .dashboard
+                    .as_ref()
+                    .is_some_and(|d| matches!(d.filter, crate::views::dashboard::Filter::Inbox))
+            {
+                if app
+                    .remote_here
+                    .inbox
+                    .iter()
+                    .any(|s| s.relay_id == session_id && !s.working)
+                {
+                    // Never treat the other computer's path as a local working directory.
+                    return dispatch_dashboard_load_session(app, session_id, None);
+                }
+                app.show_toast(tl("Session is no longer waiting"));
+                return vec![];
+            }
             let (session_cwd, conversation_entry) = app
                 .leader_roster
                 .iter()
@@ -492,6 +541,13 @@ pub(super) fn dispatch_dashboard_overlay_exit(app: &mut AppView) -> Vec<Effect> 
     }
     clear_pending_overlay_stop(app);
     app.active_view = ActiveView::AgentDashboard;
+    if app
+        .dashboard
+        .as_ref()
+        .is_some_and(|d| matches!(d.filter, crate::views::dashboard::Filter::Inbox))
+    {
+        return dispatch_open_inbox(app);
+    }
     vec![]
 }
 /// Disarm a pending overlay stop-confirm (see [`dispatch_dashboard_overlay_stop`]).
@@ -1011,14 +1067,21 @@ pub(super) fn dispatch_dashboard_overlay_cycle(app: &mut AppView, delta: i32) ->
             }
         }
     };
-    if order.len() <= 1 {
-        return vec![];
-    }
-    let Some(idx) = order.iter().position(|id| *id == current) else {
+    let next_idx = if let Some(idx) = order.iter().position(|id| *id == current) {
+        (idx as i32 + delta).rem_euclid(order.len() as i32) as usize
+    } else if app.dashboard.as_ref().is_some_and(|d| {
+        d.attached_agent == Some(current)
+            && matches!(d.filter, crate::views::dashboard::Filter::Inbox)
+    }) {
+        // Visiting a result or answering a request removes it from the live inbox.
+        if delta < 0 {
+            order.len().saturating_sub(1)
+        } else {
+            0
+        }
+    } else {
         return vec![];
     };
-    let n = order.len() as i32;
-    let next_idx = (((idx as i32) + delta).rem_euclid(n)) as usize;
     let Some(&next_id) = order.get(next_idx) else {
         return vec![];
     };
@@ -1730,7 +1793,7 @@ pub(super) fn dashboard_focusables(app: &AppView) -> Vec<crate::views::dashboard
     } else {
         &app.dashboard_local_sessions
     };
-    let (rows, grouping) = if app.workspace_dashboard_enabled {
+    let (mut rows, grouping) = if app.workspace_dashboard_enabled {
         workspace_rows(app, &d.filter)
     } else {
         (
@@ -1746,6 +1809,13 @@ pub(super) fn dashboard_focusables(app: &AppView) -> Vec<crate::views::dashboard
             d.grouping,
         )
     };
+    if matches!(d.filter, crate::views::dashboard::Filter::Inbox) {
+        crate::views::dashboard::row::merge_remote_waits(
+            &mut rows,
+            &app.agents,
+            &app.remote_here.inbox,
+        );
+    }
     crate::views::dashboard::render::focusables(
         &rows,
         grouping,

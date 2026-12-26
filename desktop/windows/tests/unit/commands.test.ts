@@ -143,8 +143,16 @@ describe("the catalog keeps commands-parity.json's differences from the terminal
     expect(byName("login")?.description).toBe("Sign in to a model provider");
   });
 
-  it("offers browser, computer, phone use and remote control with an on/off switch", () => {
-    for (const name of ["browser-use", "computer-use", "phone-use", "remote"]) expect(byName(name)?.argumentHint, name).toBe("[on|off]");
+  it("lists the host's computer controls and the other device toggles", () => {
+    for (const name of ["browser-use", "phone-use", "remote"]) expect(byName(name)?.argumentHint, name).toBe("[on|off]");
+    expect(byName("computer-use")?.argumentHint).toBe("[on|off|mode|capture|do|companion|stop]");
+    expect(byName("computer-use")?.description).toContain("macOS host");
+  });
+
+  it("keeps Inbox available during a turn and takes /coordinate from the connected runtime", () => {
+    expect(turnPolicy("inbox", "")).toBe("runNow");
+    expect(byName("coordinate")).toBeUndefined();
+    expect(mergedCatalog([cmd("coordinate")]).find((c) => c.name === "coordinate")?.source).toBe("Harness");
   });
 });
 

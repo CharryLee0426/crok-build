@@ -847,6 +847,8 @@ pub enum Action {
     },
     /// Open the Agent Dashboard view (`/dashboard`, `Ctrl+\`, `grok dashboard`).
     OpenDashboard,
+    /// Open the dashboard focused on outstanding requests and unseen turn outcomes.
+    OpenInbox,
     /// Close the dashboard, returning to the previous `ActiveView`.
     ExitDashboard,
     /// Attach to a dashboard row: switches to that agent's view.
@@ -1740,7 +1742,8 @@ pub enum Effect {
     },
     /// Execute a `/computer-use` Freefall/Skydive subcommand off-thread (config writes, live session updates, instant actions, doctor, replay, stop).
     RunComputerUseSubcommand {
-        agent_id: Option<AgentId>,
+        /// Originating agent and session binding epoch. A view can be rebound in place.
+        agent_id: Option<(AgentId, u32)>,
         command: ComputerUseSubcommand,
     },
     /// Toggle mouse reporting off and on to unwedge xterm.js's button tracker
@@ -3384,7 +3387,7 @@ pub enum TaskResult {
     },
     /// One [`Effect::RunComputerUseSubcommand`] completed.
     ComputerUseSubcommandFinished {
-        agent_id: Option<AgentId>,
+        agent_id: Option<(AgentId, u32)>,
         toast: Option<String>,
         message: Option<String>,
     },

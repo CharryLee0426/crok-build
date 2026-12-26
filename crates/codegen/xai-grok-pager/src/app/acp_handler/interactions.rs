@@ -331,6 +331,7 @@ pub(super) fn handle_exit_plan_mode(
         agent.clear_kept_plan();
     }
     agent.plan_approval_view = Some(state);
+    agent.last_active_at = Some(std::time::Instant::now());
 
     agent.casual_commenting_range = None;
     agent.casual_editing_comment_id = None;

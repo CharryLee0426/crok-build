@@ -54,7 +54,8 @@ describe("parseRemoteSession", () => {
     expect(entry?.model).toBeUndefined();
     expect(entry?.usage).toBeUndefined();
     expect(parseRemoteSession({ sessionId: "relay:y", status: "waiting" })?.title).toBe("");
-    expect(needsInput(parseRemoteSession({ sessionId: "relay:y", status: "waiting" })!)).toBe(true);
+    expect(needsInput(parseRemoteSession({ sessionId: "relay:y", status: "waiting" })!), "offline").toBe(false);
+    expect(needsInput(parseRemoteSession({ sessionId: "relay:y", status: "waiting", running: true })!)).toBe(true);
   });
 
   it("refuses ids that are not relay ids", () => {

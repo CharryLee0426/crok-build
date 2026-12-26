@@ -49,6 +49,16 @@
     <string name="sessions_search">Rechercher</string>
     <string name="sessions_search_hint">Rechercher des sessions</string>
     <string name="sessions_working">en cours</string>
+    <string name="inbox_title">Boîte de réception</string>
+    <string name="inbox_computers">Tous les ordinateurs</string>
+    <string name="inbox_in_progress">%1$d en cours</string>
+    <string name="inbox_waiting">En attente de votre intervention</string>
+    <string name="inbox_next">Voir la suite</string>
+    <string name="inbox_errors">Échecs</string>
+    <string name="inbox_replies">Résultats non lus</string>
+    <string name="inbox_working">En cours</string>
+    <string name="inbox_empty">Tout est à jour</string>
+    <string name="sessions_needs_answer">Réponse requise</string>
     <string name="sessions_needs_approval">Approbation requise</string>
     <string name="sessions_you">"Vous : "</string>
     <string name="action_pin">Épingler</string>

@@ -136,6 +136,10 @@ function command(name: string, description: string, options: { hint?: string; al
 export const WINDOWS_WORDING: Record<string, [string, string]> = {
   multiline: ["Toggle Return for new lines and ⌘Return to send", "Toggle Enter for new lines and Ctrl+Enter to send"],
   remote: ["Remote control: follow and steer this Mac's tasks from your phone or the web", "Remote control: follow and steer this PC's tasks from your phone or the web"],
+  "computer-use": [
+    "Control computer use: toggle on/off, set Skydive/Freefall mode, capture scope, instant actions, or companion",
+    "Review computer use requests in Inbox. Run these controls on the macOS host.",
+  ],
   "phone-use": [
     "Turn phone use on or off: Crok uses your iPhone (through iPhone Mirroring) or Android phone (over adb)",
     "Turn phone use on or off: Crok uses your Android phone (over adb)",
@@ -149,6 +153,7 @@ export const DESKTOP_COMMANDS: readonly SlashCommand[] = [
   command("tutorial", "Quick tips to get the most out of Crok Build", { aliases: ["tour", "onboarding"] }),
   command("settings", "Open settings", { aliases: ["config", "preferences", "prefs"] }),
   command("dashboard", "Switch between your tasks and see which need you", { aliases: ["agents-dashboard", "sessions"] }),
+  command("inbox", "Review waiting sessions, errors and unread results"),
   command("workflows", "Browse and launch saved workflows"),
   command("plugins", "Manage installed plugins", { aliases: ["plugin"] }),
   command("btw", "Ask a side question without interrupting your task", { hint: "<question>" }),
@@ -216,7 +221,7 @@ export const DESKTOP_COMMANDS: readonly SlashCommand[] = [
   command("terminal", "Open a terminal in this project"),
   command("browser", "Open the side panel's browser", { hint: "[address or search]", aliases: ["web", "browse"] }),
   command("browser-use", "Turn browser use on or off: Crok works in web pages in your own browser", { hint: "[on|off]" }),
-  command("computer-use", "Turn computer use on or off: Crok sees the screen and uses the mouse and keyboard", { hint: "[on|off]" }),
+  command("computer-use", WINDOWS_WORDING["computer-use"][1], { hint: "[on|off|mode|capture|do|companion|stop]" }),
   command("phone-use", WINDOWS_WORDING["phone-use"][1], { hint: "[on|off]" }),
   command("remote", WINDOWS_WORDING.remote[1], { hint: "[on|off]" }),
   // Docs, account, and one-off maintenance.

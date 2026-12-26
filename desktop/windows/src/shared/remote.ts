@@ -32,30 +32,44 @@ export function remoteUsageCounts(usage: RemoteSessionUsage): TokenCounts {
   return { input: Math.max(0, usage.inputTokens - usage.cachedTokens), output: usage.outputTokens, cacheRead: usage.cachedTokens, cacheCreation: 0 };
 }
 
-export interface RemoteSessionEntry {
+export interface RemoteActivity {
+  status: string;
+  /** This session has a live host process. It may still be idle. */
+  running: boolean;
+  lastActivityAt: number;
+  pendingKind?: string;
+  unread?: boolean;
+  starting?: boolean;
+}
+
+function activity(json: Raw): RemoteActivity {
+  return {
+    status: typeof json.status === "string" ? json.status : "idle", running: json.running === true,
+    lastActivityAt: num(json.lastActivityAt), pendingKind: text(json.pendingKind),
+    unread: num(json.unread) > 0, starting: json.starting === true,
+  };
+}
+
+export interface RemoteSessionEntry extends RemoteActivity {
   /** `relay:<id>`, the session id a task opens it by. */
   sessionID: string;
   title: string;
   cwd: string;
-  status: string;
-  running: boolean;
-  lastActivityAt: number;
   model?: string;
   preview?: string;
   gitBranch?: string;
   usage?: RemoteSessionUsage;
 }
 
-export const isWorking = (entry: { status: string }) => entry.status === "running";
-export const needsInput = (entry: { status: string }) => entry.status === "waiting";
+export const isWorking = (entry: RemoteActivity) => entry.running && entry.status === "running";
+export const needsInput = (entry: RemoteActivity) => entry.running && entry.status === "waiting";
 
 export function parseRemoteSession(json: Raw): RemoteSessionEntry | null {
   const sessionID = text(json.sessionId);
   if (!sessionID || !sessionID.startsWith(REMOTE_SESSION_PREFIX)) return null;
   const cwd = typeof json.cwd === "string" ? json.cwd : "";
   return {
-    sessionID, cwd, title: text(json.title) ?? baseName(cwd), status: typeof json.status === "string" ? json.status : "idle",
-    running: json.running === true, lastActivityAt: num(json.lastActivityAt),
+    sessionID, cwd, title: text(json.title) ?? baseName(cwd), ...activity(json),
     model: text(json.model), preview: text(json.preview), gitBranch: text(json.gitBranch),
     usage: isObject(json.usage) ? parseRemoteUsage(json.usage) : undefined,
   };
@@ -84,9 +98,11 @@ export function parseRemoteComputers(payload: Raw): RemoteComputer[] {
 }
 
 /** One of this computer's sessions that another device started, as `x.ai/remote/sessions` lists it under `here`. */
-export interface StartedHereSession { sessionID: string; title: string; cwd: string; projectPath: string; status: string; lastActivityAt: number; from: string }
+export interface StartedHereSession extends RemoteActivity {
+  sessionID: string; title: string; cwd: string; projectPath: string; from: string; relayID?: string;
+}
 
-export const startedHereIsWorking = (s: StartedHereSession) => s.status === "running" || s.status === "waiting";
+export const startedHereIsWorking = (s: StartedHereSession) => isWorking(s) || needsInput(s);
 
 /** `here.sessions`; null when the list has no `here` (an older crok). */
 export function parseStartedHere(payload: Raw): StartedHereSession[] | null {
@@ -97,9 +113,11 @@ export function parseStartedHere(payload: Raw): StartedHereSession[] | null {
     if (!sessionID || isRemoteSession(sessionID)) continue;
     const cwd = typeof json.cwd === "string" ? json.cwd : "";
     const projectPath = text(json.projectPath) ?? cwd;
+    const relayID = text(json.relayId);
     out.push({
-      sessionID, cwd, projectPath, title: text(json.title) ?? baseName(projectPath), status: typeof json.status === "string" ? json.status : "idle",
-      lastActivityAt: num(json.lastActivityAt), from: text(isObject(json.startedFrom) ? json.startedFrom.name : undefined) ?? "",
+      sessionID, cwd, projectPath, title: text(json.title) ?? baseName(projectPath), ...activity(json),
+      relayID: relayID && isRemoteSession(relayID) && relayID !== REMOTE_SESSION_PREFIX ? relayID : undefined,
+      from: text(isObject(json.startedFrom) ? json.startedFrom.name : undefined) ?? "",
     });
   }
   return out;

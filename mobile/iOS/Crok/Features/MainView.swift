@@ -22,6 +22,9 @@ struct MainView: View {
                     .navigationDestination(for: SessionRoute.self) { route in
                         SessionScreen(route: route)
                     }
+                    .navigationDestination(for: InboxRoute.self) { _ in
+                        SessionInboxView()
+                    }
                     .navigationDestination(for: ProjectRoute.self) { route in
                         ProjectSessionsView(projectKey: route.key)
                     }

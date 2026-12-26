@@ -247,45 +247,85 @@ pub(crate) fn running_subagent_metas(
     session_dir: &Path,
     parent_session_id: &str,
 ) -> Vec<ResumeSubagent> {
-    let dir = session_dir.join("subagents");
-    let Ok(entries) = std::fs::read_dir(dir) else {
+    child_records(session_dir, parent_session_id)
+        .into_iter()
+        .filter(|record| record.status == "running")
+        .map(|record| record.child)
+        .collect()
+}
+
+/// Only assignment metadata belongs in a status report. Prompts, errors and transcripts may
+/// contain sensitive input. Use the same parent check for status and resume.
+#[derive(Deserialize)]
+struct ChildRecord {
+    parent_session_id: String,
+    status: String,
+    #[serde(default)]
+    started_at: String,
+    #[serde(flatten)]
+    child: ResumeSubagent,
+}
+
+fn child_records(session_dir: &Path, parent_session_id: &str) -> Vec<ChildRecord> {
+    let Ok(entries) = std::fs::read_dir(session_dir.join("subagents")) else {
         return Vec::new();
     };
-    let mut out = Vec::new();
-    for entry in entries.flatten() {
-        let meta_path = entry.path().join("meta.json");
-        let Ok(data) = std::fs::read_to_string(&meta_path) else {
-            continue;
-        };
-        let Ok(meta) = serde_json::from_str::<serde_json::Value>(&data) else {
-            continue;
-        };
-        if meta.get("status").and_then(|s| s.as_str()) != Some("running") {
-            continue;
-        }
-        if meta.get("parent_session_id").and_then(|s| s.as_str()) != Some(parent_session_id) {
-            continue;
-        }
-        let Some(subagent_id) = meta
-            .get("subagent_id")
-            .and_then(|s| s.as_str())
-            .map(str::to_string)
-        else {
-            continue;
-        };
-        out.push(ResumeSubagent {
-            subagent_id,
-            subagent_type: meta
-                .get("subagent_type")
-                .and_then(|s| s.as_str())
-                .map(str::to_string),
-            description: meta
-                .get("description")
-                .and_then(|s| s.as_str())
-                .map(str::to_string),
-        });
+    entries
+        .flatten()
+        .filter_map(|entry| {
+            let file = std::fs::File::open(entry.path().join("meta.json")).ok()?;
+            let record =
+                serde_json::from_reader::<_, ChildRecord>(std::io::BufReader::new(file)).ok()?;
+            (record.parent_session_id == parent_session_id).then_some(record)
+        })
+        .collect()
+}
+
+/// Read the last recorded state without resuming children or asking the model to infer progress.
+pub(crate) fn coordination_status(session_dir: &Path, parent_session_id: &str) -> String {
+    use std::fmt::Write as _;
+    const LIMIT: usize = 20;
+    let mut records = child_records(session_dir, parent_session_id);
+    if records.is_empty() {
+        return "No recorded child sessions. Use /coordinate <objective> to delegate work."
+            .to_owned();
     }
-    out
+    fn rank(status: &str) -> u8 {
+        match status {
+            "failed" => 0,
+            "running" => 1,
+            "cancelled" => 2,
+            _ => 3,
+        }
+    }
+    records.sort_by(|a, b| {
+        rank(&a.status)
+            .cmp(&rank(&b.status))
+            .then_with(|| b.started_at.cmp(&a.started_at))
+            .then_with(|| a.child.subagent_id.cmp(&b.child.subagent_id))
+    });
+    let mut report = format!("Child sessions · {} recorded", records.len());
+    for record in records.iter().take(LIMIT) {
+        let child = &record.child;
+        let label = |s: &str| {
+            one_line(s)
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(120)
+                .collect::<String>()
+        };
+        let _ = write!(
+            report,
+            "\n- {} · {} · {}",
+            label(&record.status),
+            label(&child.subagent_id),
+            label(child.description.as_deref().unwrap_or("Untitled"))
+        );
+    }
+    if records.len() > LIMIT {
+        let _ = write!(report, "\n… {} more", records.len() - LIMIT);
+    }
+    report
 }
 
 fn write_resumed_task_line(body: &mut String, item: &ResumeTask) {
@@ -403,6 +443,36 @@ fn one_line(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn coordination_status_reports_only_this_parents_child_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        for (id, parent, status) in [
+            ("a", "this", "completed"),
+            ("b", "this", "running"),
+            ("c", "this", "failed"),
+            ("d", "other", "failed"),
+        ] {
+            let path = dir.path().join("subagents").join(id);
+            std::fs::create_dir_all(&path).unwrap();
+            std::fs::write(
+                path.join("meta.json"),
+                serde_json::json!({
+                    "parent_session_id": parent, "subagent_id": id, "status": status,
+                    "description": "Build\napp", "prompt": "private", "error": "private",
+                })
+                .to_string(),
+            )
+            .unwrap();
+        }
+        let report = coordination_status(dir.path(), "this");
+        assert_eq!(
+            report,
+            "Child sessions · 3 recorded\n- failed · c · Build app\n- running · b · Build app\n- completed · a · Build app"
+        );
+        assert_eq!(running_subagent_metas(dir.path(), "this").len(), 1);
+        assert!(coordination_status(dir.path(), "absent").contains("/coordinate <objective>"));
+    }
 
     #[test]
     fn format_skips_empty() {

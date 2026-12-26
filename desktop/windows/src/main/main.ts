@@ -399,6 +399,7 @@ function buildMenu(): void {
       ...(app.isPackaged ? [] : [{ type: "separator" as const }, { role: "toggleDevTools" as const }, { role: "reload" as const }]),
     ] },
     { label: "&Task", submenu: [
+      menuItem("Next in Inbox", "next-inbox", a),
       menuItem("Plan Mode", "plan-mode", a), menuItem("Stop", "stop-turn", a), { type: "separator" },
       menuItem("Resume Session…", "resume", {}), menuItem("Usage", "usage", {}),
     ] },

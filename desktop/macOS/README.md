@@ -29,6 +29,22 @@ replaces an installed file, and removes only its own link. If the app moves,
 Settings offers to repair the link. The terminal in the side panel runs the app's
 `crok` even with the switch off, unless another `crok` comes earlier in `PATH`.
 
+## Session Inbox
+
+Open **Inbox** in the sidebar or type `/inbox` to find decisions across projects and connected computers.
+The badge counts sessions with a pending request, a failure, or an unread result.
+Pending requests come first, oldest first. Failures and unread results follow, newest first
+within each group. Expand **Working** to check running tasks without adding them to the badge.
+
+Select a row or press **⌥⌘I** for **Task › Next in Inbox**. Switching keeps your draft in
+its original conversation. Opening a request leaves the decision to you in its existing
+approval or question card. A computer action that needs the companion’s confirmation
+still uses its on-screen prompt. The companion’s emergency stop applies to local turns
+using the computer even when you have switched to another task.
+
+When the harness offers `/coordinate`, use `/coordinate <objective>` to delegate work
+and `/coordinate status` to review child sessions in the current conversation.
+
 ## Updates
 
 **Crok Desktop › Check for Updates…** (also at the bottom of Settings) looks for

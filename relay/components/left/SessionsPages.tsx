@@ -4,10 +4,11 @@
  * The left column's session pages (mobile/DESIGN.md "Web"): the selected computer's projects as groups with topics
  * (the root, with the computer switcher), one project's topics, and the computer's archived sessions.
  */
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode, RefObject } from "react";
-import type { Computer } from "@/lib/computers";
+import type { Computer, sessionInbox } from "@/lib/computers";
 import { groupUnread, sessionMatches, unreadIds } from "@/lib/computers";
 import { formatRelative } from "@/lib/format";
 import { moveItem, reorderWithin } from "@/lib/order";
@@ -20,8 +21,10 @@ import {
   ArrowUpIcon,
   ChatsIcon,
   ChevronDownIcon,
+  ChevronRightIcon,
   ComposeIcon,
   ComputerIcon,
+  InboxIcon,
   MoreIcon,
   PinIcon,
   PlusIcon,
@@ -200,6 +203,8 @@ export function SessionsRootPage({
   onEditing,
   activeId,
   onOpenProject,
+  inbox,
+  onOpenInbox,
   onOpenArchived,
   onOpenProfile,
   otherUnread,
@@ -220,6 +225,8 @@ export function SessionsRootPage({
   onEditing: (editing: boolean) => void;
   activeId?: string;
   onOpenProject: (key: string) => void;
+  inbox: ReturnType<typeof sessionInbox>;
+  onOpenInbox: () => void;
   onOpenArchived: () => void;
   onOpenProfile: () => void;
   /** Unread on the other computers: the Profile button's badge. */
@@ -532,6 +539,29 @@ export function SessionsRootPage({
       ) : null}
       <SearchField value={query} onChange={onQuery} placeholder={t("search_sessions")} />
       <div ref={scrollerRef} className="scroll-quiet min-h-0 flex-1 overflow-y-auto pb-2">
+        {loaded && computers.length > 0 && !searching && !editing ? (
+          <button
+            type="button"
+            onClick={onOpenInbox}
+            className="mx-1.5 flex w-[calc(100%-0.75rem)] items-center gap-3 rounded-xl px-2.5 py-2 text-left hover:bg-hover focus-visible:bg-hover"
+          >
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent/10 text-accent-text">
+              <InboxIcon size={23} />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[15.5px] font-semibold">{t("inbox")}</span>
+              <span className="block truncate text-[13px] text-muted">
+                {t("inbox_scope")}{inbox.running.length ? ` · ${t("inbox_running")} ${inbox.running.length}` : ""}
+              </span>
+            </span>
+            {inbox.count > 0 ? (
+              <span className="rounded-full bg-accent px-2 py-0.5 text-xs font-semibold tabular-nums text-accent-fg">
+                {inbox.count}
+              </span>
+            ) : null}
+            <ChevronRightIcon size={17} className="shrink-0 text-faint" />
+          </button>
+        ) : null}
         {body}
       </div>
       {editing ? (
@@ -813,6 +843,90 @@ export function ArchivedPage({
             })}
           </ul>
         )}
+      </div>
+    </div>
+  );
+}
+
+/** One return point across projects. Selecting an item uses its existing transcript and decision controls. */
+export function InboxPage({
+  inbox,
+  data,
+  actions,
+  activeId,
+  onBack,
+  query,
+  onQuery,
+}: {
+  inbox: ReturnType<typeof sessionInbox>;
+  data: LeftData;
+  actions: LeftActions;
+  activeId?: string;
+  onBack: () => void;
+  query: string;
+  onQuery: (query: string) => void;
+}) {
+  const { t } = useI18n();
+  const needle = query.trim().toLowerCase();
+  const matching = (rows: SessionRow[]) =>
+    needle ? rows.filter((row) => sessionMatches(row, needle) || row.deviceName.toLowerCase().includes(needle)) : rows;
+  const sections = [
+    { key: "inbox_waiting", rows: matching(inbox.waiting) },
+    { key: "inbox_failed", rows: matching(inbox.failed) },
+    { key: "inbox_results", rows: matching(inbox.results) },
+    { key: "inbox_running", rows: matching(inbox.running) },
+  ] as const;
+  const reviewable = sections
+    .filter(({ key }) => key !== "inbox_running")
+    .flatMap(({ rows }) => rows);
+  const current = reviewable.findIndex((row) => row._id === activeId);
+  const next = reviewable[current + 1] ?? (current > 0 ? reviewable[0] : undefined);
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <PageHeader
+        onBack={onBack}
+        title={t("inbox")}
+        subtitle={data.connection === "live" ? t("inbox_scope") : (
+          <ComputerStatus computer={{ online: false, lastSeenAt: null }} connection={data.connection} now={data.now} />
+        )}
+        trailing={next ? (
+          <Link
+            href={`/sessions/${next._id}`}
+            title={next.title}
+            className="flex items-center gap-1 rounded-full px-3 py-2 text-sm font-semibold text-accent-text hover:bg-hover"
+          >
+            {t("inbox_next")} <ChevronRightIcon size={16} />
+          </Link>
+        ) : null}
+      />
+      <SearchField value={query} onChange={onQuery} placeholder={t("search_sessions")} />
+      <div className="scroll-quiet min-h-0 flex-1 overflow-y-auto pb-2">
+        {data.groups === undefined ? <SkeletonRows /> : sections.every(({ rows }) => !rows.length) ? (
+          <EmptyState icon={<InboxIcon size={34} />} title={needle ? t("no_results") : t("inbox_empty")} />
+        ) : sections.map(({ key, rows }) => rows.length ? (
+          <section key={key} className="px-1.5">
+            <h3 className="flex items-center gap-2 px-2.5 pb-1 pt-3 text-[13px] font-semibold text-muted">
+              {t(key)} <span className="tabular-nums text-faint">{rows.length}</span>
+            </h3>
+            <ul>
+              {rows.map((row) => {
+                const { quick, menu } = topicActions(t, row, actions);
+                menu.push({
+                  label: t("menu_new_session"),
+                  icon: <ComposeIcon size={17} />,
+                  separated: true,
+                  disabled: !row.deviceOnline,
+                  onSelect: () => actions.newSession({ deviceId: row.deviceId, path: row.projectPath }),
+                });
+                return (
+                  <TopicRow key={row._id} row={row} now={data.now} active={row._id === activeId}
+                    showsProject showsComputer quick={quick} menu={menu} />
+                );
+              })}
+            </ul>
+          </section>
+        ) : null)}
       </div>
     </div>
   );

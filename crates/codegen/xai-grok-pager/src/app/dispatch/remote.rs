@@ -100,7 +100,11 @@ pub(in crate::app) fn remote_sessions_changed(
         ActiveView::Agent(agent_id) => Some(agent_id),
         _ => None,
     };
-    let mut changed = false;
+    let mut changed = app.active_view == ActiveView::AgentDashboard
+        && app
+            .dashboard
+            .as_ref()
+            .is_some_and(|d| matches!(d.filter, crate::views::dashboard::Filter::Inbox));
     for (agent_id, agent) in &mut app.agents {
         if let Some(ActiveModal::Remote { state }) = agent.active_modal.as_mut()
             && state.list_changed(payload)

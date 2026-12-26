@@ -27,6 +27,7 @@ enum KeyboardShortcutCatalog {
             Entry(action: "New task", keys: ["⌘", "N"]),
             Entry(action: "Open project…", keys: ["⇧", "⌘", "O"]),
             Entry(action: "Search tasks", keys: ["⌘", "K"]),
+            Entry(action: "Next in Inbox", keys: ["⌥", "⌘", "I"]),
             Entry(action: "Command palette", keys: ["⇧", "⌘", "P"]),
             Entry(action: "Show or hide the sidebar", keys: ["⌘", "B"]),
             Entry(action: "Settings", keys: ["⌘", ","]),

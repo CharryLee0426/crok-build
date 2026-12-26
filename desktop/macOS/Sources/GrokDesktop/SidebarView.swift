@@ -28,6 +28,10 @@ struct SidebarView: View {
             .padding(.horizontal, 18).padding(.top, 16).padding(.bottom, 16)
             VStack(spacing: 1) {
                 SidebarNavigationRow(title: L10n.t("new_task_row", "New task"), icon: "square.and.pencil", shortcut: "⌘N") { store.newTask() }
+                SidebarNavigationRow(title: L10n.t("inbox_title", "Inbox"), icon: "tray", badge: store.sessionInbox.items.count, isActive: store.showInbox) {
+                    store.showInbox.toggle()
+                }
+                .popover(isPresented: $store.showInbox, arrowEdge: .trailing) { InboxPopover(store: store) }
                 SidebarNavigationRow(title: L10n.t("search", "Search"), icon: "magnifyingglass", shortcut: "⌘K", isActive: store.showSearch) { store.showSearch.toggle() }
                 SidebarNavigationRow(title: L10n.t("commands_row", "Commands"), icon: "command", shortcut: "⇧⌘P") { store.showCommandPalette = true }
                 SidebarNavigationRow(title: L10n.t("skills_tools", "Skills & tools"), icon: "square.grid.2x2") { store.featurePanel = .skills }
@@ -283,6 +287,7 @@ private struct SidebarNavigationRow: View {
     let title: String
     let icon: String
     var shortcut = ""
+    var badge = 0
     var isActive = false
     let action: () -> Void
     @State private var hovered = false
@@ -293,6 +298,11 @@ private struct SidebarNavigationRow: View {
                 Image(systemName: icon).font(.system(size: 13)).frame(width: 18)
                 Text(title)
                 Spacer()
+                if badge > 0 {
+                    Text("\(badge)").font(.system(size: 11, weight: .semibold)).monospacedDigit()
+                        .foregroundStyle(Theme.accent).padding(.horizontal, 7).padding(.vertical, 2)
+                        .background(Theme.accent.opacity(0.12), in: Capsule())
+                }
                 if hovered && !shortcut.isEmpty { Text(shortcut).font(.system(size: 11)).foregroundStyle(Theme.muted) }
             }
             .font(.system(size: 13)).padding(.horizontal, 8).frame(height: 30).contentShape(Rectangle())
@@ -679,5 +689,114 @@ private struct SidebarCaptionLabelStyle: LabelStyle {
             configuration.icon.font(.system(size: 9))
             configuration.title.font(.system(size: 11)).lineLimit(1).truncationMode(.middle)
         }.foregroundStyle(Theme.muted)
+    }
+}
+
+/// A short, live list independent of folder order, pins, search, and collapsed projects.
+private struct InboxPopover: View {
+    @ObservedObject var store: AppStore
+    @ObservedObject private var language = L10n.state
+    @State private var showWorking = false
+
+    var body: some View {
+        let inbox = store.sessionInbox
+        let current = store.state.selectedConversationID
+        let visible = inbox.items + (showWorking ? inbox.working : [])
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label(L10n.t("inbox_title", "Inbox"), systemImage: "tray").font(.headline)
+                Spacer()
+                if !inbox.working.isEmpty {
+                    Button { showWorking.toggle() } label: {
+                        HStack(spacing: 4) {
+                            Text("\(SessionInbox.Reason.working.title) · \(inbox.working.count)").monospacedDigit()
+                            Image(systemName: showWorking ? "chevron.up" : "chevron.down").font(.caption)
+                        }.font(.callout).foregroundStyle(Theme.muted)
+                    }.buttonStyle(.plain)
+                }
+            }
+            Divider()
+            if visible.isEmpty {
+                Label(L10n.t("inbox_empty", "You’re all caught up."), systemImage: "checkmark.circle")
+                    .foregroundStyle(Theme.muted).padding(.vertical, 12)
+            } else {
+                TimelineView(.periodic(from: .now, by: 60)) { context in
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            ForEach(visible) { item in
+                                InboxRow(item: item, now: context.date, selected: current != nil && item.taskID == current) {
+                                    open(item)
+                                }
+                            }
+                        }
+                    }
+                }
+                .frame(height: CGFloat(min(7, visible.count)) * 50)
+                if let next = inbox.next(excluding: current) {
+                    Divider()
+                    Button { open(next) } label: {
+                        HStack {
+                            Text(L10n.t("inbox_next", "Next in Inbox"))
+                            Spacer()
+                            Text("⌥⌘I").foregroundStyle(Theme.muted)
+                        }.contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(14).frame(width: 350)
+    }
+
+    private func open(_ item: SessionInbox.Item) {
+        store.openInboxItem(item)
+    }
+}
+
+private struct InboxRow: View {
+    let item: SessionInbox.Item
+    let now: Date
+    let selected: Bool
+    let action: () -> Void
+    @State private var hovered = false
+
+    private var icon: String {
+        switch item.reason {
+        case .computer: return "cursorarrow.rays"
+        case .permission, .waiting: return "hand.raised"
+        case .question: return "questionmark.bubble"
+        case .failed: return "exclamationmark.triangle"
+        case .unread: return "envelope"
+        case .working: return "clock"
+        }
+    }
+
+    private var tint: Color {
+        switch item.reason {
+        case .unread: return Theme.accent
+        case .working: return Theme.muted
+        case .failed: return Theme.red
+        default: return .orange
+        }
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 9) {
+                Image(systemName: icon).frame(width: 16).foregroundStyle(tint)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(item.title).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                    Text("\(item.reason.title) · \(item.location)")
+                        .font(.system(size: 11)).foregroundStyle(Theme.muted).lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                Text(RelativeTime.short(item.date, now: now)).font(.system(size: 11)).monospacedDigit()
+                    .foregroundStyle(Theme.muted)
+            }
+            .padding(.horizontal, 8).frame(height: 50).contentShape(Rectangle())
+            .background(selected || hovered ? Theme.hover : .clear, in: RoundedRectangle(cornerRadius: 7))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .help("\(item.title) · \(item.reason.title) · \(item.location)")
     }
 }

@@ -94,6 +94,8 @@ export interface RequestOptions {
 export const HELPER_ENVIRONMENT: Record<string, string> = { CROK_REMOTE_BRIDGE: "0" };
 
 export class AcpClient {
+  /** A session hosted by a different process on this computer keeps its local id on disk. */
+  localViewer?: { local: string; relay: string };
   onNotification?: (method: string, params: JsonObject) => void;
   onRequest?: (id: number | string, method: string, params: JsonObject) => void;
   onDisconnect?: (reason: string) => void;
@@ -143,15 +145,20 @@ export class AcpClient {
       options.signal?.addEventListener("abort", () => this.complete(key, new AcpError("Cancelled", "cancelled")), { once: true });
       this.pending.set(key, entry);
       try {
-        this.transport.send({ jsonrpc: "2.0", id, method, params });
+        this.transport.send({ jsonrpc: "2.0", id, method, params: this.viewerParams(params) });
       } catch (error) {
         this.complete(key, error instanceof Error ? error : new Error(String(error)));
       }
     });
   }
 
+  private viewerParams(params: JsonObject): JsonObject {
+    const viewer = this.localViewer;
+    return viewer && params.sessionId === viewer.local ? { ...params, sessionId: viewer.relay } : params;
+  }
+
   notify(method: string, params: JsonObject = {}): void {
-    this.send({ jsonrpc: "2.0", method, params });
+    this.send({ jsonrpc: "2.0", method, params: this.viewerParams(params) });
   }
 
   respond(id: number | string, result: JsonObject): void {
@@ -181,7 +188,9 @@ export class AcpClient {
   private receive(message: RpcMessage): void {
     if (!this.running) return;
     if (typeof message.method === "string") {
-      const params = (message.params && typeof message.params === "object" ? message.params : {}) as JsonObject;
+      let params = (message.params && typeof message.params === "object" ? message.params : {}) as JsonObject;
+      const viewer = this.localViewer;
+      if (viewer && params.sessionId === viewer.relay) params = { ...params, sessionId: viewer.local };
       if (message.id !== undefined && message.id !== null) {
         if (this.onRequest) this.onRequest(message.id, message.method, params);
         else this.respondError(message.id, -32601, `Unsupported client method: ${message.method}`);

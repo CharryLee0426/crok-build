@@ -24,6 +24,42 @@ pub struct HeaderUpgradeCta<'a> {
     /// The promo's trimmed `cta.caption` value; painted only when `pinned` is set.
     pub caption: Option<&'a str>,
 }
+pub(super) fn render_inbox_header(
+    buf: &mut Buffer,
+    area: Rect,
+    theme: &Theme,
+    rows: &[DashboardRow],
+    running: usize,
+) {
+    if area.area() == 0 {
+        return;
+    }
+    let count = |state| rows.iter().filter(|row| row.state == state).count();
+    let bg = Style::default().bg(theme.bg_base);
+    let dim = theme.dim().bg(theme.bg_base);
+    let mut spans = vec![
+        Span::styled(
+            tl("Inbox"),
+            bg.fg(theme.text_primary).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(tl("  Esc · all sessions"), dim),
+    ];
+    for (n, label, color) in [
+        (count(RowState::NeedsInput), tl("waiting"), theme.warning),
+        (count(RowState::Failed), tl("failed"), theme.accent_error),
+        (
+            count(RowState::Completed),
+            tl("unread"),
+            theme.accent_success,
+        ),
+        (running, tl("working"), theme.gray),
+    ] {
+        if n > 0 {
+            spans.push(Span::styled(format!("   {n} {label}"), bg.fg(color)));
+        }
+    }
+    buf.set_line(area.x, area.y, &Line::from(spans), area.width);
+}
 /// Paint the dashboard header into `area` and write `location_hit` / `upgrade_cta_hit`.
 pub(super) fn render_header(
     buf: &mut Buffer,

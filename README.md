@@ -15,6 +15,7 @@ any company. Install a [release](https://github.com/CharryLee0426/crok-build/rel
 or build it from this checkout.
 
 [What Crok includes](#what-crok-includes) ·
+[Managing several sessions](#managing-several-sessions) ·
 [Building from source](#building-from-source) ·
 [macOS desktop app](#macos-desktop-app) ·
 [Windows desktop app](#windows-desktop-app) ·
@@ -72,6 +73,36 @@ or build it from this checkout.
 
 Model ids, theme ids, the Rust crate names (`xai-grok-*`), and config file names
 keep their existing names for compatibility with existing configs and sessions.
+
+## Managing several sessions
+
+Use one conversation to coordinate a goal, then check the **Inbox** to see
+which sessions need you. In a conversation with subagents enabled, try
+
+```text
+/coordinate Investigate the failing build and review the release notes in parallel. Verify both and report blockers together.
+/coordinate status
+```
+
+The first command asks the agent to delegate independent work and verify the
+results. The second reads this conversation’s saved child-session records
+without a model request. Each child can use tokens and tools.
+
+| Client | Find the next decision |
+| --- | --- |
+| Full-screen terminal | Type `/inbox`, then press Enter on a session. Use `Ctrl+\` to return. |
+| macOS desktop | Choose **Inbox** in the sidebar or press **⌥⌘I**. |
+| Windows desktop | Choose **Inbox** in the sidebar or press **Ctrl+Alt+I**. |
+| Web, iOS and Android | Open **Inbox** from Sessions and choose **Review next**. |
+
+Requests come first, then failures and unread results. Running sessions
+stay out of the badge. Open the session to answer or approve. For work on
+another computer, set up [remote control](#remote-control) on that computer.
+Switching conversations leaves Live screen sharing active. Stop it with
+`/computer-use stop` before switching operators.
+
+See the [session coordination design and review](SESSION_COORDINATION.md)
+for scope, safety limits and a walkthrough.
 
 ## Building from source
 

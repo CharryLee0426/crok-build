@@ -15,6 +15,23 @@ use xai_grok_i18n::tlm;
 
 pub struct DashboardCommand;
 
+pub struct InboxCommand;
+
+impl SlashCommand for InboxCommand {
+    slash_meta! {
+        name: "inbox",
+        description: tlm("Review waiting sessions, errors and unread results"),
+        usage: "/inbox",
+        mode_support: ModeSupport::FullscreenOnly(Remedy::SwitchMode {
+            why: tlm("minimal is single-session"),
+        }),
+    }
+
+    fn run(&self, _ctx: &mut CommandExecCtx, _args: &str) -> CommandResult {
+        CommandResult::Action(Action::OpenInbox)
+    }
+}
+
 impl SlashCommand for DashboardCommand {
     slash_meta! {
         name: "dashboard",

@@ -135,6 +135,12 @@ fn mode_specific_builtin_refusals_are_pinned() {
                     .to_string()
             ),
             (
+                "inbox",
+                "/inbox isn't available in minimal mode (minimal is single-session). \
+                 Run /fullscreen to switch this session."
+                    .to_string()
+            ),
+            (
                 "jump",
                 "/jump isn't available in minimal mode \
                  (minimal scrolls with your terminal's native scrollback). \

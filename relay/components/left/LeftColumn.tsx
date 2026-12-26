@@ -11,7 +11,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { api } from "@/convex/_generated/api";
-import { computerList, groupUnread, resolveComputer } from "@/lib/computers";
+import { computerList, groupUnread, resolveComputer, sessionInbox } from "@/lib/computers";
 import { newSessionHref } from "@/lib/new-session";
 import { useConnection } from "../chrome";
 import { useI18n } from "../I18nProvider";
@@ -20,7 +20,7 @@ import { useSettings } from "../Settings";
 import { useToast } from "../Toast";
 import { useNow } from "../ui";
 import { AppearancePage, DevicesPage, LanguagePage, ProfilePage } from "./ProfilePages";
-import { ArchivedPage, ProjectPage, SessionsRootPage } from "./SessionsPages";
+import { ArchivedPage, InboxPage, ProjectPage, SessionsRootPage } from "./SessionsPages";
 import type { LeftActions, LeftData, LeftPage } from "./types";
 
 export type LeftInitial = {
@@ -60,6 +60,7 @@ export function LeftColumnView({
     return start;
   });
   const top = stack[stack.length - 1];
+  const inbox = useMemo(() => sessionInbox(data.groups ?? []), [data.groups]);
 
   const groups = useMemo(
     () => (data.groups ? data.groups.filter((g) => g.deviceId === selectedId) : undefined),
@@ -130,11 +131,25 @@ export function LeftColumnView({
             onEditing={setEditing}
             activeId={activeId}
             onOpenProject={(key) => push({ kind: "project", key })}
+            inbox={inbox}
+            onOpenInbox={() => push({ kind: "inbox" })}
             onOpenArchived={() => push({ kind: "archived" })}
             onOpenProfile={() => push({ kind: "profile" })}
             otherUnread={otherUnread}
             initialSwitcherOpen={index === stack.length - 1 && initial?.switcherOpen}
             initialPickerOpen={initial?.pickerOpen}
+          />
+        );
+      case "inbox":
+        return (
+          <InboxPage
+            inbox={inbox}
+            data={data}
+            actions={actions}
+            activeId={activeId}
+            onBack={pop}
+            query={queries.inbox ?? ""}
+            onQuery={(q) => setQuery("inbox", q)}
           />
         );
       case "project":

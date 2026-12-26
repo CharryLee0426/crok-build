@@ -96,7 +96,7 @@ const initial = useStore.getState();
 beforeEach(() => {
   window.crok = fakeBridge();
   useStore.setState({ ...initial, state: emptyState(), runs: {}, transcripts: {}, prefs: { ...DEFAULT_PREFERENCES } }, true);
-  useRemote.setState({ computers: [], link: null, hostReady: false, refreshing: false, workingElsewhere: [], newTask: null });
+  useRemote.setState({ computers: [], link: null, hostReady: false, refreshing: false, newTask: null });
 });
 
 afterEach(() => {

@@ -264,6 +264,7 @@ export function fakeGroups(now: number): ProjectGroup[] {
       title: "Add dark mode to Settings",
       cwd: "/Users/me/code/settings-ui",
       status: "waiting",
+      pendingKind: "question",
       app: "desktop",
       preview: "Should the theme follow the system by default?",
       previewKind: "assistant",

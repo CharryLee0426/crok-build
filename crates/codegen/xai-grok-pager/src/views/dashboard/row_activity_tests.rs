@@ -155,6 +155,58 @@ fn live_turn_wake_command_loading_and_dispatch_keep_activity() {
 }
 
 #[test]
+fn inbox_keeps_typed_text_inside_the_computer_permission_card() {
+    let mut agent = agent();
+    let mut permission = make_followup_permission_state();
+    permission.title = "Type a private value".into();
+    permission.request.request.tool_call.fields.raw_input = Some(serde_json::json!({
+        "variant": "Computer", "action": "type", "text": "private value"
+    }));
+    agent.permission_queue.push_back(permission);
+    assert_eq!(
+        row(agent).secondary_line.as_deref(),
+        Some("Computer use · permission required")
+    );
+}
+
+#[test]
+fn inbox_distinguishes_mcp_consent_from_waiting_for_the_server() {
+    use crate::views::elicitation_view::ElicitationViewState;
+    use xai_grok_tools::mcp_elicitation::{McpElicitExtRequest, McpElicitModeFields};
+    let mut agent = agent();
+    let mut request = ElicitationViewState::from_request(
+        McpElicitExtRequest {
+            session_id: "session".into(),
+            tool_call_id: "url".into(),
+            server_name: "demo".into(),
+            message: "Sign in".into(),
+            mode: McpElicitModeFields::Url {
+                url: "https://example.org".into(),
+                elicitation_id: "eid".into(),
+            },
+        },
+        None,
+        None,
+    );
+    agent.elicitation_view = Some(request);
+    assert_eq!(
+        crate::views::dashboard::classify_top_level(&agent),
+        RowState::NeedsInput
+    );
+    assert_eq!(
+        top_level_secondary_line(&agent, RowState::NeedsInput, None).as_deref(),
+        Some("Input requested by demo")
+    );
+    request = agent.elicitation_view.take().unwrap();
+    request.begin_url_waiting();
+    agent.elicitation_view = Some(request);
+    assert_ne!(
+        crate::views::dashboard::classify_top_level(&agent),
+        RowState::NeedsInput
+    );
+}
+
+#[test]
 fn needs_input_keeps_pending_preview_with_live_chips() {
     let mut agent = agent();
     agent

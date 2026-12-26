@@ -56,6 +56,10 @@ function sessionRow(session: Doc<"sessions">, device: Doc<"devices">) {
     gitBranch: session.gitBranch ?? null,
     usage: session.usage ?? null,
     status: session.status,
+    // Status and pending arrive separately. Keep request contents and the answer id on sessions:get.
+    ...(session.status === "waiting" && session.online && device.online && session.pending
+      ? { pendingKind: session.pending.kind }
+      : {}),
     online: session.online,
     app: session.app,
     deviceId: session.deviceId,

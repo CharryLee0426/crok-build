@@ -82,12 +82,14 @@ The `computer` tool brings a Skydive / Freefall-style desktop companion and auto
 | `drive` | Uses your real mouse and keyboard (`CGEventPost`). Requires explicit opt-in (`drive_consent = true`). Touching your mouse or keyboard immediately pauses the agent so you keep priority. |
 | `guide` | Read-only teaching mode. Points, circles, arrows, highlights, and Markdown answer cards only — every clicking, typing, and key-press action is refused in both the safety gate and the executor. |
 
-### Skydive Companion, Live Realtime, Fast Streaming & Snappiness
+### Companion, Live and Fast Stream
+
+In the TUI, a Live connection belongs to the session that started it. You can open `/inbox` to review other sessions while it runs. Return to the original session to send a request or inspect its replies. Run `/computer-use stop` from any session in that TUI to cancel Live, including a connection still starting. Switching sessions leaves screen sharing on.
 
 When Computer Use is enabled in Crok Desktop or the terminal:
 
 - **Menu bar & floating command box**: Click the cursor icon in the macOS menu bar, press **`⇧⌘Space`**, or choose **Task → Computer Use Companion** to open the quick command box. Opening the box or holding **`⌃Space`** immediately **speculatively pre-warms** ScreenCaptureKit and the Accessibility `#N` table so turn 1 executes with zero capture cold-start delay.
-- **Always-on Live Session (Gemini Live & OpenAI Realtime)**: Click **Live** in the command box (or run `/computer-use live start` in the TUI) to open a persistent bidirectional WebSocket with live screen video (`1 fps` on Gemini Live, rolling `keep_images = 2` with post-act burst on OpenAI Realtime), full-duplex microphone PCM streaming, native spoken replies with instant barge-in cancellation, and instant live tool calls (`act`, `find`, `draw`, `say`, `stop`).
+- Click **Live** in the command box or run `/computer-use live start` in the TUI to open a persistent WebSocket with Gemini Live or OpenAI Realtime. Both can receive screen frames and issue tool calls (`act`, `find`, `draw`, `say`, `stop`). The terminal uses text for requests and replies. Voice is available in Crok Desktop.
 - **Fast Line-by-Line SSE Streaming (every Crok provider)**: Even without a Gemini Live / OpenAI Realtime key — and even with **no project open** in Crok Desktop — Fast Stream (`live_backend = "fast"` or automatic fallback) streams plain-text Freefall commands over SSE from OpenRouter, Anthropic, OpenAI, or Gemini and **executes line 1 the millisecond `\n` arrives** while line 2 is still generating.
 - **Zero-LLM instant commands (< 10 ms)**: Common commands run locally with zero LLM call — `scroll down`, `scroll up`, `page down`, `page up`, `again`, `undo`, `redo`, `copy`, `paste`, `next tab`, `zoom in`, `open Safari`, `open github.com`, `stop`, plus browser-only shortcuts (`reload`, `back`, `forward`, `new tab`, `find`) when a browser is frontmost.
 - **Semantic `@"target"` & `#N` Accessibility resolution**: Models and Live tools can target controls semantically (`click @"Send button"`, `scroll @"second tab" 0 -5`, or `action: "find"` returning `@t1`), resolved locally against the Accessibility tree in `< 2 ms` (with open-menu/dialog priority, role hints, ordinals, and CJK matching).

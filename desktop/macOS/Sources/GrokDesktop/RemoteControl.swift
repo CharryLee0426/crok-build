@@ -575,6 +575,7 @@ extension AppStore {
             if !carried.isEmpty { message.attachments = carried }
             append(message, to: id)
         }
+        if runs[id]?.isRunning != true { runs[id]?.usesComputer = false }
         remoteTurns[id] = promptID
         cancellationRequested.remove(id)
         runs[id, default: RunState()].isRunning = true

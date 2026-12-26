@@ -564,6 +564,8 @@ async fn parent_compact_and_available_skill_execute_but_other_slashes_stay_inert
                 "/workflow runs",
                 "/deep-research auth",
                 "/goal status",
+                "/coordinate status",
+                "/coordinate launch children",
                 "/loop 1m do something",
             ];
             let inert_slash_count = inert_slashes.len();
@@ -750,6 +752,55 @@ async fn shared_command_availability_syncs_classic_goal_harness() {
             let availability = actor.build_command_availability(&tool_names, false);
             assert!(availability.goal);
             assert!(actor.goal_harness_enabled());
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn coordinate_only_calls_the_model_for_an_objective() {
+    use xai_grok_tools::implementations::grok_build::kill_task::KillTaskTool;
+    use xai_grok_tools::implementations::grok_build::task::TaskTool;
+    use xai_grok_tools::implementations::grok_build::task_output::TaskOutputTool;
+    use xai_grok_tools::registry::types::ToolConfig;
+
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let server = MockInferenceServer::start().await.unwrap();
+            server.enqueue_response(
+                "/v1/responses",
+                ScriptedResponse::sse(responses_api_script_exact("handled", "test")),
+            );
+            let agent = test_agent_with_tools(vec![
+                ToolConfig::for_tool::<TaskTool>(),
+                ToolConfig::for_tool::<TaskOutputTool>(),
+                ToolConfig::for_tool::<KillTaskTool>(),
+            ])
+            .await;
+            let (actor, _hook_rx, _user_chunk_rx, _policy) = actor_with_sampler_configured(
+                &server,
+                Arc::new(RecordingTerminal {
+                    calls: Arc::new(AtomicUsize::new(0)),
+                }),
+                move |actor| *actor.agent.borrow_mut() = agent,
+            )
+            .await;
+            let names = actor.registered_tool_names().await;
+            assert!(
+                actor.build_command_availability(&names, false).subagents,
+                "{names:?}"
+            );
+            run_parent_turn(&actor, human_request("/coordinate status"))
+                .await
+                .unwrap();
+            assert!(server.requests().is_empty());
+            run_parent_turn(&actor, human_request("/coordinate inspect both clients"))
+                .await
+                .unwrap();
+            let requests = server.request_bodies();
+            assert_eq!(requests.len(), 1);
+            let body = serde_json::to_string(&requests).unwrap();
+            assert!(body.contains("inspect both clients"));
+            assert!(body.contains("distinct write ownership"));
         })
         .await;
 }

@@ -234,11 +234,16 @@ impl ComputerSession {
         include_elements: bool,
     ) -> Result<LiveFrameSnapshot, String> {
         let mut state = self.state.lock().await;
+        claim()?;
+        #[cfg(target_os = "macos")]
+        platform::ensure_monitor(&mut state);
+        self.check_stop(&mut state)?;
         let mut input = ComputerInput::new(ComputerAction::Observe);
         input.include_elements = Some(include_elements);
         let res = self
             .handle_observe(&mut state, &input, Instant::now())
             .await;
+        self.check_stop(&mut state)?;
         if res.is_error {
             return Err(res.text);
         }
@@ -288,23 +293,11 @@ impl ComputerSession {
         confirmed: bool,
         skip_auto_observe: bool,
     ) -> DeviceActionResult {
-        if !skip_auto_observe {
-            let mut input = ComputerInput::new(ComputerAction::CommandLines);
-            input.text = Some(lines.join("\n"));
-            input.confirmed = Some(confirmed);
-            return self.run(None, input).await;
-        }
-        let mut state = self.state.lock().await;
-        let prev = state.params.auto_observe_after_act;
-        state.params.auto_observe_after_act = false;
-        drop(state);
         let mut input = ComputerInput::new(ComputerAction::CommandLines);
         input.text = Some(lines.join("\n"));
         input.confirmed = Some(confirmed);
-        let res = self.run(None, input).await;
-        let mut state = self.state.lock().await;
-        state.params.auto_observe_after_act = prev;
-        res
+        // This is a per-call option. A cancelled stream must not change another session's settings.
+        self.run_inner(None, input, skip_auto_observe).await
     }
 
     /// Resolve a semantic target description (`"search field"`, `"Send button"`, `"second tab"`)
@@ -317,6 +310,11 @@ impl ComputerSession {
     /// Emergency stop (Esc×2 or `/computer-use stop`): releases all held keys/buttons and halts.
     pub async fn emergency_stop(&self, reason: &str) -> String {
         self.emergency_stopped.store(true, Ordering::SeqCst);
+        self.release_input(reason).await;
+        format!("Computer use stopped ({reason}); released held keys and mouse buttons.")
+    }
+
+    pub(super) async fn release_input(&self, reason: &str) {
         let bridge = {
             let mut state = self.state.lock().await;
             platform::release_all_held(&mut state);
@@ -329,7 +327,6 @@ impl ComputerSession {
         if let Some(bridge) = bridge {
             let _ = bridge.stop(reason).await;
         }
-        format!("Computer use stopped ({reason}); released held keys and mouse buttons.")
     }
 
     /// Clear a prior emergency stop so new turns may run again.
@@ -347,6 +344,20 @@ impl ComputerSession {
     /// True if an emergency stop (Esc×2 or `/computer-use stop`) is currently active.
     pub fn is_stopped(&self) -> bool {
         self.emergency_stopped.load(Ordering::SeqCst)
+    }
+
+    // Live observations bypass run(), and Stop can arrive while awaiting the state
+    // lock or a confirmation. Recheck before returning a frame or posting more input.
+    fn check_stop(&self, state: &mut SessionState) -> Result<(), &'static str> {
+        #[cfg(target_os = "macos")]
+        if state.input_monitor.as_ref().is_some_and(|m| m.is_killed()) {
+            self.emergency_stopped.store(true, Ordering::SeqCst);
+        }
+        if self.is_stopped() {
+            platform::release_all_held(state);
+            return Err("Computer use halted by emergency stop (kill switch).");
+        }
+        Ok(())
     }
 
     /// Run a zero-LLM instant utterance ("scroll down", "open Safari", "next tab", ...).
@@ -487,6 +498,15 @@ impl ComputerSession {
 
     /// Run one tool call (`batch` identifies the model response it came from).
     pub async fn run(&self, batch: Option<u64>, input: ComputerInput) -> DeviceActionResult {
+        self.run_inner(batch, input, false).await
+    }
+
+    async fn run_inner(
+        &self,
+        batch: Option<u64>,
+        input: ComputerInput,
+        skip_auto_observe: bool,
+    ) -> DeviceActionResult {
         let name = input.action.name();
         if self.halt.is_halted(batch) {
             return DeviceActionResult::error(name, COMPUTER_HALT_TEXT);
@@ -499,6 +519,9 @@ impl ComputerSession {
         }
 
         let mut state = self.state.lock().await;
+        if let Err(msg) = self.check_stop(&mut state) {
+            return DeviceActionResult::error(name, msg);
+        }
         if let Some(ref mode_override) = input.mode
             && let Some(parsed) = InputMode::parse(mode_override)
         {
@@ -508,15 +531,6 @@ impl ComputerSession {
         #[cfg(target_os = "macos")]
         {
             if let Some(mon) = &state.input_monitor {
-                if mon.is_killed() {
-                    platform::release_all_held(&mut state);
-                    self.emergency_stopped.store(true, Ordering::SeqCst);
-                    self.halt.record(batch, true);
-                    return DeviceActionResult::error(
-                        name,
-                        "Stopped by Esc twice (kill switch). All held keys and buttons were released.",
-                    );
-                }
                 if state.params.mode.interrupts_on_user_input() && mon.take_interrupted() {
                     platform::release_all_held(&mut state);
                     self.halt.record(batch, true);
@@ -531,7 +545,10 @@ impl ComputerSession {
         let started_call = Instant::now();
         let result = match claim() {
             Err(refusal) => DeviceActionResult::error(name, refusal),
-            Ok(()) => self.dispatch_locked(&mut state, &input, started_call).await,
+            Ok(()) => {
+                self.dispatch_locked(&mut state, &input, started_call, skip_auto_observe)
+                    .await
+            }
         };
         self.halt.record(batch, result.is_error);
         result
@@ -542,6 +559,7 @@ impl ComputerSession {
         state: &mut SessionState,
         input: &ComputerInput,
         started_call: Instant,
+        skip_auto_observe: bool,
     ) -> DeviceActionResult {
         let name = input.action.name();
 
@@ -578,14 +596,7 @@ impl ComputerSession {
                 Err(e) => return DeviceActionResult::error(name, e),
             };
             return self
-                .execute_command_batch(
-                    state,
-                    name,
-                    &cmds,
-                    input.table_id.as_deref(),
-                    input.confirmed.unwrap_or(false),
-                    started_call,
-                )
+                .execute_command_batch(state, input, &cmds, started_call, skip_auto_observe)
                 .await;
         }
 
@@ -633,14 +644,7 @@ impl ComputerSession {
                 }
             }
             return self
-                .execute_command_batch(
-                    state,
-                    name,
-                    &cmds,
-                    input.table_id.as_deref(),
-                    input.confirmed.unwrap_or(false),
-                    started_call,
-                )
+                .execute_command_batch(state, input, &cmds, started_call, skip_auto_observe)
                 .await;
         }
 
@@ -686,15 +690,8 @@ impl ComputerSession {
             Ok(c) => c,
             Err(e) => return DeviceActionResult::error(name, error_text(&e)),
         };
-        self.execute_command_batch(
-            state,
-            name,
-            &cmds,
-            input.table_id.as_deref(),
-            input.confirmed.unwrap_or(false),
-            started_call,
-        )
-        .await
+        self.execute_command_batch(state, input, &cmds, started_call, skip_auto_observe)
+            .await
     }
 
     async fn find_target_locked(
@@ -906,18 +903,23 @@ impl ComputerSession {
     async fn execute_command_batch(
         &self,
         state: &mut SessionState,
-        action_name: &str,
+        input: &ComputerInput,
         cmds: &[ComputerCommand],
-        table_id: Option<&str>,
-        explicit_confirmed: bool,
         started_call: Instant,
+        skip_auto_observe: bool,
     ) -> DeviceActionResult {
+        let action_name = input.action.name();
+        let explicit_confirmed = input.confirmed.unwrap_or(false);
+        let table_id = input.table_id.as_deref();
         let bridge = state.bridge_client();
         let prev_seq = state.frame_seq;
         let mut messages = Vec::new();
         let mut latest_image: Option<FittedImage> = None;
 
         for cmd in cmds {
+            if let Err(msg) = self.check_stop(state) {
+                return DeviceActionResult::error(action_name, msg);
+            }
             // Remember typed text so secrets never leak into logs/telemetry.
             match cmd {
                 ComputerCommand::Type { text } | ComputerCommand::TypeElement { text, .. } => {
@@ -999,7 +1001,7 @@ impl ComputerSession {
                                     );
                                 }
                             }
-                        } else if verdict.always_asks {
+                        } else {
                             return DeviceActionResult::error(
                                 action_name,
                                 format!(
@@ -1013,6 +1015,9 @@ impl ComputerSession {
                 GateAction::Allow => {}
             }
 
+            if let Err(msg) = self.check_stop(state) {
+                return DeviceActionResult::error(action_name, msg);
+            }
             // Stale-target frame guard for pixel commands.
             if let Some(pt) = cmd.target_point()
                 && state.frame_seq > 0
@@ -1109,13 +1114,20 @@ impl ComputerSession {
                         continue;
                     }
                     Err(bridge_err) => {
-                        tracing::debug!(
-                            "computer bridge execute failed, falling back: {bridge_err}"
+                        // The companion may already have posted the input. Never repeat it locally.
+                        return DeviceActionResult::error(
+                            action_name,
+                            format!(
+                                "Computer bridge failed: {bridge_err}. Check the screen before retrying."
+                            ),
                         );
                     }
                 }
             }
 
+            if let Err(msg) = self.check_stop(state) {
+                return DeviceActionResult::error(action_name, msg);
+            }
             // Standalone execution (Dry-run / Guide / Background AX+PID / Drive HID).
             match platform::execute_command(state, cmd, table_id).await {
                 Ok((via, msg, maybe_img)) => {
@@ -1181,6 +1193,7 @@ impl ComputerSession {
         if latest_image.is_none()
             && any_mutating
             && !ended_done
+            && !skip_auto_observe
             && state.params.auto_observe_after_act
             && state.params.mode.posts_input()
         {
@@ -1719,7 +1732,7 @@ mod platform {
         state.held_modifiers.clear();
     }
 
-    fn ensure_monitor(state: &mut SessionState) {
+    pub(super) fn ensure_monitor(state: &mut SessionState) {
         if state.input_monitor.is_none() && state.params.mode.posts_input() {
             let tol = state.params.pointer_tolerance.effective(state.params.mode);
             if let Ok(mon) = macos::InputMonitor::start(tol) {
@@ -2475,6 +2488,17 @@ mod tests {
         assert!(blocked.is_error);
         assert!(blocked.text.contains("denied:"));
 
+        // With no confirmation UI a gated send shortcut must stop at the gate.
+        let refused = session
+            .run_freefall_lines(&["press cmd+return".into()], false, true)
+            .await;
+        assert!(
+            refused.is_error && refused.text.contains("Confirmation required"),
+            "{}",
+            refused.text
+        );
+        assert!(session.params().await.auto_observe_after_act);
+
         // Guide mode refuses acting commands and allows pointing / drawing!
         session
             .configure(ComputerParams {
@@ -2502,6 +2526,14 @@ mod tests {
         let halted = session.run(None, say).await;
         assert!(halted.is_error);
         assert!(halted.text.contains("kill switch"));
+        assert!(
+            session
+                .observe_for_live(false)
+                .await
+                .err()
+                .unwrap()
+                .contains("emergency stop")
+        );
         session.reset_stop().await;
 
         // Replay report includes recorded six-clock actions.

@@ -98,9 +98,53 @@ final class ComputersTests: XCTestCase {
         XCTAssertEqual(waiting.activity, .waiting)
         let running = ForumSummary.make(
             group("a", rows + [row("w", status: .waiting, online: true), row("r", status: .running, online: true)]))
-        XCTAssertEqual(running.activity, .running, "a running turn wins over a question")
+        XCTAssertEqual(running.activity, .waiting, "a running turn must not conceal a question")
         let notRun = ForumSummary.make(group("a", [row("r", status: .running, online: false)]))
         XCTAssertEqual(notRun.activity, .none, "nobody runs it: not working")
+    }
+
+    func testInboxPrioritizesSessionsAcrossComputersAndCountsEachOnlyOnce() throws {
+        var question = row("a", device: "b", last: 10, unread: 3, status: .waiting, online: true)
+        question.pendingKind = "question"
+        var start = row("starting", last: 40, unread: 2, status: .running)
+        start.starting = true
+        var failed = row("failed", last: 20, status: .error)
+        failed.starting = true
+        var offline = row("offline", device: "b", last: 50, unread: 5)
+        offline.deviceOnline = false
+        let groups = [
+            group("a", [
+                row("z", last: 10, status: .waiting, online: true), row("new", last: 30, status: .waiting, online: true),
+                start, failed, row("running", last: 1, unread: 4, status: .running, online: true), row("read"),
+            ]),
+            group("b", [question, offline, row("reply", device: "b", unread: 1), row("error", device: "b", last: 30, status: .error)]),
+        ]
+        let inbox = SessionInbox(groups)
+        XCTAssertEqual(inbox.waiting.map(\.id), ["a", "z", "new"])
+        XCTAssertEqual(inbox.errors.map(\.id), ["error", "failed"])
+        XCTAssertEqual(inbox.replies.map(\.id), ["offline", "reply"])
+        XCTAssertEqual(inbox.working.map(\.id), ["starting", "running"])
+        XCTAssertEqual(inbox.count, 7)
+        XCTAssertEqual(inbox.next?.id, "a")
+        XCTAssertEqual(SessionInbox(ProjectOrder.markingRead(["a", "reply"], in: groups)).count, 6)
+        XCTAssertEqual(SessionPresence(online: false, deviceOnline: true, status: .error), .error)
+        let decoded = try JSONDecoder().decode([ProjectGroup].self, from: JSONEncoder().encode(groups))
+        XCTAssertEqual(SessionInbox(decoded).waiting.map(\.pendingKind), ["question", nil, nil])
+    }
+
+    func testInboxDropsStaleAndArchivedSessionsAndNeverBadgesWork() {
+        var archived = row("archived", status: .waiting, online: true)
+        archived.archived = true
+        var stale = row("offline", unread: 2, status: .waiting, online: true)
+        stale.deviceOnline = false
+        let rows = [
+            archived, stale, row("closed", status: .waiting), row("old", unread: 2, status: .running),
+        ]
+        XCTAssertTrue(SessionInbox([group("a", rows)]).isEmpty)
+        let working = SessionInbox([group("a", rows + [row("busy", status: .running, online: true)])])
+        XCTAssertFalse(working.isEmpty)
+        XCTAssertEqual(working.count, 0)
+        XCTAssertNil(working.next)
     }
 
     func testMarkingReadClearsOnlyTheGivenSessions() {

@@ -42,7 +42,7 @@ export function UnreadBadge({ count, muted = false, inverted = false }: { count:
   );
 }
 
-function NeedsApproval({ inverted }: { inverted?: boolean }) {
+function NeedsInput({ kind, inverted }: { kind?: SessionRow["pendingKind"]; inverted?: boolean }) {
   const { t } = useI18n();
   return (
     <span
@@ -51,7 +51,7 @@ function NeedsApproval({ inverted }: { inverted?: boolean }) {
       }`}
     >
       <WarningIcon size={12} className="shrink-0" />
-      <span className="truncate">{t("needs_approval")}</span>
+      <span className="truncate">{t(kind === "question" ? "needs_answer" : kind === "permission" ? "needs_approval" : "inbox_waiting")}</span>
     </span>
   );
 }
@@ -186,7 +186,7 @@ export function ForumRow({
   const latest = summary.latest;
   let activity: ReactNode;
   if (summary.activity === "running") activity = <span className="text-accent-text"><Working /></span>;
-  else if (summary.activity === "waiting") activity = <NeedsApproval />;
+  else if (summary.activity === "waiting") activity = <NeedsInput />;
   else if (latest?.starting && latest.status !== "error" && !offline) activity = <span className="text-accent-text">{t("starting")}</span>;
   else if (latest?.preview) activity = <PreviewText row={latest} />;
   else activity = <span className="text-faint">{t("no_messages_yet")}</span>;
@@ -300,6 +300,7 @@ export function TopicRow({
   now,
   active = false,
   showsProject = false,
+  showsComputer = false,
   quick = [],
   menu: items,
   reorder,
@@ -309,6 +310,7 @@ export function TopicRow({
   active?: boolean;
   /** A flat list (search, Archived): the second line names the project. */
   showsProject?: boolean;
+  showsComputer?: boolean;
   /** Hover buttons on the row's right (the phones' swipe actions). */
   quick?: QuickAction[];
   menu: MenuItem[];
@@ -319,22 +321,26 @@ export function TopicRow({
   const offline = !row.deviceOnline;
   const folder = folderName(row.cwd);
   const place = [
+    ...(showsComputer ? [row.deviceName] : []),
     ...(showsProject ? [row.projectName] : []),
     ...(folder !== row.projectName ? [folder] : []),
     ...(offline ? [t("offline")] : []),
   ].filter(Boolean);
 
   let preview: ReactNode;
-  if (row.starting && row.status !== "error" && !offline) {
+  if (row.starting && row.status === "running" && !offline) {
     preview = <span className={active ? "" : "text-accent-text"}>{t("starting")}</span>;
-  } else if (row.online && row.status === "running") {
+  } else if (!offline && row.online && row.status === "running") {
     preview = (
       <span className={active ? "" : "text-accent-text"}>
         <Working />
+        {showsComputer && row.plan ? ` · ${row.plan.done}/${row.plan.total}` : null}
       </span>
     );
-  } else if (row.online && row.status === "waiting") {
-    preview = <NeedsApproval inverted={active} />;
+  } else if (!offline && row.online && row.status === "waiting") {
+    preview = <NeedsInput kind={row.pendingKind} inverted={active} />;
+  } else if (row.status === "error" && !row.preview?.trim()) {
+    preview = <span className={active ? "" : "text-danger"}>{t("status_error")}</span>;
   } else if (row.preview?.trim()) {
     preview = <PreviewText row={row} />;
   } else if (row.historyState === "none" || row.historyState === "requested") {

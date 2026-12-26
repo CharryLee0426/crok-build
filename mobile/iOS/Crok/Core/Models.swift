@@ -100,12 +100,14 @@ struct SessionRow: Codable, Identifiable, Hashable, Sendable {
     var historyState: HistoryState?
     /// Made by `sessions:create` and not open on its computer yet ("Starting…"). Missing from older relays.
     var starting: Bool?
+    /// The kind of an outstanding request. Its contents stay in `sessions:get`.
+    var pendingKind: String?
 
     enum CodingKeys: String, CodingKey {
         case id = "_id"
         case sessionId, title, cwd, model, status, online, app, deviceId, deviceName, deviceOnline, preview,
             previewKind, lastActivityAt, pinned, archived, unread, plan, projectKey, projectPath, projectName,
-            historyState, starting
+            historyState, starting, pendingKind
     }
 
     init(
@@ -113,7 +115,7 @@ struct SessionRow: Codable, Identifiable, Hashable, Sendable {
         app: HostApp, deviceId: DocID, deviceName: String, deviceOnline: Bool, preview: String?, previewKind: EventKind?,
         lastActivityAt: Double, pinned: Bool, archived: Bool, unread: Double, plan: PlanProgress?,
         projectKey: String? = nil, projectPath: String? = nil, projectName: String? = nil,
-        historyState: HistoryState? = nil, starting: Bool? = nil
+        historyState: HistoryState? = nil, starting: Bool? = nil, pendingKind: String? = nil
     ) {
         self.id = id
         self.sessionId = sessionId
@@ -138,6 +140,7 @@ struct SessionRow: Codable, Identifiable, Hashable, Sendable {
         self.projectName = projectName
         self.historyState = historyState
         self.starting = starting
+        self.pendingKind = pendingKind
     }
 
     var unreadCount: Int { max(0, Int(unread.rounded())) }
@@ -239,7 +242,8 @@ enum SessionPresence: Equatable, Sendable {
         if !deviceOnline {
             self = .offline
         } else if !online {
-            self = .idle
+            // A remote start can fail before a process has opened this session.
+            self = status == .error ? .error : .idle
         } else {
             switch status {
             case .running: self = .running

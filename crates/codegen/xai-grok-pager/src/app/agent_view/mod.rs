@@ -752,6 +752,13 @@ pub(crate) struct BlockViewerResume {
     pub scroll_offset: usize,
     pub follow_mode: bool,
 }
+/// The latest live turn the user has not opened yet. Never inferred from replay or disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum UnreadTurn {
+    Completed,
+    Failed(String),
+}
+
 pub struct AgentView {
     pub session: AgentSession,
     pub(crate) session_binding_epoch: u32,
@@ -968,6 +975,7 @@ pub struct AgentView {
     /// Local wall-clock time when the most recent turn finished
     /// (success, failure, or cancellation). Used by the dashboard modal to display "Nm ago" idle markers. Initialised to the agent-creation time in [`AgentView::new`] so newly-created agents that have never run a turn still show a sensible relative time.
     pub last_active_at: Option<Instant>,
+    pub(crate) unread_turn: Option<UnreadTurn>,
     pub current_branch: Option<String>,
     pub is_worktree: bool,
     pub main_repo: Option<String>,

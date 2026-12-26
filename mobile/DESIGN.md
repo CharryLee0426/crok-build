@@ -15,6 +15,14 @@ computer, each **project** is a **group with topics** (Telegram's forum), and ea
 | a session in the project | a topic | project screen rows, session screen |
 | archived sessions of that computer | Archived Chats | first row of the Sessions tab |
 
+## Inbox
+
+The Inbox at the top of Sessions spans all linked computers. Opening a session here keeps the selected computer
+and project order intact. Each live request counts once, oldest activity first. Failed sessions and unread results
+follow, newest first in each section. **Review next** opens the first session in this order. Answer requests in
+the session itself. Working sessions have a separate count and never add to the badge. Archived sessions and
+disconnected hosts' stale requests stay out of the Inbox. Unread replies remain available offline.
+
 ## Session screen
 
 **Pending requests** sit above the setup row (the model and thinking pills) in the composer bar, in the same card

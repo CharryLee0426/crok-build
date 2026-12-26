@@ -250,6 +250,7 @@ impl ComputerBridgeClient {
     async fn send_once<T: for<'de> Deserialize<'de>>(
         conn: &mut PooledConn,
         payload: &[u8],
+        id: u64,
         method: &str,
         timeout: Duration,
     ) -> Result<T, (bool, String)> {
@@ -277,6 +278,9 @@ impl ComputerBridgeClient {
             }
             let envelope: serde_json::Value = serde_json::from_str(&line)
                 .map_err(|e| (true, format!("invalid JSON from companion bridge: {e}")))?;
+            if envelope.get("id").and_then(|v| v.as_u64()) != Some(id) {
+                return Err((true, "mismatched companion bridge response id".to_owned()));
+            }
             if let Some(err) = envelope.get("error") {
                 let msg = err
                     .get("message")
@@ -326,34 +330,23 @@ impl ComputerBridgeClient {
         payload.push(b'\n');
 
         let mut guard = self.pool.lock().await;
-        let reused = guard.is_some();
-        if guard.is_none() {
-            *guard = Some(self.connect().await?);
+        // An interrupted RPC can leave a late reply on the socket. Only put the
+        // connection back after reading a matching response, never on cancellation.
+        let cached = guard.take();
+        let can_retry = cached.is_some() && matches!(method, "observe" | "wait_change" | "doctor");
+        let mut conn = match cached {
+            Some(conn) => conn,
+            None => self.connect().await?,
+        };
+        let mut result = Self::send_once(&mut conn, &payload, id, method, timeout).await;
+        if can_retry && matches!(result, Err((true, _))) {
+            conn = self.connect().await?;
+            result = Self::send_once(&mut conn, &payload, id, method, timeout).await;
         }
-        let conn = guard.as_mut().expect("pooled connection present");
-        match Self::send_once(conn, &payload, method, timeout).await {
-            Ok(val) => Ok(val),
-            Err((transport_err, msg)) => {
-                if transport_err {
-                    *guard = None;
-                    // One transparent reconnect if a cached keepalive socket went stale.
-                    if reused {
-                        *guard = Some(self.connect().await?);
-                        let fresh = guard.as_mut().expect("fresh connection present");
-                        match Self::send_once(fresh, &payload, method, timeout).await {
-                            Ok(val) => return Ok(val),
-                            Err((drop_again, msg2)) => {
-                                if drop_again {
-                                    *guard = None;
-                                }
-                                return Err(msg2);
-                            }
-                        }
-                    }
-                }
-                Err(msg)
-            }
+        if !matches!(result, Err((true, _))) {
+            *guard = Some(conn);
         }
+        result.map_err(|(_, msg)| msg)
     }
 
     pub async fn observe(
@@ -538,6 +531,59 @@ mod tests {
         assert!(doc.screen_recording);
         assert!(doc.accessibility);
         assert_eq!(doc.mode, "background");
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_lost_reply_must_not_replay_an_action() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = ComputerBridgeClient::from_discovery(BridgeDiscovery {
+            url: format!("tcp://{}", listener.local_addr().unwrap()),
+            token: "test".into(),
+            pid: 0,
+        });
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let (r, mut w) = stream.into_split();
+            let mut lines = BufReader::new(r).lines();
+            let _ = lines.next_line().await.unwrap().unwrap();
+            w.write_all(b"{\"id\":1,\"result\":{}}\n").await.unwrap();
+            let line = lines.next_line().await.unwrap().unwrap();
+            assert!(line.contains("execute"));
+            // Connection lost *after* receipt. A replay would be a second click.
+            drop(w);
+            drop(lines);
+            tokio::time::timeout(Duration::from_millis(300), listener.accept())
+                .await
+                .is_err()
+        });
+        client.set_status("active", None).await.unwrap();
+        let result = client
+            .call::<serde_json::Value>("execute", serde_json::json!({}), Duration::from_secs(1))
+            .await;
+        assert!(result.is_err());
+        assert!(server.await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn rejects_confirmation_for_a_different_request() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = ComputerBridgeClient::from_discovery(BridgeDiscovery {
+            url: format!("tcp://{}", listener.local_addr().unwrap()),
+            token: "test".into(),
+            pid: 0,
+        });
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let (r, mut w) = stream.into_split();
+            let mut request = String::new();
+            BufReader::new(r).read_line(&mut request).await.unwrap();
+            w.write_all(b"{\"id\":42,\"result\":{\"approved\":true,\"source\":\"click\"}}\n")
+                .await
+                .unwrap();
+        });
+        let err = client.confirm("Send", 1, None).await.unwrap_err();
+        assert!(err.contains("mismatched"));
         server.await.unwrap();
     }
 

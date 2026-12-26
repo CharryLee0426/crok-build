@@ -9,6 +9,167 @@ use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
 #[test]
+#[serial_test::serial(GROK_AGENT_DASHBOARD)]
+fn inbox_opens_without_answering_and_advances_after_the_request_clears() {
+    use crate::app::agent_view::test_fixtures::make_followup_permission_state;
+    use crate::app::turn_completion::push_turn_terminal_marker;
+    use crate::scrollback::blocks::SessionEvent;
+    use crate::views::dashboard::{DashboardRowId, Filter};
+    let mut app = three_agent_app();
+    let waiting = AgentId(1);
+    let failed = AgentId(2);
+    app.agents
+        .get_mut(&waiting)
+        .unwrap()
+        .permission_queue
+        .push_back(make_followup_permission_state());
+    push_turn_terminal_marker(
+        app.agents.get_mut(&failed).unwrap(),
+        Some(SessionEvent::TurnFailed {
+            error: "Lost connection".to_owned(),
+            elapsed: None,
+        }),
+    );
+    let _ = dispatch(Action::OpenInbox, &mut app);
+    assert_eq!(app.active_view, ActiveView::AgentDashboard);
+    let d = app.dashboard.as_ref().unwrap();
+    assert_eq!(d.filter, Filter::Inbox);
+    assert_eq!(d.selected, Some(DashboardRowId::TopLevel(waiting)));
+    assert!(d.attached_agent.is_none());
+    assert_eq!(test_agent(&app, waiting).permission_queue.len(), 1);
+    let _ = dispatch_dashboard_attach(&mut app, DashboardRowId::TopLevel(waiting));
+    assert_eq!(app.active_view, ActiveView::Agent(waiting));
+    assert_eq!(test_agent(&app, waiting).permission_queue.len(), 1);
+    app.agents
+        .get_mut(&waiting)
+        .unwrap()
+        .permission_queue
+        .clear();
+    let _ = dispatch_dashboard_overlay_cycle(&mut app, 1);
+    assert_eq!(app.active_view, ActiveView::Agent(failed));
+    let _ = dispatch_dashboard_overlay_exit(&mut app);
+    assert_eq!(app.dashboard.as_ref().unwrap().filter, Filter::Inbox);
+    let _ = dispatch_exit_dashboard(&mut app);
+    let _ = dispatch_open_dashboard(&mut app);
+    assert_eq!(app.dashboard.as_ref().unwrap().filter, Filter::None);
+}
+
+#[test]
+#[serial_test::serial(GROK_AGENT_DASHBOARD)]
+fn inbox_can_open_from_dashboard_and_keeps_archived_workspace_rows_hidden() {
+    use crate::app::agent_view::test_fixtures::make_plan_approval_view_state;
+    use crate::views::dashboard::{DashboardRowId, Filter};
+    let mut app = test_app_with_agent();
+    app.workspace_dashboard_enabled = true;
+    let hidden = insert_second_agent(&mut app);
+    for agent in app.agents.values_mut() {
+        agent.plan_approval_view = Some(make_plan_approval_view_state());
+    }
+    app.workspace_membership
+        .suppress_for_test(xai_grok_dashboard_store::SessionId::new("second").unwrap());
+    open_dashboard(&mut app);
+    let _ = dispatch_dashboard_dispatch_slash(&mut app, "/inbox".to_owned());
+    let d = app.dashboard.as_ref().unwrap();
+    assert_eq!(d.filter, Filter::Inbox);
+    assert_eq!(d.selected, Some(DashboardRowId::TopLevel(AgentId(0))));
+    let rows = super::super::dashboard::workspace_rows(&app, &d.filter).0;
+    assert_eq!(rows.len(), 1);
+    let visible = rows.first().unwrap();
+    assert_ne!(visible.id, DashboardRowId::TopLevel(hidden));
+    assert_eq!(visible.secondary_line.as_deref(), Some("Review the plan"));
+}
+
+#[test]
+#[serial_test::serial(GROK_AGENT_DASHBOARD)]
+fn inbox_attaches_a_live_relay_wait_once_without_using_its_remote_path() {
+    use crate::views::dashboard::DashboardRowId;
+    let mut app = test_app_with_agent();
+    app.remote_here.link_state("connected");
+    let payload = serde_json::json!({
+        "here": { "sessions": [
+            { "sessionId": "test-session", "relayId": "relay:local", "status": "waiting", "running": true }
+        ] },
+        "computers": [{ "online": true, "deviceName": "Other", "projects": [{ "sessions": [
+            { "sessionId": "relay:a", "cwd": "/other/home", "running": true, "status": "waiting" },
+            { "sessionId": "relay:b", "running": true, "status": "running" }
+        ] }] }]
+    });
+    app.remote_here.changed(&payload);
+    let _ = dispatch(Action::OpenInbox, &mut app);
+    let target = DashboardRowId::Roster {
+        session_id: "relay:a".into(),
+    };
+    assert_eq!(dashboard_row_order(&app), vec![target.clone()]);
+    app.remote_here
+        .changed(&serde_json::json!({"computers": []}));
+    assert!(dispatch_dashboard_attach(&mut app, target.clone()).is_empty());
+    app.remote_here.changed(&payload);
+    let effects = dispatch_dashboard_attach(&mut app, target.clone());
+    assert!(
+        effects.iter().any(|effect| matches!(
+            effect,
+            Effect::LoadSession { session_id, session_cwd: None, chat_kind: false, .. }
+                if session_id == "relay:a"
+        )),
+        "{effects:?}"
+    );
+    assert!(
+        !dashboard_row_order(&app).contains(&target),
+        "the active viewer replaces its relay entry"
+    );
+}
+
+#[test]
+#[serial_test::serial(MEMORY_RELEASE_DEFER)]
+fn inbox_marks_a_result_read_only_when_its_session_is_visible_and_focused() {
+    use crate::app::agent_view::UnreadTurn;
+    let (mut terminal, _frame_rx) = crate::test_util::test_terminal();
+    let mut app = test_app_with_agent();
+    let id = AgentId(0);
+    app.agents.get_mut(&id).unwrap().unread_turn = Some(UnreadTurn::Completed);
+    app.active_view = ActiveView::AgentDashboard;
+    ensure_dashboard_state(&mut app);
+    app.dashboard.as_mut().unwrap().filter = crate::views::dashboard::Filter::Inbox;
+    app.draw(&mut terminal);
+    assert_eq!(
+        test_agent(&app, id).unread_turn,
+        Some(UnreadTurn::Completed)
+    );
+    app.active_view = ActiveView::Agent(id);
+    app.notification_service.focus_tracker.on_focus_lost();
+    app.draw(&mut terminal);
+    assert_eq!(
+        test_agent(&app, id).unread_turn,
+        Some(UnreadTurn::Completed)
+    );
+    app.notification_service.focus_tracker.on_focus_gained();
+    app.draw(&mut terminal);
+    assert!(test_agent(&app, id).unread_turn.is_none());
+}
+
+#[test]
+fn inbox_observes_live_terminal_events_but_ignores_replay_and_superseded_results() {
+    use crate::app::turn_completion::push_turn_terminal_marker;
+    use crate::scrollback::blocks::SessionEvent;
+    use crate::views::dashboard::{RowState, classify_top_level};
+    let mut app = test_app_with_agent();
+    let agent = app.agents.get_mut(&AgentId(0)).unwrap();
+    let event = || Some(SessionEvent::TurnCompleted { elapsed: None });
+    agent.session.loading_replay = true;
+    push_turn_terminal_marker(agent, event());
+    agent.session.loading_replay = false;
+    assert_eq!(classify_top_level(agent), RowState::Idle);
+    push_turn_terminal_marker(agent, event());
+    assert_eq!(classify_top_level(agent), RowState::Completed);
+    agent.bind_session_id("another-session".into());
+    assert_eq!(classify_top_level(agent), RowState::Idle);
+    push_turn_terminal_marker(agent, event());
+    agent.begin_local_turn("next");
+    assert!(agent.unread_turn.is_none());
+    assert_eq!(classify_top_level(agent), RowState::Working);
+}
+
+#[test]
 fn dashboard_resume_owns_picker_lifecycle_and_leaves_welcome_untouched() {
     use crate::views::session_picker::SourceFilter;
     use crate::views::session_picker_surface::SessionPickerHost;

@@ -21,6 +21,7 @@ import {
   SparkIcon, UnarchiveIcon, WarningIcon, XIcon, ArrowLeftIcon, BoltIcon,
 } from "./icons";
 import { ContextMenu, Spinner, type MenuEntry } from "./ui";
+import { Inbox } from "./Inbox";
 
 interface Folds {
   /** Local project ids and remote session-list keys whose lists show every row. */
@@ -60,6 +61,7 @@ export function Sidebar({ width }: { width: number }) {
       <div className="titlebar flex shrink-0 items-center gap-1 px-2">
         <span className="no-drag pl-1 text-[13px] font-semibold tracking-tight">Crok</span>
         <span className="flex-1" />
+        <Inbox />
         <button className="icon-btn" title={t("new_task_windows", "New task · Ctrl+N")} onClick={() => newTask()} data-testid="new-task">
           <ComposeIcon size={17} />
         </button>
@@ -252,7 +254,8 @@ export function TaskRow({ task, openMenu, showProject }: { task: Conversation; o
   const unread = useStore((s) => s.unread.includes(task.id));
   const project = useStore((s) => s.state.projects.find((p) => p.id === task.projectID));
   const [, tick] = useState(0);
-  const running = run?.isRunning || isWorkingElsewhere(task);
+  const activity = useStore((s) => task.sessionID ? s.startedHere.get(task.sessionID) : undefined);
+  const running = run?.isRunning || isWorkingElsewhere(task, activity);
   const attention = (run?.approvals.length ?? 0) + (run?.questions.length ?? 0) > 0;
   const entries: MenuEntry[] = [
     { id: "rename", label: t("rename", "Rename"), onSelect: () => openSheet({ kind: "rename", id: task.id }) },
@@ -397,7 +400,7 @@ function OtherComputers({ computers, folds }: { computers: RemoteComputer[]; fol
                               onClick={() => openRemoteSession(entry, computer)}
                               data-testid="remote-session"
                             >
-                              <span className="flex w-3 justify-center">{isWorking(entry) ? <Spinner size={11} /> : needsInput(entry) ? <span className="h-2 w-2 rounded-full bg-bad" /> : null}</span>
+                              <span className="flex w-3 justify-center">{computer.online && (isWorking(entry) ? <Spinner size={11} /> : needsInput(entry) ? <span className="h-2 w-2 rounded-full bg-bad" /> : null)}</span>
                               <span className="min-w-0 flex-1 truncate">{entry.title}</span>
                               <span className="text-[11px] text-muted">{entry.lastActivityAt ? compactAge(entry.lastActivityAt) : ""}</span>
                             </div>

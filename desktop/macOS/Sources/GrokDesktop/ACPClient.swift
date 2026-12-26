@@ -40,6 +40,20 @@ final class ACPClient {
     var onDisconnect: ((String) -> Void)?
     var onLog: ((String) -> Void)?
 
+    /// Only while following a turn another process hosts on this Mac. Keep the local task id
+    /// in the app and address the viewer on this one connection, including Stop and follow-ups.
+    var localViewer: (local: String, relay: String)?
+
+    private func sessionParams(_ params: [String: Any], outgoing: Bool) -> [String: Any] {
+        guard let route = localViewer else { return params }
+        let source = outgoing ? route.local : route.relay
+        var mapped = params
+        for key in ["sessionId", "session_id"] where params[key] as? String == source {
+            mapped[key] = outgoing ? route.relay : route.local
+        }
+        return mapped
+    }
+
     private struct PendingRequest {
         let continuation: CheckedContinuation<[String: Any], Error>
         let timeout: Task<Void, Never>?
@@ -158,7 +172,7 @@ final class ACPClient {
         let id = nextID
         let key = String(id)
         let connectionID = connection.id
-        let bytes = try encode(["jsonrpc": "2.0", "id": id, "method": method, "params": params])
+        let bytes = try encode(["jsonrpc": "2.0", "id": id, "method": method, "params": sessionParams(params, outgoing: true)])
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 let timeoutTask: Task<Void, Never>? = timeout.map { seconds in
@@ -182,7 +196,7 @@ final class ACPClient {
     }
 
     func notify(_ method: String, params: [String: Any] = [:]) throws {
-        try send(["jsonrpc": "2.0", "method": method, "params": params])
+        try send(["jsonrpc": "2.0", "method": method, "params": sessionParams(params, outgoing: true)])
     }
 
     func respond(id: Any, result: [String: Any]) throws {
@@ -343,7 +357,7 @@ final class ACPClient {
     private func receive(_ message: [String: Any], connectionID: UUID) {
         guard connection?.id == connectionID else { return }
         if let method = message["method"] as? String {
-            let params = message["params"] as? [String: Any] ?? [:]
+            let params = sessionParams(message["params"] as? [String: Any] ?? [:], outgoing: false)
             if let id = message["id"], !(id is NSNull) {
                 if let onRequest { onRequest(id, method, params) }
                 else { try? respondError(id: id, code: -32601, message: "Unsupported client method: \(method)") }

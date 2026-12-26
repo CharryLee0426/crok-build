@@ -8,6 +8,7 @@ import { onLanguageChange, t } from "@shared/l10n";
 import { isDarkTheme, paletteVariables, parseTheme, resolvePalette } from "@shared/themes";
 import { projectName, REMOTE_PROJECT_ID } from "@shared/state";
 import { installRemoteReceiver, startRemoteHostLoop, useRemote } from "./store/remote";
+import { nextInbox } from "./store/inbox";
 import {
   addProject, bridge, cancel, newTask, openSheet, selectedProject, selectedTask, setBanner, setSessionMetaProvider, setSessionOption,
   setSettingsReceiver, showSidePanel, storeSet, useStore,
@@ -83,6 +84,7 @@ export function runMenuAction(action: MenuAction): void {
   const s = useStore.getState();
   switch (action) {
     case "new-task": newTask(); break;
+    case "next-inbox": nextInbox(); break;
     case "open-project": void addProject(); break;
     case "search-tasks": storeSet({ palette: "tasks" }); break;
     case "command-palette": storeSet({ palette: "commands" }); break;

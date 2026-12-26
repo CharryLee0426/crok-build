@@ -121,6 +121,107 @@ final class SidebarTests: XCTestCase {
         XCTAssertTrue(store.unreadConversationIDs.isEmpty)
     }
 
+    func testInboxRanksRequestsAcrossFoldersAndPreservesDrafts() throws {
+        let (store, app, _) = makeStore()
+        let tasks = store.state.conversations
+        let now = Date()
+        store.toggleProjectExpanded(app.id)
+        store.unreadConversationIDs = Set(tasks.map(\.id))
+        store.runs[tasks[0].id] = RunState(isRunning: true, questions: [
+            QuestionRequest(requestedAt: now, requestID: 1, questions: [], toolCallID: "question")
+        ])
+        let device = DeviceCall(rawInput: ["variant": "Computer", "action": "type", "text": "private"])
+        store.runs[tasks[1].id] = RunState(isRunning: true, approvals: [
+            Approval(requestedAt: now.addingTimeInterval(-60), requestID: 2, title: "Type", detail: "private",
+                     options: [], device: device, toolCallID: "type")
+        ])
+        store.runs[tasks[3].id] = RunState(isRunning: true)
+        store.runs[tasks[5].id] = RunState(phase: "Needs attention")
+        let inbox = store.sessionInbox
+        XCTAssertEqual(inbox.items.map(\.reason), [.computer, .question, .failed, .unread])
+        XCTAssertEqual(inbox.working.map(\.taskID), [tasks[3].id])
+        XCTAssertEqual(inbox.next(excluding: tasks[1].id)?.taskID, tasks[0].id)
+        XCTAssertFalse(String(describing: inbox).contains("private"))
+
+        store.selectConversation(tasks[3])
+        store.draft = "Still editing"
+        store.openInboxItem(try XCTUnwrap(inbox.items.first))
+        XCTAssertEqual(store.state.selectedConversationID, tasks[1].id)
+        XCTAssertEqual(store.run.approvals.count, 1, "Opening the task never approves a request")
+        XCTAssertEqual(store.sessionInbox.items.first?.reason, .computer)
+        store.dropAnsweredApproval(["toolCallId": "type"], id: tasks[1].id)
+        XCTAssertEqual(store.sessionInbox.items.first?.reason, .question)
+        store.openInboxItem(inbox.items[2])
+        XCTAssertFalse(store.sessionInbox.items.contains { $0.reason == .failed })
+        store.selectConversation(tasks[3])
+        XCTAssertEqual(store.draft, "Still editing")
+    }
+
+    func testInboxCombinesRemoteViewersAndFiltersStaleWaits() throws {
+        let (store, _, _) = makeStore()
+        func payload(online: Bool) -> [String: Any] {
+            let rows: [[String: Any]] = [
+                ["sessionId": "relay:a", "status": "waiting", "pendingKind": "question", "running": true],
+                ["sessionId": "relay:b", "status": "waiting", "running": false],
+                ["sessionId": "relay:c", "status": "idle", "unread": 4, "lastActivityAt": 10_000],
+                ["sessionId": "relay:d", "status": "error", "unread": 1],
+                ["sessionId": "relay:e", "status": "running", "running": true],
+            ]
+            return ["computers": [["deviceId": "other", "deviceName": "Laptop", "online": online,
+                                  "projects": [["key": "api", "name": "API", "sessions": rows]]]]]
+        }
+        store.noteRemoteComputers(payload(online: true))
+        let inbox = store.sessionInbox
+        XCTAssertEqual(inbox.items.map(\.reason), [.question, .failed, .unread])
+        XCTAssertEqual(inbox.working.map(\.id), ["relay:e"])
+        let question = try XCTUnwrap(inbox.items.first)
+        store.openInboxItem(question)
+        XCTAssertEqual(store.conversation?.sessionID, "relay:a")
+        XCTAssertEqual(store.sessionInbox.items.map(\.id), ["relay:a", "relay:d", "relay:c"])
+        store.openInboxItem(inbox.items[2])
+        store.noteRemoteComputers(payload(online: false))
+        XCTAssertEqual(store.sessionInbox.items.map(\.id), ["relay:d"])
+        XCTAssertTrue(store.sessionInbox.working.isEmpty)
+        store.openInboxItem(question)
+        XCTAssertEqual(store.conversation?.sessionID, "relay:c", "A stale click must not reopen the old session")
+    }
+
+    func testInboxIncludesThisMacsPhoneStartedRequests() throws {
+        let (store, _, _) = makeStore()
+        let session = try XCTUnwrap(StartedHereSession(json: [
+            "sessionId": "local", "title": "Phone task", "cwd": "/tmp/billing-api",
+            "status": "waiting", "pendingKind": "permission", "running": true,
+        ]))
+        store.noteStartedHere([session])
+        let waiting = try XCTUnwrap(store.sessionInbox.items.first)
+        XCTAssertEqual(waiting.reason, .permission)
+        store.openInboxItem(waiting)
+        XCTAssertEqual(store.conversation?.sessionID, "local")
+        XCTAssertNil(store.conversation?.remote)
+    }
+
+    func testCompanionStopOnlyCancelsLocalComputerTurns() {
+        let (store, _, _) = makeStore()
+        let tasks = store.state.conversations
+        store.selectConversation(tasks[0])
+        for task in tasks.prefix(3) { _ = store.beginOperation(task.id, phase: "Working") }
+        let call: [String: Any] = ["sessionUpdate": "tool_call_update", "toolCallId": "t1",
+                                   "rawInput": ["variant": "Computer", "action": "click"]]
+        store.enqueueTranscriptUpdate(call, id: tasks[1].id)
+        store.state.conversations[2].remote = RemoteTaskInfo(computer: "Laptop", deviceID: "other", cwd: "/api")
+        store.enqueueTranscriptUpdate(call, id: tasks[2].id)
+        store.runs[tasks[1].id]?.questions = [QuestionRequest(requestID: 3, questions: [])]
+        store.cancelComputerTurns(includingWaiting: false)
+        XCTAssertEqual(store.runs[tasks[1].id]?.isRunning, true, "Ordinary input while answering leaves a paused task alone")
+        store.cancelComputerTurns()
+        XCTAssertEqual(store.runs[tasks[1].id]?.phase, "Stopped")
+        XCTAssertTrue(store.run.isRunning)
+        XCTAssertEqual(store.runs[tasks[2].id]?.isRunning, true)
+        _ = store.beginOperation(tasks[1].id, phase: "Working")
+        store.cancelComputerTurns()
+        XCTAssertEqual(store.runs[tasks[1].id]?.isRunning, true, "A previous turn's tool use is not inherited")
+    }
+
     func testRelativeTimesAreCompact() {
         L10n.setLanguage(.en)
         defer { L10n.setLanguage(.auto) }

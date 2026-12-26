@@ -63,9 +63,9 @@ struct ForumRowView: View {
         case .running:
             WorkingIndicator()
         case .waiting:
-            NeedsApprovalChip()
+            WaitingChip()
         case .none:
-            if let latest = summary.latest, latest.isStarting, !offline {
+            if let latest = summary.latest, latest.isStarting, latest.status != .error, !offline {
                 Text("Starting…")
                     .font(.subheadline)
                     .foregroundStyle(Theme.accent)

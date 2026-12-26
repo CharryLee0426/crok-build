@@ -68,6 +68,7 @@ final class ComputerUseController: ObservableObject, ComputerLiveHost {
     private var openHotkey: ComputerGlobalHotkey?
     private var voiceController: VoiceDictationController?
     private var liveSession: ComputerLiveSession?
+    private var liveStartup: Task<Void, Never>?
     private var fastPlanner: ComputerFastStreamPlanner?
     private var statusItem: NSStatusItem?
     private var popover: NSPopover?
@@ -106,8 +107,10 @@ final class ComputerUseController: ObservableObject, ComputerLiveHost {
             }
         }
         inputTap.agentBusy = { [weak self] in
-            guard let self else { return false }
-            let busy = self.currentRun != nil || (self.store?.run.isRunning == true)
+            guard let self, self.overlay.model.confirm == nil else { return false }
+            let busy = self.fastPlanner != nil || self.liveSession?.isActing == true || self.store?.runs.values.contains {
+                $0.isRunning && $0.usesComputer && $0.approvals.isEmpty && $0.questions.isEmpty
+            } == true
             return busy && self.executor.mode.interruptsOnUserInput
         }
         inputTap.onEscape = { [weak self] in
@@ -128,9 +131,10 @@ final class ComputerUseController: ObservableObject, ComputerLiveHost {
                 case .killAll:
                     self.emergencyStop(reason: "Esc pressed twice")
                 case .interrupt:
+                    if self.fastPlanner != nil || self.liveSession?.isActing == true { self.stopLiveSession() }
                     self.executor.releaseHeld()
                     self.overlay.model.set(state: .paused, text: L10n.t("device_paused_user_took_over", "You took control"))
-                    self.store?.cancel()
+                    self.store?.cancelComputerTurns(includingWaiting: false)
                     self.finishCurrentRun(landed: false)
                 case .ignore:
                     break
@@ -197,11 +201,9 @@ final class ComputerUseController: ObservableObject, ComputerLiveHost {
     }
 
     func stopCompanionServices() {
-        guard isActive || bridge != nil || statusItem != nil || liveActive else { return }
+        guard isActive || bridge != nil || statusItem != nil || liveActive || liveStartup != nil else { return }
         isActive = false
         stopLiveSession()
-        fastPlanner?.cancel()
-        fastPlanner = nil
         stopCapture()
         bridge?.stop()
         bridge = nil
@@ -365,7 +367,7 @@ final class ComputerUseController: ObservableObject, ComputerLiveHost {
     // MARK: - Live Always-On Realtime Session & Mute Controls
 
     func toggleLiveSession() {
-        if liveActive {
+        if liveActive || liveStartup != nil {
             stopLiveSession()
         } else {
             startLiveSession()
@@ -386,14 +388,13 @@ final class ComputerUseController: ObservableObject, ComputerLiveHost {
             return
         }
 
+        stopLiveSession()
         emergencyStopped = false
         answerText = nil
         answerIsProblem = false
 
         switch backend {
         case .fastStream(let ep):
-            liveSession?.stop()
-            liveSession = nil
             liveActive = true
             liveWebSocketConnected = false
             liveBackendLabel = ep.label
@@ -403,22 +404,30 @@ final class ComputerUseController: ObservableObject, ComputerLiveHost {
             overlay.model.set(state: .idle, text: L10n.t("device_live_armed_fast", "Live Fast Stream armed — speak or type anytime"))
 
         case .geminiLive, .openAIRealtime:
-            let session = liveSession ?? ComputerLiveSession(host: self)
+            // Each connection owns its startup task. A previous one may still be awaiting
+            // screen access or a socket send when the user stops or chooses a new backend.
+            let session = ComputerLiveSession(host: self)
+            session.onDisconnect = { [weak self, weak session] in
+                guard let self, let session, self.liveSession === session else { return }
+                self.stopLiveSession()
+            }
             liveSession = session
             overlay.model.set(state: .thinking, text: ComputerBuddyState.thinking.word)
-            Task { @MainActor [weak self] in
-                guard let self else { return }
+            liveStartup = Task { @MainActor [weak self] in
+                guard let self, self.liveSession === session else { return }
+                defer { if self.liveSession === session { self.liveStartup = nil } }
                 do {
                     _ = try await self.ensureCapturer()
+                    try Task.checkCancellation()
                     let label = try await session.start(backend: backend, audioOut: settings.liveAudioOut)
+                    try Task.checkCancellation()
                     self.liveActive = true
                     self.liveWebSocketConnected = true
                     self.liveBackendLabel = label
                     self.liveMuted = session.isMuted
                 } catch {
-                    self.liveActive = false
-                    self.liveWebSocketConnected = false
-                    self.liveBackendLabel = ""
+                    guard self.liveSession === session else { return }
+                    self.stopLiveSession()
                     self.answerText = error.localizedDescription
                     self.answerIsProblem = true
                     self.overlay.model.showError(error.localizedDescription)
@@ -428,6 +437,14 @@ final class ComputerUseController: ObservableObject, ComputerLiveHost {
     }
 
     func stopLiveSession() {
+        let wasStarting = liveStartup != nil
+        liveStartup?.cancel()
+        liveStartup = nil
+        if let planner = fastPlanner {
+            planner.cancel()
+            fastPlanner = nil
+            finishCurrentRun(landed: false)
+        }
         liveSession?.stop()
         liveSession = nil
         liveActive = false
@@ -435,7 +452,7 @@ final class ComputerUseController: ObservableObject, ComputerLiveHost {
         liveBackendLabel = ""
         liveMuted = false
         overlay.model.setMicLevel(0)
-        if overlay.model.state == .listening {
+        if overlay.model.state == .listening || (wasStarting && overlay.model.state == .thinking) {
             overlay.model.set(state: .idle, text: "")
         }
     }
@@ -557,15 +574,19 @@ final class ComputerUseController: ObservableObject, ComputerLiveHost {
            let endpoint = ComputerLiveCredentialResolver.resolveFastStreamEndpoint(customModel: settings.fastStreamModel) {
             beginRun(title: trimmed)
             overlay.model.set(state: .thinking, text: ComputerBuddyState.thinking.word)
-            let planner = fastPlanner ?? ComputerFastStreamPlanner(host: self)
+            fastPlanner?.cancel()
+            let planner = ComputerFastStreamPlanner(host: self)
             fastPlanner = planner
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self, self.fastPlanner === planner else { return }
+                defer { if self.fastPlanner === planner { self.fastPlanner = nil } }
                 do {
                     let outcome = try await planner.run(goal: trimmed, endpoint: endpoint, maxTurns: 6)
+                    guard self.fastPlanner === planner else { return }
                     self.lastLatencyMs = outcome.firstActionMs ?? outcome.totalMs
                     self.finishCurrentRun(landed: outcome.done)
                 } catch {
+                    guard self.fastPlanner === planner else { return }
                     if !(error is CancellationError) {
                         self.answerText = error.localizedDescription
                         self.answerIsProblem = true
@@ -637,7 +658,6 @@ final class ComputerUseController: ObservableObject, ComputerLiveHost {
 
     func emergencyStop(reason: String) {
         emergencyStopped = true
-        fastPlanner?.cancel()
         stopLiveSession()
         executor.releaseHeld()
         speech.stop()
@@ -651,7 +671,7 @@ final class ComputerUseController: ObservableObject, ComputerLiveHost {
         }
         confirmContinuations.removeAll()
         overlay.model.set(state: .paused, text: reason)
-        store?.cancel()
+        store?.cancelComputerTurns()
         finishCurrentRun(landed: false)
     }
 
@@ -694,6 +714,10 @@ final class ComputerUseController: ObservableObject, ComputerLiveHost {
             }
         }
         try await cap.start()
+        if Task.isCancelled {
+            cap.stop()
+            throw CancellationError()
+        }
         capturer = cap
         captureRunning = true
         return cap
@@ -1098,6 +1122,9 @@ final class ComputerUseController: ObservableObject, ComputerLiveHost {
     }
 
     private func handleConfirm(params: [String: Any]) async -> [String: Any] {
+        guard isActive, overlay.model.visible, overlay.model.confirm == nil else {
+            return ["approved": false, "source": "unavailable"]
+        }
         let summary = (params["summary"] as? String) ?? "Confirm computer action"
         let countdown = Double((params["countdown_secs"] as? NSNumber)?.doubleValue ?? 8.0)
         if let pt = params["point"] as? [NSNumber], pt.count == 2, let m = lastMapping {

@@ -1,7 +1,7 @@
 //! Dashboard rows: classification, build, filter, sort.
 use super::state::{DashboardRowId, Filter, RowState};
 use crate::app::agent::AgentId;
-use crate::app::agent_view::AgentView;
+use crate::app::agent_view::{AgentView, UnreadTurn};
 use crate::app::roster::{RosterActivity, RosterEntry};
 use crate::views::dashboard::row_activity::{
     has_live_parent_activity, live_work_badges, top_level_activity, top_level_secondary_line,
@@ -92,11 +92,115 @@ pub fn build_rows_with_roster(
     home: Option<&str>,
     roster: &[RosterEntry],
 ) -> Vec<DashboardRow> {
+    roster_rows(agents, pinned, reorder, grouping, filter, home, roster).visible
+}
+
+/// Navigation and rendering must agree on membership, filtering and order.
+/// The inbox reports working sessions separately without making them keyboard targets.
+pub(super) struct RowList {
+    pub visible: Vec<DashboardRow>,
+    pub working: usize,
+}
+
+/// A live viewer or local host is more authoritative than the relay's last list.
+pub(crate) fn merge_remote_waits(
+    rows: &mut Vec<DashboardRow>,
+    agents: &IndexMap<AgentId, AgentView>,
+    remote: &[crate::remote_panel::here::RemoteWait],
+) -> usize {
+    if remote.is_empty() {
+        return 0;
+    }
+    let mut known: std::collections::HashSet<String> = agents
+        .values()
+        .filter_map(|agent| agent.session.session_id.as_ref().map(|id| id.0.to_string()))
+        .chain(rows.iter().filter_map(|row| row.session_id.clone()))
+        .collect();
+    let mut working = 0;
+    for session in remote {
+        if session
+            .local_id
+            .as_ref()
+            .is_some_and(|id| known.contains(id))
+            || !known.insert(session.relay_id.clone())
+        {
+            continue;
+        }
+        if session.working {
+            working += 1;
+            continue;
+        }
+        let location = sanitize(&session.location);
+        rows.push(DashboardRow {
+            id: DashboardRowId::Roster {
+                session_id: session.relay_id.clone(),
+            },
+            session_id: Some(session.relay_id.clone()),
+            label: sanitize(&session.title),
+            subtitle: Some(location.clone()),
+            state: RowState::NeedsInput,
+            activity: Some(tl("Awaiting your input").to_owned()),
+            secondary_line: Some(
+                match session.pending_kind.as_deref() {
+                    Some("question") => tl("Pending question"),
+                    Some("permission") => tl("Permission required"),
+                    _ => tl("Waiting for you"),
+                }
+                .to_owned(),
+            ),
+            cwd_display: location,
+            cwd: PathBuf::new(),
+            last_change_at: crate::util::system_time_from_unix_ms(session.last_activity_ms),
+            pinned: false,
+            badges: vec![RowBadge::NeedsInput],
+            context_pct: None,
+        });
+    }
+    apply_filter(rows, &Filter::Inbox, None);
+    working
+}
+
+fn finish_rows(
+    mut rows: Vec<DashboardRow>,
+    filter: &Filter,
+    grouping: super::state::Grouping,
+    reorder: &[DashboardRowId],
+) -> RowList {
+    let inbox = matches!(filter, Filter::Inbox);
+    let working = if inbox {
+        rows.iter().filter(|r| r.state == RowState::Working).count()
+    } else {
+        0
+    };
+    apply_filter(&mut rows, filter, None);
+    if !inbox {
+        sort_rows(&mut rows, grouping, reorder);
+    }
+    RowList {
+        visible: rows,
+        working,
+    }
+}
+
+pub(super) fn roster_rows(
+    agents: &IndexMap<AgentId, AgentView>,
+    pinned: &std::collections::BTreeSet<DashboardRowId>,
+    reorder: &[DashboardRowId],
+    grouping: super::state::Grouping,
+    filter: &Filter,
+    home: Option<&str>,
+    roster: &[RosterEntry],
+) -> RowList {
     let mut rows = build_local_rows(agents, pinned, home);
-    append_roster_rows(&mut rows, roster, agents, pinned, home);
-    apply_filter(&mut rows, filter, home);
-    sort_rows(&mut rows, grouping, reorder);
-    rows
+    append_roster_rows(
+        &mut rows,
+        roster,
+        agents,
+        pinned,
+        home,
+        matches!(filter, Filter::Inbox),
+    );
+    finish_rows(rows, filter, grouping, reorder)
 }
 pub(crate) fn workspace_member_is_pinned(member: &xai_grok_dashboard_store::Member) -> bool {
     member.pin_rank.is_some()
@@ -121,6 +225,14 @@ pub(crate) fn build_rows_with_workspace(
     filter: &Filter,
     home: Option<&str>,
 ) -> Vec<DashboardRow> {
+    workspace_row_list(agents, inputs, filter, home).visible
+}
+pub(super) fn workspace_row_list(
+    agents: &IndexMap<AgentId, AgentView>,
+    inputs: WorkspaceRowInputs<'_>,
+    filter: &Filter,
+    home: Option<&str>,
+) -> RowList {
     let live_by_session: HashMap<&str, (AgentId, &AgentView)> = agents
         .iter()
         .filter_map(|(id, agent)| {
@@ -152,6 +264,9 @@ pub(crate) fn build_rows_with_workspace(
         .filter(|member| matches!(member.kind, xai_grok_dashboard_store::MemberKind::Build))
         .filter_map(|member| {
             let live = live_by_session.get(member.session_id.as_ref()).copied();
+            if matches!(filter, Filter::Inbox) && live.is_none() {
+                return None;
+            }
             let is_pinned = workspace_member_is_pinned(member);
             if !workspace_member_is_visible(member, live.map(|(_, agent)| agent), is_pinned) {
                 return None;
@@ -169,9 +284,7 @@ pub(crate) fn build_rows_with_workspace(
         }
         Some(top_level_row(*id, agent, false, home))
     }));
-    apply_filter(&mut rows, filter, home);
-    sort_rows(&mut rows, inputs.grouping(), &reorder);
-    rows
+    finish_rows(rows, filter, inputs.grouping(), &reorder)
 }
 pub(crate) fn workspace_member_is_visible(
     member: &xai_grok_dashboard_store::Member,
@@ -289,6 +402,7 @@ fn append_roster_rows(
     agents: &IndexMap<AgentId, AgentView>,
     pinned: &std::collections::BTreeSet<DashboardRowId>,
     home: Option<&str>,
+    inbox: bool,
 ) {
     if roster.is_empty() {
         return;
@@ -298,6 +412,17 @@ fn append_roster_rows(
         .filter_map(|a| a.session.session_id.as_ref().map(|s| s.0.as_ref()))
         .collect();
     for entry in roster {
+        // Disk history and synthetic remote claims cannot accept a local reply.
+        if inbox
+            && (!entry.resident
+                || entry.session_kind.is_some()
+                || !matches!(
+                    entry.activity,
+                    RosterActivity::Working | RosterActivity::NeedsInput
+                ))
+        {
+            continue;
+        }
         if local_ids.contains(entry.session_id.as_str()) {
             continue;
         }
@@ -373,7 +498,14 @@ fn append_roster_rows(
 /// "Working" and its activity label reads `Compacting`. Each is ongoing, user-dispatched work, and
 /// monitors and loops can wake the agent for a fresh turn, so the agent isn't meaningfully idle.
 pub fn classify_top_level(agent: &AgentView) -> RowState {
-    if !agent.permission_queue.is_empty() || agent.question_view.is_some() {
+    if !agent.permission_queue.is_empty()
+        || agent.question_view.is_some()
+        || (agent.plan_approval_view.is_some() && !agent.is_post_turn_build_starting())
+        || agent
+            .elicitation_view
+            .as_ref()
+            .is_some_and(|view| !view.is_url_waiting())
+    {
         return RowState::NeedsInput;
     }
     if has_live_parent_activity(agent) {
@@ -382,7 +514,11 @@ pub fn classify_top_level(agent: &AgentView) -> RowState {
     if has_background_work(agent) {
         return RowState::Working;
     }
-    RowState::Idle
+    match &agent.unread_turn {
+        Some(UnreadTurn::Completed) => RowState::Completed,
+        Some(UnreadTurn::Failed(_)) => RowState::Failed,
+        None => RowState::Idle,
+    }
 }
 /// Whether `agent` has live background work that keeps it out of the `Idle` group even when its
 /// turn is idle.
@@ -422,11 +558,7 @@ fn is_empty_top_level(agent: &AgentView) -> bool {
     true
 }
 pub(crate) fn is_empty_idle_top_level(agent: &AgentView) -> bool {
-    is_empty_top_level(agent)
-        && !matches!(
-            classify_top_level(agent),
-            RowState::Working | RowState::NeedsInput
-        )
+    is_empty_top_level(agent) && classify_top_level(agent) == RowState::Idle
 }
 fn top_level_label(agent: &AgentView) -> String {
     if let Some(name) = agent.display_name.as_deref() {
@@ -473,6 +605,8 @@ fn top_level_row(id: AgentId, agent: &AgentView, pinned: bool, home: Option<&str
     }
     if state == RowState::NeedsInput {
         badges.push(RowBadge::NeedsInput);
+    } else if state == RowState::Failed {
+        badges.push(RowBadge::Failed);
     }
     badges.extend(live_work_badges(agent));
     if pinned {
@@ -575,6 +709,12 @@ pub fn apply_filter(rows: &mut Vec<DashboardRow>, filter: &Filter, _home: Option
     };
     rows.retain(|r| match filter {
         Filter::None => true,
+        // Saved and leader rows have no read receipt. Do not turn old history into new alerts.
+        Filter::Inbox => {
+            r.state == RowState::NeedsInput
+                || (matches!(r.id, DashboardRowId::TopLevel(_))
+                    && matches!(r.state, RowState::Failed | RowState::Completed))
+        }
         Filter::Agent(_) => {
             let n = needle_lower.as_deref().unwrap_or("");
             r.label.to_lowercase().contains(n)
@@ -588,6 +728,25 @@ pub fn apply_filter(rows: &mut Vec<DashboardRow>, filter: &Filter, _home: Option
             r.label.to_lowercase().contains(n) || r.cwd_display.to_lowercase().contains(n)
         }
     });
+    if matches!(filter, Filter::Inbox) {
+        rows.sort_by(|a, b| {
+            let priority = |row: &DashboardRow| match row.state {
+                RowState::NeedsInput => 0,
+                RowState::Failed => 1,
+                _ => 2,
+            };
+            priority(a)
+                .cmp(&priority(b))
+                .then_with(|| {
+                    if a.state == RowState::NeedsInput {
+                        a.last_change_at.cmp(&b.last_change_at)
+                    } else {
+                        b.last_change_at.cmp(&a.last_change_at)
+                    }
+                })
+                .then_with(|| a.id.cmp(&b.id))
+        });
+    }
 }
 /// Pinned rows keep manual order across activity and grouping changes.
 /// Unpinned rows reorder only within their state or directory group.
@@ -1047,6 +1206,43 @@ mod tests {
         assert_eq!(rows.len(), 1);
     }
     #[test]
+    fn inbox_prioritizes_oldest_waits_then_freshest_errors_and_results() {
+        let mut rows = vec![
+            make_row("result", RowState::Completed),
+            make_row("quiet", RowState::Working),
+            make_row("read", RowState::Idle),
+            make_row("err", RowState::Failed),
+            make_row("earlier", RowState::NeedsInput),
+            make_row("recent", RowState::NeedsInput),
+            make_row("latest error", RowState::Failed),
+            make_row("latest result", RowState::Completed),
+            make_row("history", RowState::Completed),
+        ];
+        for (i, row) in rows.iter_mut().enumerate() {
+            row.last_change_at = UNIX_EPOCH + Duration::from_secs(i as u64);
+            row.pinned = i == 0;
+        }
+        rows.last_mut().unwrap().id = DashboardRowId::Roster {
+            session_id: "history".into(),
+        };
+        rows.reverse();
+        apply_filter(&mut rows, &Filter::Inbox, None);
+        assert_eq!(
+            rows.iter()
+                .map(|row| row.label.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "earlier",
+                "recent",
+                "latest error",
+                "err",
+                "latest result",
+                "result"
+            ]
+        );
+    }
+
+    #[test]
     fn filter_agent_matches_label() {
         let mut rows = vec![
             DashboardRow {
@@ -1345,6 +1541,7 @@ mod tests {
             &IndexMap::new(),
             &std::collections::BTreeSet::new(),
             None,
+            false,
         );
         assert_eq!(rows.len(), 1);
         nth(&rows, 0).last_change_at.elapsed().unwrap_or_default()
@@ -1378,6 +1575,7 @@ mod tests {
             &agents,
             &pinned,
             None,
+            false,
         );
         sort_rows(&mut rows, super::super::state::Grouping::State, &[]);
         assert_eq!(
@@ -1410,9 +1608,30 @@ mod tests {
         pinned: &std::collections::BTreeSet<DashboardRowId>,
     ) -> Vec<DashboardRow> {
         let mut rows = Vec::new();
-        append_roster_rows(&mut rows, entries, &IndexMap::new(), pinned, None);
+        append_roster_rows(&mut rows, entries, &IndexMap::new(), pinned, None, false);
         rows
     }
+    #[test]
+    fn inbox_ignores_stale_and_non_loadable_roster_waits() {
+        let mut online = roster_entry_with("live", Some("Open"), RosterActivity::NeedsInput);
+        online.resident = true;
+        let offline = roster_entry_with("stale", Some("Away"), RosterActivity::NeedsInput);
+        let mut claim = roster_entry_with("remote", Some("Claim"), RosterActivity::NeedsInput);
+        claim.resident = true;
+        claim.session_kind = Some("remote".to_owned());
+        let rows = build_rows_with_roster(
+            &IndexMap::new(),
+            &Default::default(),
+            &[],
+            super::super::Grouping::Directory,
+            &Filter::Inbox,
+            None,
+            &[offline, claim, online],
+        );
+        assert_eq!(rows.len(), 1);
+        assert_eq!(nth(&rows, 0).label, "Open");
+    }
+
     /// An untitled, inactive roster session is the "New session" noise the dashboard hides; every pager launch leaves one behind.
     #[test]
     fn append_roster_rows_hides_untitled_idle_entry() {

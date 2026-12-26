@@ -2490,21 +2490,28 @@ pub(super) fn dispatch_task_result(result: TaskResult, app: &mut AppView) -> Vec
             toast,
             message,
         } => {
-            if let Some(msg) = message {
-                let resolved_id = agent_id
-                    .filter(|id| app.agents.contains_key(id))
-                    .or_else(|| app.active_view.agent_id());
-                let target_agent = resolved_id.and_then(|id| app.agents.get_mut(&id));
-                if let Some(agent) = target_agent {
+            // The foreground session can change while a Live or Fast Stream request runs.
+            // Keep captured content and even short command echoes on the initiating binding.
+            if let Some((id, epoch)) = agent_id {
+                let Some(agent) = app
+                    .agents
+                    .get_mut(&id)
+                    .filter(|a| a.session_binding_epoch == epoch)
+                else {
+                    return vec![];
+                };
+                if let Some(msg) = message {
                     agent.scrollback.push_block(RenderBlock::System(
                         crate::scrollback::blocks::SystemMessageBlock::new(msg),
                     ));
-                } else {
-                    app.show_toast(&msg);
                 }
-            }
-            if let Some(t) = toast {
-                app.show_toast(&t);
+                if let Some(t) = toast {
+                    agent.show_toast(&t);
+                }
+            } else if app.active_view.agent_id().is_none()
+                && let Some(text) = message.or(toast)
+            {
+                app.show_toast(&text);
             }
             vec![]
         }

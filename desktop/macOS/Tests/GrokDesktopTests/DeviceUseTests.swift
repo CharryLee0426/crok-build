@@ -368,22 +368,60 @@ final class ComputerUseCoreTests: XCTestCase {
         model.requestConfirm(id: "c1", summary: "Quit Safari?", countdown: 8.0)
         // Within 0.5 s settle window, approval is refused (anti-self-click).
         now = 100.2
-        model.answerConfirm(true, source: .button)
+        model.answerConfirm(true, source: .click)
         XCTAssertTrue(results.isEmpty, "Approval inside settle window must be ignored")
         XCTAssertNotNil(model.confirm)
 
         // After 0.5 s settle window, injected input still blocks approval.
         now = 101.0
         model.injectedReason = { "injected_posting" }
-        model.answerConfirm(true, source: .button)
+        model.answerConfirm(true, source: .click)
         XCTAssertTrue(results.isEmpty, "Injected input must never approve confirmation")
 
         // Real user click after settle window succeeds.
         model.injectedReason = { nil }
-        model.answerConfirm(true, source: .button)
+        model.answerConfirm(true, source: .click)
         XCTAssertEqual(results.count, 1)
         XCTAssertEqual(results.first?.0, "c1")
         XCTAssertEqual(results.first?.1, true)
+    }
+
+    func testCancelledLiveStartDoesNotTouchTheBackend() async throws {
+        let session = ComputerLiveSession(host: ComputerUseController.shared)
+        let endpoint = ComputerFastStreamEndpoint(providerName: "test", format: .openAICompatible,
+                  url: URL(fileURLWithPath: "/unused"), apiKey: "", model: "fixture", extraHeaders: [:])
+        let startup = Task { @MainActor in
+            try await session.start(backend: .fastStream(endpoint), audioOut: false)
+        }
+        startup.cancel()
+        do {
+            _ = try await startup.value
+            XCTFail("A cancelled startup returned a backend")
+        } catch is CancellationError {
+            XCTAssertFalse(session.isConnected)
+            XCTAssertTrue(session.backendLabel.isEmpty)
+        }
+    }
+
+    func testOnlyOneCompanionConfirmationCanBePendingAndExpiredClicksFailClosed() {
+        let model = ComputerBuddyModel()
+        var now = 10.0
+        var results: [String: Bool] = [:]
+        model.clock = { now }
+        model.injectedReason = { nil }
+        model.onConfirm = { id, approved in results[id] = approved }
+        model.requestConfirm(id: "one", summary: "Save changes?", countdown: 1)
+        model.requestConfirm(id: "two", summary: "Quit app?")
+        XCTAssertEqual(model.confirm?.id, "one")
+        XCTAssertEqual(results, ["two": false])
+        now = 11.1
+        model.answerConfirm(true, source: .click)
+        XCTAssertEqual(results["one"], false)
+        XCTAssertNil(model.confirm)
+        model.visible = false
+        model.requestConfirm(id: "hidden", summary: "Save changes?")
+        XCTAssertEqual(results["hidden"], false)
+        XCTAssertNil(model.confirm)
     }
 
     func testSemanticAXResolverMatchesRolesOrdinalsLayersAndCJK() {

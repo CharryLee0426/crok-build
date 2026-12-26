@@ -363,6 +363,16 @@ fn open_prompt_blocked_card(
 /// Push a turn-terminal marker ("Turn completed/cancelled/failed"); every marker rail routes through here, wake turns
 /// via `finish_wake_turn`. `event == None` (bash turns, rate-limit / re-auth UX that replaces the marker) pushes nothing.
 pub(super) fn push_turn_terminal_marker(agent: &mut AgentView, event: Option<SessionEvent>) {
+    use super::agent_view::UnreadTurn;
+    if !agent.session.loading_replay {
+        agent.unread_turn = match &event {
+            Some(SessionEvent::TurnCompleted { .. }) => Some(UnreadTurn::Completed),
+            Some(SessionEvent::TurnFailed { error, .. }) => {
+                Some(UnreadTurn::Failed(error.chars().take(200).collect()))
+            }
+            _ => None,
+        };
+    }
     if let Some(event) = event {
         agent.push_end_marker_block(event);
     }

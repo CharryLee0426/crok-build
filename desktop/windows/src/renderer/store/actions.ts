@@ -43,6 +43,7 @@ export function handleDesktopCommand(name: string, args: string): boolean {
     case "tutorial": openSheet({ kind: "tutorial" }); break;
     case "settings": case "login": set({ settingsOpen: true, settingsTab: command === "login" ? "accounts" : "general" }); break;
     case "dashboard": openSheet({ kind: "dashboard" }); break;
+    case "inbox": set({ showSidebar: true, showInbox: true }); break;
     case "workflows": openPanel("workflows"); break;
     case "plugins": openPanel("plugins"); break;
     case "btw": void askSideQuestion(args); break;
@@ -299,10 +300,13 @@ function generateMedia(kind: "image" | "video", description: string): void {
 }
 
 function deviceUseCommand(command: string, args: string): void {
-  const family = command === "browser-use" ? "browser" : command === "computer-use" ? "computer" : "phone";
-  if (family === "phone") { setBanner(t("phone_use_windows", "Phone use needs a phone paired with crok on this computer. Run /phone-use in the terminal to pair one.")); return; }
+  if (command === "computer-use") {
+    setBanner("Computer use runs on macOS. Run /computer-use on that computer. Open /inbox here to review pending requests.");
+    return;
+  }
+  if (command === "phone-use") { setBanner(t("phone_use_windows", "Phone use needs a phone paired with crok on this computer. Run /phone-use in the terminal to pair one.")); return; }
   const value = args.trim().toLowerCase();
-  if (!value || value === "status") { setBanner(`${family === "browser" ? "Browser" : "Computer"} use is controlled by the harness. Use /${command} on or /${command} off.`); return; }
+  if (!value || value === "status") { setBanner("Browser use is controlled by the harness. Use /browser-use on or /browser-use off."); return; }
   void send({ displayText: `/${command} ${args}`, bypassDesktopCommands: true });
 }
 

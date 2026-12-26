@@ -84,6 +84,7 @@ struct CommandPaletteAction: Identifiable, Equatable {
     static let catalog: [CommandPaletteAction] = [
         .init("New Session", "⌘N", "square.and.pencil", .session, .command("new")),
         .init("Agent Dashboard", "/dashboard", "person.2", .session, .command("dashboard")),
+        .init("Inbox", "/inbox", "tray", .session, .command("inbox")),
         .init("Back to Home", "/home", "house", .session, .command("home")),
         .init("Delete This Session", "/delete", "trash", .session, .command("delete")),
         .init("Resume Session", "/resume", "clock.arrow.circlepath", .session, .command("resume")),

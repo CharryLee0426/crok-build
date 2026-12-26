@@ -172,6 +172,8 @@ data class SessionRow(
     val historyState: String? = null,
     /** Made by `sessions:create` and not open on its computer yet ("Starting…"). Older relays leave it out. */
     val starting: Boolean = false,
+    /** Only the kind of an outstanding request. Its contents stay in `sessions:get`. */
+    val pendingKind: String? = null,
 ) {
     val isRunning: Boolean get() = online && status == SessionStatus.RUNNING
     val isWaiting: Boolean get() = online && status == SessionStatus.WAITING

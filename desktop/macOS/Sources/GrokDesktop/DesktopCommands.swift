@@ -11,6 +11,7 @@ enum DesktopCommands {
         command("tutorial", "Quick tips to get the most out of Crok Build", aliases: ["tour", "onboarding"]),
         command("settings", "Open settings", aliases: ["config", "preferences", "prefs"]),
         command("dashboard", "Switch between your tasks and see which need you", aliases: ["agents-dashboard", "sessions"]),
+        command("inbox", "Review waiting sessions, errors and unread results"),
         command("workflows", "Browse and launch saved workflows"),
         command("plugins", "Manage installed plugins", aliases: ["plugin"]),
         command("btw", "Ask a side question without interrupting your task", hint: "<question>"),
@@ -154,6 +155,7 @@ extension SlashCommand {
         case "mcps": return "point.3.connected.trianglepath.dotted"
         case "skills": return "sparkles"
         case "subagents", "config-agents", "personas", "dashboard": return "person.2"
+        case "inbox": return "tray"
         case "workflows", "workflow": return "arrow.triangle.branch"
         case "plugins", "marketplace": return "puzzlepiece.extension"
         case "model": return "sparkles"
@@ -195,6 +197,7 @@ extension AppStore {
         case "tutorial": features.extras.openTutorial()
         case "settings": showSettings = true
         case "dashboard": features.sessions.openDashboard()
+        case "inbox": showInbox = true
         case "workflows": featurePanel = .workflows
         case "plugins": featurePanel = .plugins
         case "btw": askSideQuestion(arguments)

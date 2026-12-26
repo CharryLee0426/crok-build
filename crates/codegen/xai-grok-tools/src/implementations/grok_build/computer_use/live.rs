@@ -18,6 +18,7 @@ use tokio::sync::{Mutex, mpsc};
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
+use tokio_util::sync::CancellationToken;
 
 const DEFAULT_GEMINI_LIVE_MODEL: &str = "gemini-2.5-flash-native-audio-preview-12-2025";
 const DEFAULT_GEMINI_BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta";
@@ -354,28 +355,61 @@ impl LiveLoopGuard {
 
 /// Extract text delta from one `data: ...` SSE payload line across OpenAI/OpenRouter and Anthropic.
 pub fn extract_sse_delta(data: &str, format: FastStreamApiFormat) -> Option<String> {
-    let trimmed = data.trim();
-    if trimmed.is_empty() || trimmed == "[DONE]" {
-        return None;
+    decode_stream_data(data, format).ok()?.0
+}
+
+// Decode only complete SSE lines. A chunk boundary can fall in the middle of
+// the UTF-8 bytes that the model wants us to type into another application.
+fn take_sse_line(buffer: &mut Vec<u8>) -> Result<Option<String>, String> {
+    let Some(nl) = buffer.iter().position(|&byte| byte == b'\n') else {
+        return Ok(None);
+    };
+    let line = String::from_utf8(buffer.drain(..=nl).collect())
+        .map_err(|_| "Invalid UTF-8 in computer-use stream.".to_owned())?;
+    Ok(Some(line))
+}
+
+// Only a normal provider stop can commit a final command without a newline.
+// A transport EOF, a token limit or a malformed delta could leave a valid
+// but unintended prefix such as "press cmd" or "click #1" instead of "#12".
+fn decode_stream_data(
+    data: &str,
+    format: FastStreamApiFormat,
+) -> Result<(Option<String>, bool), String> {
+    let data = data.trim();
+    if data.is_empty() {
+        return Ok((None, false));
     }
-    let val: serde_json::Value = serde_json::from_str(trimmed).ok()?;
-    match format {
-        FastStreamApiFormat::OpenAICompatible => val
-            .pointer("/choices/0/delta/content")
-            .and_then(|v| v.as_str())
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned),
-        FastStreamApiFormat::AnthropicMessages => {
-            if val.get("type").and_then(|v| v.as_str()) == Some("content_block_delta") {
-                val.pointer("/delta/text")
-                    .and_then(|v| v.as_str())
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned)
-            } else {
-                None
-            }
-        }
+    if data == "[DONE]" {
+        return Ok((None, true));
     }
+    let val: serde_json::Value = serde_json::from_str(data)
+        .map_err(|_| "Invalid event in computer-use stream.".to_owned())?;
+    if val.get("error").is_some_and(|e| !e.is_null()) || val["type"] == "error" {
+        return Err("Provider reported a computer-use stream error.".to_owned());
+    }
+    let (text, reason, ended) = match format {
+        FastStreamApiFormat::OpenAICompatible => (
+            val.pointer("/choices/0/delta/content"),
+            val.pointer("/choices/0/finish_reason"),
+            false,
+        ),
+        FastStreamApiFormat::AnthropicMessages => (
+            (val["type"] == "content_block_delta").then(|| &val["delta"]["text"]),
+            val.pointer("/delta/stop_reason"),
+            val["type"] == "message_stop",
+        ),
+    };
+    let complete = match reason.and_then(|v| v.as_str()) {
+        Some("stop" | "end_turn") => true,
+        Some(_) => return Err("Provider interrupted the computer-use stream.".to_owned()),
+        None => ended,
+    };
+    let delta = text
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    Ok((delta, complete))
 }
 
 /// Incremental progress events emitted by the Fast Line-by-Line Streaming Planner.
@@ -505,7 +539,7 @@ where
             ));
         }
 
-        let mut sse_buf = String::new();
+        let mut sse_buf = Vec::new();
         let mut splitter = StreamingLineSplitter::default();
         let mut turn_ctx = FastStreamTurnState {
             turn,
@@ -522,40 +556,38 @@ where
             stopped_reason: &mut stopped_reason,
         };
 
-        let mut keep_streaming = true;
-        while keep_streaming {
+        'stream: loop {
             let Some(chunk) = resp
                 .chunk()
                 .await
                 .map_err(|e| format!("SSE chunk error: {e}"))?
             else {
+                *turn_ctx.stopped_reason =
+                    Some("Computer-use stream ended unexpectedly.".to_owned());
                 break;
             };
-            sse_buf.push_str(&String::from_utf8_lossy(&chunk));
-            while let Some(nl) = sse_buf.find('\n') {
-                let raw_line = sse_buf[..nl].trim_end_matches('\r').to_owned();
-                sse_buf.drain(..=nl);
-                let Some(data) = raw_line.strip_prefix("data:") else {
+            sse_buf.extend_from_slice(&chunk);
+            while let Some(line) = take_sse_line(&mut sse_buf)? {
+                let Some(data) = line.strip_prefix("data:") else {
                     continue;
                 };
-                if let Some(delta) = extract_sse_delta(data, endpoint.api_format) {
+                let (delta, complete) = decode_stream_data(data, endpoint.api_format)?;
+                if let Some(delta) = delta {
                     for cmd_line in splitter.push(&delta) {
                         if !dispatch_stream_line(&session, &cmd_line, &mut turn_ctx, &mut on_event)
                             .await
                         {
-                            keep_streaming = false;
-                            break;
+                            break 'stream;
                         }
                     }
-                    if !keep_streaming {
-                        break;
-                    }
+                }
+                if complete {
+                    break 'stream;
                 }
             }
         }
 
-        if keep_streaming
-            && !*turn_ctx.done
+        if !*turn_ctx.done
             && turn_ctx.stopped_reason.is_none()
             && let Some(tail) = splitter.finish()
         {
@@ -570,8 +602,8 @@ where
             ..
         } = turn_ctx;
 
-        if let Some(stuck) = guard.record_turn_outcome(turn_executed, turn_refused) {
-            stopped_reason = Some(stuck);
+        if stopped_reason.is_none() {
+            stopped_reason = guard.record_turn_outcome(turn_executed, turn_refused);
         }
 
         history.push((format!("turn {turn}"), turn_outputs.join("\n")));
@@ -583,9 +615,10 @@ where
             break;
         }
         if turn_executed == 0 && turn_refused == 0 {
-            done = true;
             if final_answer.is_empty() {
-                final_answer = "Done.".to_owned();
+                stopped_reason = Some("Stream ended without a command or answer.".to_owned());
+            } else {
+                done = true;
             }
             break;
         }
@@ -594,10 +627,13 @@ where
         }
     }
 
-    if final_answer.is_empty() {
-        final_answer = stopped_reason.clone().unwrap_or_else(|| {
-            format!("Completed {total_actions} action(s) in {turns_run} turn(s).")
-        });
+    if !done && stopped_reason.is_none() {
+        stopped_reason = Some(format!(
+            "Reached the limit of {max_turns} turns without a final answer."
+        ));
+    }
+    if let Some(reason) = &stopped_reason {
+        final_answer = reason.clone();
     }
 
     Ok(FastStreamSummary {
@@ -699,7 +735,9 @@ where
         if ok { "ok" } else { "err" },
         res.text
     ));
-    if res.text.starts_with("confirm:") || res.text.contains("emergency stop") {
+    // Later lines assume this one succeeded. A refusal, failed action or unanswered
+    // confirmation must return control immediately, even if "done" is already buffered.
+    if !ok {
         *ctx.stopped_reason = Some(res.text);
         return false;
     }
@@ -969,7 +1007,6 @@ pub fn build_openai_session_update(system_prompt: &str, audio_out: bool) -> serd
 
 enum LiveControlMsg {
     SendText(String),
-    Stop,
 }
 
 #[derive(Debug, Default)]
@@ -984,23 +1021,54 @@ struct LiveRuntimeStats {
     last_error: Option<String>,
 }
 
+#[derive(Default)]
 struct LiveManagerInner {
+    // A TUI agent can be rebound to another session without changing its id.
+    owner: Option<(usize, u32)>,
+    cancel: CancellationToken,
+    worker: Option<tokio::task::JoinHandle<()>>,
     tx: Option<mpsc::UnboundedSender<LiveControlMsg>>,
     stats: Arc<Mutex<LiveRuntimeStats>>,
 }
 
 /// Global manager for a persistent always-on Live Session used by TUI `/computer-use live`.
 pub struct LiveSessionManager {
+    // Serialize /do, connection establishment and configuration, but never queue a
+    // new desktop action behind one that could be waiting for a human to decide.
+    operation: Mutex<()>,
     inner: Mutex<LiveManagerInner>,
 }
 
 impl LiveSessionManager {
     fn new() -> Self {
         Self {
-            inner: Mutex::new(LiveManagerInner {
-                tx: None,
-                stats: Arc::new(Mutex::new(LiveRuntimeStats::default())),
-            }),
+            operation: Mutex::new(()),
+            inner: Mutex::new(LiveManagerInner::default()),
+        }
+    }
+
+    /// Check ownership *before* configuring the shared desktop, including for instant commands.
+    /// Stop remains accessible from every session, including after the owning tab is closed.
+    pub async fn with_owner<T>(
+        &self,
+        owner: Option<(usize, u32)>,
+        command: impl Future<Output = T>,
+    ) -> Result<T, String> {
+        let _operation = self.operation.try_lock().map_err(|_| {
+            "Computer use is busy. Wait for it to finish or run /computer-use stop.".to_owned()
+        })?;
+        let cancel = {
+            let mut guard = self.inner.lock().await;
+            if guard.stats.lock().await.active && guard.owner != owner {
+                return Err("Live computer use belongs to another session. Return there or run /computer-use stop.".to_owned());
+            }
+            guard.owner = owner;
+            guard.cancel.clone()
+        };
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => Err("Computer use stopped.".to_owned()),
+            result = command => Ok(result),
         }
     }
 
@@ -1050,20 +1118,32 @@ impl LiveSessionManager {
         lines.join("\n")
     }
 
-    pub async fn stop(&self) -> String {
-        let (tx, stats) = {
-            let mut guard = self.inner.lock().await;
-            (guard.tx.take(), Arc::clone(&guard.stats))
-        };
-        if let Some(tx) = tx {
-            let _ = tx.send(LiveControlMsg::Stop);
+    pub async fn stop(&self, session: &ComputerSession, emergency: bool) -> String {
+        // Cancel even an in-flight handshake or SSE read. Wait until it has dropped
+        // its operation before installing a fresh token for the next owner.
+        let busy = self.operation.try_lock().is_err();
+        self.inner.lock().await.cancel.cancel();
+        let _operation = self.operation.lock().await;
+        let previous = std::mem::take(&mut *self.inner.lock().await);
+        if let Some(worker) = previous.worker {
+            let _ = worker.await;
         }
-        let mut s = stats.lock().await;
-        let was_active = s.active;
-        s.active = false;
-        s.websocket_connected = false;
-        if was_active {
-            format!("Stopped live computer-use session ({}).", s.backend_label)
+        let stats = previous.stats.lock().await;
+        if emergency {
+            return session
+                .emergency_stop("stopped via /computer-use stop")
+                .await;
+        }
+        if busy || stats.active {
+            session.release_input("live session stopped").await;
+        }
+        if stats.active {
+            format!(
+                "Stopped live computer-use session ({}).",
+                stats.backend_label
+            )
+        } else if busy {
+            "Computer use stopped.".to_owned()
         } else {
             "Live computer-use session was not running.".to_owned()
         }
@@ -1086,9 +1166,50 @@ impl LiveSessionManager {
         Ok(format!("Sent to live session ({label}): {text}"))
     }
 
+    async fn attach_socket<F: Future<Output = ()> + Send + 'static>(
+        &self,
+        label: String,
+        stats: Arc<Mutex<LiveRuntimeStats>>,
+        run: impl FnOnce(mpsc::UnboundedReceiver<LiveControlMsg>, Arc<Mutex<LiveRuntimeStats>>) -> F,
+    ) -> Result<(), String> {
+        let mut guard = self.inner.lock().await;
+        if guard.cancel.is_cancelled() || !Arc::ptr_eq(&guard.stats, &stats) {
+            return Err("Live startup cancelled.".to_owned());
+        }
+        let (tx, rx) = mpsc::unbounded_channel();
+        *stats.lock().await = LiveRuntimeStats {
+            active: true,
+            websocket_connected: true,
+            backend_label: label,
+            started_at: Some(Instant::now()),
+            ..Default::default()
+        };
+        let cancel = guard.cancel.clone();
+        let task = run(rx, stats);
+        guard.tx = Some(tx);
+        guard.worker = Some(tokio::spawn(async move {
+            tokio::select! {
+                biased;
+                _ = cancel.cancelled() => (),
+                _ = task => (),
+            }
+        }));
+        Ok(())
+    }
+
     pub async fn start(&self, session: Arc<ComputerSession>) -> Result<String, String> {
-        // Stop any existing live task first.
-        let _ = self.stop().await;
+        let stats = {
+            let mut guard = self.inner.lock().await;
+            if guard.stats.lock().await.active {
+                return Err(
+                    "Live computer use is already active. Stop it before restarting.".to_owned(),
+                );
+            }
+            // A previous socket must never write into the new session's stats.
+            guard.stats = Arc::default();
+            Arc::clone(&guard.stats)
+        };
+        session.reset_stop().await;
 
         let params = session.params().await;
         let backend = resolve_live_backend(&params)?;
@@ -1102,11 +1223,6 @@ impl LiveSessionManager {
             _ => Vec::new(),
         };
         let system_prompt = build_live_session_prompt(&params, active_app, &app_notes);
-
-        let stats = {
-            let guard = self.inner.lock().await;
-            Arc::clone(&guard.stats)
-        };
 
         match backend {
             ResolvedLiveBackend::FastStream(_) => {
@@ -1152,24 +1268,11 @@ impl LiveSessionManager {
                     .await
                     .map_err(|e| format!("Gemini Live setup send failed: {e}"))?;
 
-                let (tx, rx) = mpsc::unbounded_channel();
-                {
-                    let mut guard = self.inner.lock().await;
-                    guard.tx = Some(tx);
-                }
-                {
-                    let mut s = stats.lock().await;
-                    s.active = true;
-                    s.websocket_connected = true;
-                    s.backend_label = label.clone();
-                    s.started_at = Some(Instant::now());
-                    s.frames_sent = 0;
-                    s.tool_calls = 0;
-                    s.last_reply.clear();
-                    s.last_error = None;
-                }
+                self.attach_socket(label.clone(), stats, |rx, stats| {
+                    run_gemini_live_loop(ws, session, rx, stats)
+                })
+                .await?;
 
-                tokio::spawn(run_gemini_live_loop(ws, session, rx, stats));
                 Ok(format!(
                     "Connected Gemini Live session ({label}). Streaming live screen at 1 fps; send commands with `/computer-use do <request>` or stop with `/computer-use live stop`."
                 ))
@@ -1211,24 +1314,11 @@ impl LiveSessionManager {
                     .await
                     .map_err(|e| format!("OpenAI Realtime session.update failed: {e}"))?;
 
-                let (tx, rx) = mpsc::unbounded_channel();
-                {
-                    let mut guard = self.inner.lock().await;
-                    guard.tx = Some(tx);
-                }
-                {
-                    let mut s = stats.lock().await;
-                    s.active = true;
-                    s.websocket_connected = true;
-                    s.backend_label = label.clone();
-                    s.started_at = Some(Instant::now());
-                    s.frames_sent = 0;
-                    s.tool_calls = 0;
-                    s.last_reply.clear();
-                    s.last_error = None;
-                }
+                self.attach_socket(label.clone(), stats, |rx, stats| {
+                    run_openai_realtime_loop(ws, session, rx, stats)
+                })
+                .await?;
 
-                tokio::spawn(run_openai_realtime_loop(ws, session, rx, stats));
                 Ok(format!(
                     "Connected OpenAI Realtime session ({label}). Streaming live screen with rolling item pruning; send commands with `/computer-use do <request>` or stop with `/computer-use live stop`."
                 ))
@@ -1341,11 +1431,17 @@ async fn run_gemini_live_loop(
     let mut frame_tick = tokio::time::interval(Duration::from_millis(1000));
     let mut last_seq = 0u64;
 
-    loop {
+    while !session.is_stopped() {
         tokio::select! {
             _ = frame_tick.tick() => {
-                if let Ok(snap) = session.observe_for_live(false).await
-                    && snap.seq != last_seq
+                let snap = match session.observe_for_live(false).await {
+                    Ok(snap) => snap,
+                    Err(reason) => {
+                        stats.lock().await.last_error = Some(reason);
+                        break;
+                    }
+                };
+                if snap.seq != last_seq
                     && let Some(b64) = snap.image_base64
                 {
                     last_seq = snap.seq;
@@ -1379,7 +1475,7 @@ async fn run_gemini_live_loop(
                             break;
                         }
                     }
-                    Some(LiveControlMsg::Stop) | None => {
+                    None => {
                         let _ = ws.close(None).await;
                         break;
                     }
@@ -1404,6 +1500,9 @@ async fn run_gemini_live_loop(
                 if let Some(calls) = val.pointer("/toolCall/functionCalls").and_then(|v| v.as_array()) {
                     let mut responses = Vec::new();
                     for fc in calls {
+                        if session.is_stopped() {
+                            break;
+                        }
                         let id = fc.get("id").and_then(|v| v.as_str()).unwrap_or("");
                         let name = fc.get("name").and_then(|v| v.as_str()).unwrap_or("");
                         let args = fc.get("args").cloned().unwrap_or_else(|| serde_json::json!({}));
@@ -1458,7 +1557,7 @@ async fn run_openai_realtime_loop(
     let mut image_ids: VecDeque<String> = VecDeque::new();
     let mut img_counter = 0u64;
 
-    loop {
+    while !session.is_stopped() {
         tokio::select! {
             _ = frame_tick.tick() => {
                 let min_gap = if Instant::now() < burst_until {
@@ -1469,8 +1568,14 @@ async fn run_openai_realtime_loop(
                 if last_frame_push.elapsed() < min_gap {
                     continue;
                 }
-                if let Ok(snap) = session.observe_for_live(false).await
-                    && snap.seq != last_seq
+                let snap = match session.observe_for_live(false).await {
+                    Ok(snap) => snap,
+                    Err(reason) => {
+                        stats.lock().await.last_error = Some(reason);
+                        break;
+                    }
+                };
+                if snap.seq != last_seq
                     && let Some(b64) = snap.image_base64
                 {
                     last_seq = snap.seq;
@@ -1525,7 +1630,7 @@ async fn run_openai_realtime_loop(
                             break;
                         }
                     }
-                    Some(LiveControlMsg::Stop) | None => {
+                    None => {
                         let _ = ws.close(None).await;
                         break;
                     }
@@ -1604,6 +1709,59 @@ async fn run_openai_realtime_loop(
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn live_owner_rejects_another_agent_and_a_rebound_tab_until_stop() {
+        let manager = LiveSessionManager::new();
+        let session = ComputerSession::default();
+        let owner = Some((3, 2));
+        let stats = manager.inner.lock().await.stats.clone();
+        manager
+            .with_owner(owner, async {
+                manager
+                    .attach_socket("test".into(), stats.clone(), |_rx, _stats| {
+                        std::future::pending()
+                    })
+                    .await
+                    .unwrap();
+            })
+            .await
+            .unwrap();
+        assert!(manager.with_owner(owner, async {}).await.is_ok());
+        for other in [Some((4, 2)), Some((3, 3)), None] {
+            let denied = manager
+                .with_owner(other, async { panic!("ran a foreign command") })
+                .await;
+            assert!(denied.is_err());
+        }
+        manager.stop(&session, false).await;
+        assert!(!manager.is_websocket_active().await);
+        assert!(manager.with_owner(Some((4, 2)), async {}).await.is_ok());
+        assert!(
+            manager
+                .attach_socket("stale".into(), stats, |_, _| async {})
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn live_stop_interrupts_startup_and_busy_actions_do_not_queue() {
+        let manager = LiveSessionManager::new();
+        let session = ComputerSession::default();
+        let owner = Some((3, 2));
+        let starting = manager.with_owner(owner, std::future::pending::<()>());
+        tokio::pin!(starting);
+        assert!(futures_util::poll!(&mut starting).is_pending());
+        assert!(manager.with_owner(owner, async {}).await.is_err());
+        let (started, _) = tokio::time::timeout(Duration::from_secs(2), async {
+            tokio::join!(starting, manager.stop(&session, false))
+        })
+        .await
+        .unwrap();
+        assert!(started.is_err());
+        assert!(manager.with_owner(None, async {}).await.is_ok());
+    }
+
     #[test]
     fn streaming_line_splitter_emits_mid_stream_and_strips_fences() {
         let mut s = StreamingLineSplitter::default();
@@ -1613,6 +1771,45 @@ mod tests {
         let batch2 = s.push("turn\n```\n");
         assert_eq!(batch2, vec!["press return"]);
         assert_eq!(s.finish(), None);
+    }
+
+    #[test]
+    fn stream_never_commits_corrupt_text_or_an_interrupted_command() {
+        use FastStreamApiFormat::*;
+        let line = "data: {\"choices\":[{\"delta\":{\"content\":\"type 你好\"}}]}\r\n";
+        let split = line.find('好').unwrap() + 1;
+        let mut buf = line.as_bytes()[..split].to_vec();
+        assert_eq!(take_sse_line(&mut buf).unwrap(), None);
+        buf.extend_from_slice(&line.as_bytes()[split..]);
+        let complete = take_sse_line(&mut buf).unwrap().unwrap();
+        assert_eq!(
+            decode_stream_data(&complete[5..], OpenAICompatible).unwrap(),
+            (Some("type 你好".to_owned()), false)
+        );
+        assert!(take_sse_line(&mut vec![0xff, b'\n']).is_err());
+        assert!(decode_stream_data("{", OpenAICompatible).is_err());
+        assert!(
+            decode_stream_data(
+                r#"{"choices":[{"finish_reason":"length"}]}"#,
+                OpenAICompatible
+            )
+            .is_err()
+        );
+        assert!(
+            decode_stream_data(
+                r#"{"delta":{"stop_reason":"max_tokens"}}"#,
+                AnthropicMessages
+            )
+            .is_err()
+        );
+        assert_eq!(
+            decode_stream_data("[DONE]", OpenAICompatible).unwrap(),
+            (None, true)
+        );
+        assert_eq!(
+            decode_stream_data(r#"{"type":"message_stop"}"#, AnthropicMessages).unwrap(),
+            (None, true)
+        );
     }
 
     #[test]

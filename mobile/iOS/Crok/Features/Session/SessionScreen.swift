@@ -238,7 +238,7 @@ private struct SessionSubtitle: View {
         Group {
             if model.isRemoved {
                 Text("removed")
-            } else if model.isStarting && model.isComputerOnline {
+            } else if model.isStarting && model.status != .error && model.isComputerOnline {
                 Text("starting on \(model.computerName)…")
             } else {
                 switch model.presence {
@@ -247,7 +247,10 @@ private struct SessionSubtitle: View {
                 case .running:
                     WorkingIndicator(font: .caption)
                 case .waiting:
-                    if model.pendingRequest != nil {
+                    if model.pendingRequest?.kind == "question" {
+                        Text("Needs your answer")
+                            .foregroundStyle(Theme.waiting)
+                    } else if model.pendingRequest != nil {
                         Text("Needs approval")
                             .foregroundStyle(Theme.waiting)
                     } else {

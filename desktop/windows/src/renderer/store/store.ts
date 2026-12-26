@@ -12,11 +12,12 @@ import { DEFAULT_PREFERENCES, type AppInfo, type DesktopBridge, type HarnessInfo
 import { parseLanguage, setLanguage, setSystemLocale, t } from "@shared/l10n";
 import type { SessionCost } from "@shared/overview";
 import { promptBlocks, messageAttachment, type PromptAttachment } from "@shared/prompt";
+import { startedHereIsWorking, type StartedHereSession } from "@shared/remote";
 import {
   applySubagentUpdate, configChoices, parseGoal, parseModels, parsePlan, parseQuestion, parseTeam,
   type A2ATeam, type AgentQuestion, type GoalState, type ModelOption, type PermissionOption, type PlanEntry, type SubagentState,
 } from "@shared/session";
-import { emptyState, normalizeState, titleFrom, DEFAULT_TITLE, REMOTE_PROJECT_ID, type Conversation, type DesktopState, type Project } from "@shared/state";
+import { emptyState, isRemoteSession, normalizeState, titleFrom, DEFAULT_TITLE, REMOTE_PROJECT_ID, type Conversation, type DesktopState, type Project } from "@shared/state";
 import { cacheMissText, observeUpdate, parseHarnessUsage, TokenMeter, type ContextUsage, type MeterEvent, type SavedTokenUsage, type TokenCounts } from "@shared/tokens";
 import { applyUpdate, message, newId, sameContent, type Message } from "@shared/transcript";
 import type { UsageTab } from "@shared/usage";
@@ -36,6 +37,7 @@ export const bridge = (): DesktopBridge => window.crok;
 export type ApprovalKind = "permission" | "folder" | "plan";
 export interface Approval {
   id: string;
+  requestedAt?: number;
   requestID: number | string;
   kind: ApprovalKind;
   title: string;
@@ -45,11 +47,12 @@ export interface Approval {
   toolCallID?: string;
 }
 
-export interface QuestionRequest { id: string; requestID: number | string; questions: AgentQuestion[]; toolCallID?: string }
+export interface QuestionRequest { id: string; requestID: number | string; questions: AgentQuestion[]; toolCallID?: string; requestedAt?: number }
 
 export interface QueuedPrompt { id: string; text: string; attachments: PromptAttachment[] }
 
 export interface RunState {
+  reviewedAt?: number;
   isRunning: boolean;
   isConfiguring: boolean;
   phase: string;
@@ -103,6 +106,8 @@ export interface StoreState {
   prefs: Preferences;
   systemIsDark: boolean;
   state: DesktopState;
+  /** Live activity on this computer reported by the relay, keyed by local session id. */
+  startedHere: Map<string, StartedHereSession>;
   transcripts: Record<string, Message[]>;
   runs: Record<string, RunState>;
   /** The models and commands of the selected project when no task is selected. */
@@ -122,6 +127,7 @@ export interface StoreState {
   featureError: string | null;
   featureNotice: string | null;
   showSidebar: boolean;
+  showInbox: boolean;
   sidePanel: SidePanelTab | null;
   palette: "commands" | "tasks" | null;
   settingsOpen: boolean;
@@ -143,7 +149,7 @@ export const useStore = create<StoreState>(() => ({
   meters: {}, sessionUsage: {}, harness: null, draft: "", drafts: {}, attachments: {}, banner: null, sheet: null, featurePanel: null, featureRows: [],
   featureLoading: false, featureError: null, featureNotice: null, showSidebar: true, sidePanel: null, palette: null, settingsOpen: false,
   settingsTab: "general", unread: [], minimalMode: false, sidebarSearch: "", workspaceRevision: 0, browserAddress: null, sideChats: {},
-  showOverview: false,
+  showOverview: false, showInbox: false, startedHere: new Map(),
 }));
 
 const get = () => useStore.getState();
@@ -154,6 +160,7 @@ const set = (partial: Partial<StoreState> | ((s: StoreState) => Partial<StoreSta
 const clients = new Map<string, AcpClient>();
 const loaded = new Set<string>();
 const operationIDs = new Map<string, string>();
+const remoteTurns = new Map<string, string>();
 const replaying = new Set<string>();
 const replayBuffers = new Map<string, Message[]>();
 const pendingPrompts = new Map<string, Message>();
@@ -203,7 +210,9 @@ export function setBanner(text: string | null, tone: Banner["tone"] = "info"): v
 export function updateRun(id: string, change: (run: RunState) => Partial<RunState>): void {
   set((s) => {
     const run = s.runs[id] ?? emptyRun();
-    return { runs: { ...s.runs, [id]: { ...run, ...change(run) } } };
+    const patch = change(run);
+    if (patch.phase === "Needs attention") patch.reviewedAt = undefined;
+    return { runs: { ...s.runs, [id]: { ...run, ...patch } } };
   });
 }
 
@@ -343,6 +352,7 @@ export function selectTask(id: string): void {
   if (!task) return;
   stashDraft();
   setState(() => ({ selectedProjectID: task.projectID, selectedConversationID: id }));
+  updateRun(id, () => ({ reviewedAt: Date.now() }));
   set((s) => ({ unread: s.unread.filter((u) => u !== id), featurePanel: null }));
   restoreDraft();
   void ensureTranscript(id).then(() => {
@@ -571,10 +581,17 @@ function finishOperation(id: string, operationID: string): void {
   if (fallback) { clearTimeout(fallback); cancellationFallbacks.delete(id); }
   cancellationRequested.delete(id);
   replaying.delete(id); replayBuffers.delete(id); pendingPrompts.delete(id);
+  // A viewer may already have a permission card or question when session/load finishes.
+  // The remote prompt owns those requests until it completes.
+  if (remoteTurns.has(id)) {
+    updateRun(id, () => ({ isRunning: true, isConfiguring: false, phase: "Working" }));
+    return;
+  }
   updateRun(id, () => ({ isRunning: false, isConfiguring: false, approvals: [], questions: [], startedAt: null }));
 }
 
 export function discardConnection(id: string): void {
+  remoteTurns.delete(id);
   const client = clients.get(id);
   clients.delete(id);
   loaded.delete(id);
@@ -630,16 +647,23 @@ export async function connect(id: string, project: Project, operationID: string)
   await client.start({ executable, cwd: project.path });
   const initial = await initializeClient(client);
   checkOperation(id, operationID);
+  const task = taskByID(id);
+  const activity = task?.sessionID ? get().startedHere.get(task.sessionID) : undefined;
+  if (activity?.relayID && startedHereIsWorking(activity)) {
+    client.localViewer = { local: activity.sessionID, relay: activity.relayID };
+  }
+  const viewing = isRemoteSession(task?.sessionID) || !!client.localViewer;
   const meta = (initial._meta ?? {}) as JsonObject;
   if (meta.modelState) applyModels(meta.modelState as JsonObject, id);
   if (Array.isArray(meta.availableCommands)) updateRun(id, () => ({ commands: parseCommands(meta.availableCommands) }));
-  await authenticate(client, initial);
+  // A relay viewer uses the host's model provider.
+  if (viewing) await authenticate(client, initial).catch(() => undefined);
+  else await authenticate(client, initial);
   checkOperation(id, operationID);
   const params: JsonObject = { cwd: project.path, mcpServers: [] };
   const sessionMeta = sessionMetaFor();
   if (Object.keys(sessionMeta).length) params._meta = sessionMeta;
   let result: JsonObject;
-  const task = taskByID(id);
   if (task?.sessionID) {
     params.sessionId = task.sessionID;
     replayBuffers.set(id, []);
@@ -650,6 +674,8 @@ export async function connect(id: string, project: Project, operationID: string)
       if (operationIDs.get(id) === operationID) replaying.delete(id);
     }
     checkOperation(id, operationID);
+    const running = (result._meta as JsonObject | undefined)?.["x.ai/runningPromptId"];
+    if (viewing && typeof running === "string" && running && !remoteTurns.has(id)) remoteTurns.set(id, running);
     const pending = pendingPrompts.get(id);
     const replayed = [...(replayBuffers.get(id) ?? []), ...(pending ? [pending] : [])];
     const local = get().transcripts[id] ?? [];
@@ -1158,7 +1184,7 @@ export function flushTranscript(only?: string): void {
 function handleRequest(requestID: number | string, rawMethod: string, params: JsonObject, id: string, client: AcpClient): void {
   const method = rawMethod.startsWith("_") ? rawMethod.slice(1) : rawMethod;
   const add = (approval: Omit<Approval, "id" | "requestID">) =>
-    updateRun(id, (r) => ({ approvals: [...r.approvals, { id: newId(), requestID, ...approval }] }));
+    updateRun(id, (r) => ({ approvals: [...r.approvals, { id: newId(), requestID, requestedAt: Date.now(), ...approval }] }));
   if (method === "session/request_permission") {
     const tool = (params.toolCall ?? {}) as JsonObject;
     const options = ((Array.isArray(params.options) ? params.options : []) as JsonObject[])
@@ -1184,7 +1210,7 @@ function handleRequest(requestID: number | string, rawMethod: string, params: Js
     });
   } else if (method === "x.ai/ask_user_question") {
     const questions = (Array.isArray(params.questions) ? params.questions : []).map(parseQuestion).filter((q): q is AgentQuestion => q !== null);
-    updateRun(id, (r) => ({ questions: [...r.questions, { id: newId(), requestID, questions, toolCallID: params.toolCallId as string | undefined }] }));
+    updateRun(id, (r) => ({ questions: [...r.questions, { id: newId(), requestID, requestedAt: Date.now(), questions, toolCallID: params.toolCallId as string | undefined }] }));
     bridge().app.notify(taskByID(id)?.title ?? "Crok", t("notify_question", "Crok has a question for you."));
   } else {
     client.respondError(requestID, -32601, `Unsupported client method: ${method}`);
@@ -1392,5 +1418,5 @@ export const storeGet = get;
 /** Bookkeeping that remote.ts shares with the core flows (one store, split across files as on macOS). */
 export const internals = {
   beginOperation, checkOperation, finishOperation, clearDraft, updateTask, persistSessionOptions,
-  pendingPrompts, cancellationRequested, cancellationFallbacks, operationIDs, replaying, clients, loaded,
+  pendingPrompts, cancellationRequested, cancellationFallbacks, operationIDs, replaying, clients, loaded, remoteTurns,
 };

@@ -393,12 +393,22 @@ final class ComputerBuddyModel: ObservableObject {
     func setMicLevel(_ level: Double) { rawLevel = min(1, max(0, level)) }
 
     func requestConfirm(id: String, summary: String, countdown: Double = 8.0) {
+        // The single pill can represent only one request. Never strand another bridge client
+        // by replacing its continuation or asking while the countdown timer is hidden.
+        guard visible, confirm == nil else {
+            onConfirm?(id, false)
+            return
+        }
         confirm = Confirm(id: id, summary: summary, total: max(1, countdown), start: clock())
         set(state: .waiting, text: ComputerBuddyState.waiting.word)
     }
 
     func answerConfirm(_ approved: Bool, source: ConfirmSource = .program) {
         guard let c = confirm else { return }
+        if approved, c.remaining(at: clock()) <= 0 {
+            answerConfirm(false)
+            return
+        }
         if approved, Self.approvalRefusal(sinceShown: clock() - c.start, injected: injectedReason()) != nil {
             return
         }
@@ -891,8 +901,8 @@ private struct ComputerOverlayRootView: View {
             if let c = model.confirm {
                 ComputerConfirmPill(summary: c.summary, remaining: c.remaining(at: time), total: c.total,
                                     hovering: c.hoverStart != nil,
-                                    onApprove: { model.answerConfirm(true, source: $0) },
-                                    onCancel: { model.answerConfirm(false) })
+                                    onApprove: { if model.confirm?.id == c.id { model.answerConfirm(true, source: $0) } },
+                                    onCancel: { if model.confirm?.id == c.id { model.answerConfirm(false) } })
                     .onHover { model.hoverConfirm($0) }
             } else if model.state != .idle && !model.labelText.isEmpty {
                 ComputerLabelPill(state: model.state, text: model.labelText, time: time, onStop: { model.onStop?() })
@@ -932,6 +942,7 @@ final class ComputerOverlayController {
     }
 
     func hide() {
+        model.answerConfirm(false)
         timer?.invalidate()
         timer = nil
         panels.forEach { $0.orderOut(nil) }

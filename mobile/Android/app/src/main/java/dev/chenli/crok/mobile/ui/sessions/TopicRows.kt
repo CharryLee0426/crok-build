@@ -54,7 +54,9 @@ import androidx.compose.ui.unit.sp
 import dev.chenli.crok.mobile.R
 import dev.chenli.crok.mobile.data.EventKind
 import dev.chenli.crok.mobile.data.HistoryState
+import dev.chenli.crok.mobile.data.PendingKind
 import dev.chenli.crok.mobile.data.SessionRow
+import dev.chenli.crok.mobile.data.SessionStatus
 import dev.chenli.crok.mobile.logic.RelativeTime
 import dev.chenli.crok.mobile.logic.SessionList
 import dev.chenli.crok.mobile.logic.SessionOrder
@@ -299,9 +301,10 @@ internal fun MenuItem(text: String, icon: ImageVector, onClick: () -> Unit) {
 fun TopicPreview(row: SessionRow, dimmed: Boolean, maxLines: Int = 1) {
     val colors = CrokTheme.colors
     when {
-        row.starting && row.deviceOnline -> Text(stringResource(R.string.session_starting), fontSize = 14.sp, color = colors.accent, maxLines = 1)
-        row.isWaiting -> NeedsApprovalChip()
-        row.isRunning -> WorkingDots(stringResource(R.string.sessions_working), colors.accent)
+        row.starting && row.deviceOnline && row.status != SessionStatus.ERROR ->
+            Text(stringResource(R.string.session_starting), fontSize = 14.sp, color = colors.accent, maxLines = 1)
+        row.deviceOnline && row.isWaiting -> WaitingChip(row.pendingKind)
+        row.deviceOnline && row.isRunning -> WorkingDots(stringResource(R.string.sessions_working), colors.accent)
         !row.preview.isNullOrBlank() -> Preview(row, dimmed, maxLines)
         HistoryState.onComputerOnly(row.historyState) -> Text(
             stringResource(R.string.sessions_history_on, row.deviceName),
@@ -330,8 +333,13 @@ fun Preview(row: SessionRow, dimmed: Boolean, maxLines: Int = 1) {
 }
 
 @Composable
-fun NeedsApprovalChip() {
+fun WaitingChip(kind: String? = null) {
     val colors = CrokTheme.colors
+    val label = when (kind) {
+        PendingKind.PERMISSION -> R.string.sessions_needs_approval
+        PendingKind.QUESTION -> R.string.sessions_needs_answer
+        else -> R.string.inbox_waiting
+    }
     Row(
         Modifier
             .clip(RoundedCornerShape(6.dp))
@@ -341,14 +349,14 @@ fun NeedsApprovalChip() {
     ) {
         Icon(CrokIcons.Warning, contentDescription = null, tint = colors.warning, modifier = Modifier.size(13.dp))
         Spacer(Modifier.width(4.dp))
-        Text(stringResource(R.string.sessions_needs_approval), color = colors.warning, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        Text(stringResource(label), color = colors.warning, fontSize = 13.sp, fontWeight = FontWeight.Medium)
     }
 }
 
 @Composable
-fun UnreadBadge(count: Int, muted: Boolean) {
+fun UnreadBadge(count: Int, muted: Boolean, descriptionRes: Int = R.plurals.sessions_unread) {
     val colors = CrokTheme.colors
-    val description = pluralStringResource(R.plurals.sessions_unread, count, count)
+    val description = pluralStringResource(descriptionRes, count, count)
     Box(
         Modifier
             .heightIn(min = 22.dp)

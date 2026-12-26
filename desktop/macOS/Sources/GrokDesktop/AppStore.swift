@@ -45,6 +45,7 @@ final class AppStore: ObservableObject {
     /// When the catalog was last fetched from a harness of its own, per project.
     var commandCatalogRefreshedAt: [UUID: Date] = [:]
     @Published var showSearch = false
+    @Published var showInbox = false
     @Published var showSettings = false
     /// The section Settings scrolls to when it opens (`/remote`); it is cleared once shown.
     @Published var settingsFocus: SettingsFocus?
@@ -61,9 +62,10 @@ final class AppStore: ObservableObject {
     @Published var remoteComputers: [RemoteComputer] = []
     /// Sidebar › Other computers › Refresh is under way (`refreshRemoteSessions`).
     @Published var remoteRefreshing = false
-    /// This Mac's sessions that another device started and that are working there now (crok session ids): their
-    /// tasks show as working while no harness of this app runs them.
-    @Published var workingElsewhere: Set<String> = []
+    /// Activity in this Mac's sessions started from another device, keyed by local session id.
+    @Published var startedHereActivity: [String: RemoteSessionActivity] = [:]
+    /// Last failure or reply opened on this Mac. Pending requests stay until resolved.
+    var reviewedActivity: [UUID: Date] = [:]
     /// The background harness that keeps this Mac reachable and lists the other computers.
     var remoteHost: ACPClient?
     /// The host's key among the bridges `remoteLink` combines.
@@ -604,7 +606,14 @@ final class AppStore: ObservableObject {
         remoteNewTask = nil
         unreadConversationIDs.remove(task.id)
         features.tokens.restore(conversationID: task.id)
-        if let session = task.sessionID, let entry = remoteEntry(sessionID: session) { applyRemoteEntry(entry, to: task.id) }
+        reviewedActivity[task.id] = task.updatedAt
+        if let session = task.sessionID {
+            let entry = remoteEntry(sessionID: session)
+            if let activity = entry?.activity ?? startedHereActivity[session] {
+                reviewedActivity[task.id] = max(task.updatedAt, activity.lastActivityAt)
+            }
+            if let entry { applyRemoteEntry(entry, to: task.id) }
+        }
         draft = drafts[draftLocation] ?? ""; save(); Task { await refreshWorkspace() }
     }
 
@@ -665,6 +674,7 @@ final class AppStore: ObservableObject {
         transcriptRevisions.removeValue(forKey: id)
         transcriptChanges.removeValue(forKey: id)
         unreadConversationIDs.remove(id)
+        reviewedActivity.removeValue(forKey: id)
     }
 
     func prepareSessionOptions() async {
@@ -799,6 +809,7 @@ final class AppStore: ObservableObject {
         }
         banner = nil
         let operationID = beginOperation(id, phase: "Connecting")
+        runs[id]?.usesComputer = requiredTool == "computer" && task(id)?.remote == nil
         operations[id] = Task {
             defer { finishOperation(id, operationID: operationID) }
             do {
@@ -877,6 +888,12 @@ final class AppStore: ObservableObject {
         clients[id] = client
         features.tokens.harnessDidStart(conversationID: id)
         try client.start(executable: binaryPath, cwd: project.path)
+        // The host of an adopted session can answer only through the relay. Loading the
+        // local file directly would show a transcript without the pending decision.
+        if let local = task(id)?.sessionID, let activity = startedHereActivity[local],
+           activity.isBusy, let relay = activity.relayID {
+            client.localViewer = (local, relay)
+        }
         let initial = try await initialize(client)
         try checkOperation(id, operationID: operationID)
         // This harness's own models are this Mac's; another computer's session brings that computer's with its load.
@@ -884,7 +901,7 @@ final class AppStore: ObservableObject {
         if let commands = (initial["_meta"] as? [String: Any])?["availableCommands"] as? [[String: Any]] {
             runs[id, default: RunState()].commands = SlashCommand.parse(commands)
         }
-        if task(id)?.remote == nil {
+        if task(id)?.remote == nil && client.localViewer == nil {
             try await authenticate(client, initial: initial)
         } else {
             // A session of another computer runs its model there: no provider needs to be signed in here.
@@ -902,6 +919,11 @@ final class AppStore: ObservableObject {
             defer { if operationIDs[id] == operationID { replaying.remove(id) } }
             result = try await client.request("session/load", params: params, timeout: 120)
             try checkOperation(id, operationID: operationID)
+            if RemoteSessions.isRemote(session) || client.localViewer != nil,
+               let prompt = (result["_meta"] as? [String: Any])?["x.ai/runningPromptId"] as? String,
+               !prompt.isEmpty, remoteTurns[id] == nil {
+                remoteTurns[id] = prompt
+            }
             if let index = state.conversations.firstIndex(where: { $0.id == id }) {
                 // The harness owns persisted history. Keep the visible prompt that has not been sent yet.
                 pendingTranscript.removeValue(forKey: id)
@@ -940,7 +962,7 @@ final class AppStore: ObservableObject {
         }
         if let options = result["configOptions"] as? [[String: Any]] { applyConfigOptions(options, id: id) }
         // Another computer's session keeps the model it has there, which may have been changed on any device since.
-        let restoresChoices = task(id)?.remote == nil
+        let restoresChoices = task(id)?.remote == nil && client.localViewer == nil
         if let remote = task(id)?.remote { rememberRemoteModels(runs[id]?.models ?? [], deviceID: remote.deviceID) }
         if restoresChoices, let desired = task(id)?.modelID, desired != runs[id]?.modelID {
             try await updateConfig(client, id: id, key: "model", value: desired)
@@ -1044,6 +1066,11 @@ final class AppStore: ObservableObject {
             return
         }
         if importing.contains(id) { return }
+        if let kind = update["sessionUpdate"] as? String, kind == "tool_call" || kind == "tool_call_update",
+           (update["rawInput"] as? [String: Any])?["variant"] as? String == "Computer",
+           task(id)?.remote == nil, runs[id]?.usesComputer == false {
+            runs[id]?.usesComputer = true
+        }
         // Chunks can arrive hundreds of times a second. Applying each one would re-render every
         // view that observes the store, so apply them in batches, at most once per frame.
         pendingTranscript[id, default: []].append(update)
@@ -1133,11 +1160,15 @@ final class AppStore: ObservableObject {
                 return PermissionOption(id: optionID, name: value["name"] as? String ?? optionID, kind: value["kind"] as? String ?? "")
             }
             let device = DeviceCall(rawInput: tool["rawInput"])
+            if device?.computer == true, task(id)?.remote == nil { runs[id, default: RunState()].usesComputer = true }
             let detail: String
             if let device {
                 detail = device.approvalDetail
             } else if let input = tool["rawInput"], let data = try? JSONSerialization.data(withJSONObject: input, options: [.prettyPrinted, .fragmentsAllowed, .sortedKeys]) {
                 detail = String(data: data, encoding: .utf8) ?? ""
+            } else if let content = tool["content"] as? [[String: Any]],
+                      let block = content.first?["content"] as? [String: Any], let text = block["text"] as? String, !text.isEmpty {
+                detail = text
             } else { detail = "Crok needs your permission to continue." }
             runs[id, default: RunState()].approvals.append(Approval(requestID: requestID, title: tool["title"] as? String ?? "Permission required", detail: detail, options: options, device: device,
                                                                     toolCallID: tool["toolCallId"] as? String))
@@ -1180,7 +1211,22 @@ final class AppStore: ObservableObject {
     }
 
     func cancel() {
-        guard let id = state.selectedConversationID, runs[id]?.isRunning == true else { return }
+        if let id = state.selectedConversationID { cancelTurn(id) }
+    }
+
+    /// A user can switch projects while a background task drives this Mac. The companion's
+    /// stop signal applies to all local computer turns regardless of which task is selected.
+    func cancelComputerTurns(includingWaiting: Bool = true) {
+        let owners = runs.compactMap { id, run -> UUID? in
+            guard run.isRunning, run.usesComputer else { return nil }
+            if !includingWaiting && (!run.approvals.isEmpty || !run.questions.isEmpty) { return nil }
+            return id
+        }
+        for id in owners where task(id)?.remote == nil { cancelTurn(id) }
+    }
+
+    private func cancelTurn(_ id: UUID) {
+        guard runs[id]?.isRunning == true else { return }
         guard let client = clients[id], loaded.contains(id), !importing.contains(id), let session = task(id)?.sessionID else {
             stopOperation(id, phase: "Stopped")
             return
@@ -1208,6 +1254,8 @@ final class AppStore: ObservableObject {
     }
 
     func beginOperation(_ id: UUID, phase: String) -> UUID {
+        // After the adopted turn, the next operation can use this Mac's own session again.
+        if clients[id]?.localViewer != nil, remoteTurns[id] == nil { discardConnection(id) }
         // A background connection is superseded; this operation connects on its own.
         if warming.remove(id) != nil {
             discardConnection(id)
@@ -1219,6 +1267,7 @@ final class AppStore: ObservableObject {
         cancellationFallbacks.removeValue(forKey: id)?.cancel()
         cancellationRequested.remove(id)
         runs[id, default: RunState()].isRunning = true
+        runs[id]?.usesComputer = false
         runs[id]?.phase = phase
         runs[id]?.approvals = []; runs[id]?.questions = []
         return operationID
@@ -1237,10 +1286,15 @@ final class AppStore: ObservableObject {
         cancellationFallbacks.removeValue(forKey: id)?.cancel()
         cancellationRequested.remove(id)
         runs[id]?.isRunning = false; runs[id]?.isConfiguring = false
-        runs[id]?.approvals = []; runs[id]?.questions = []
         replaying.remove(id); importing.remove(id); warming.remove(id); importBuffers.removeValue(forKey: id); pendingPrompts.removeValue(forKey: id)
-        // A prompt from a phone started while this ran, and its turn goes on.
-        if remoteTurns[id] != nil, clients[id] != nil { runs[id]?.isRunning = true; runs[id]?.phase = "Working" }
+        // A viewer can receive its permission request or question while session/load is
+        // still returning. It belongs to the live turn and must survive finishing the load.
+        if remoteTurns[id] != nil, clients[id] != nil {
+            runs[id]?.isRunning = true
+            runs[id]?.phase = "Working"
+        } else {
+            runs[id]?.approvals = []; runs[id]?.questions = []
+        }
         features.composer.operationDidEnd(conversationID: id)
     }
 

@@ -5888,7 +5888,28 @@ fn build_interject_params(
     params
 }
 async fn run_computer_use_subcommand(
-    agent_id: Option<AgentId>,
+    agent_id: Option<(AgentId, u32)>,
+    command: crate::app::actions::ComputerUseSubcommand,
+) -> TaskResult {
+    use crate::app::actions::ComputerUseSubcommand as Cmd;
+    use xai_grok_tools::implementations::grok_build::computer_use::live::shared_live_manager;
+
+    if matches!(command, Cmd::Stop | Cmd::LiveStop) {
+        return execute_computer_use_subcommand(agent_id, command).await;
+    }
+    let owner = agent_id.map(|(id, epoch)| (id.0, epoch));
+    shared_live_manager()
+        .with_owner(owner, execute_computer_use_subcommand(agent_id, command))
+        .await
+        .unwrap_or_else(|error| TaskResult::ComputerUseSubcommandFinished {
+            agent_id,
+            toast: Some(error),
+            message: None,
+        })
+}
+
+async fn execute_computer_use_subcommand(
+    agent_id: Option<(AgentId, u32)>,
     command: crate::app::actions::ComputerUseSubcommand,
 ) -> TaskResult {
     use crate::app::actions::ComputerUseSubcommand as Cmd;
@@ -6154,8 +6175,9 @@ async fn run_computer_use_subcommand(
                             .first_action_ms
                             .map(|ms| format!("first action {ms}ms, "))
                             .unwrap_or_default();
+                        let result = if summary.done { "✓ Fast stream" } else { "■ Fast stream stopped" };
                         let toast = format!(
-                            "✓ Fast stream ({}, {first}total {}ms, {} actions)",
+                            "{result} ({}, {first}total {}ms, {} actions)",
                             summary.backend_label, summary.total_ms, summary.actions_executed
                         );
                         (Some(toast), Some(summary.answer))
@@ -6174,7 +6196,7 @@ async fn run_computer_use_subcommand(
         }
         Cmd::LiveStop => {
             let live_mgr = xai_grok_tools::implementations::grok_build::computer_use::live::shared_live_manager();
-            let msg = live_mgr.stop().await;
+            let msg = live_mgr.stop(&session, false).await;
             (Some(format!("■ {msg}")), None)
         }
         Cmd::LiveStatus => {
@@ -6267,8 +6289,7 @@ async fn run_computer_use_subcommand(
         }
         Cmd::Stop => {
             let live_mgr = xai_grok_tools::implementations::grok_build::computer_use::live::shared_live_manager();
-            let _ = live_mgr.stop().await;
-            let msg = session.emergency_stop("stopped via /computer-use stop").await;
+            let msg = live_mgr.stop(&session, true).await;
             (Some(format!("■ {msg}")), None)
         }
     };

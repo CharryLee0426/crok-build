@@ -83,6 +83,13 @@ private struct AppCommands: Commands {
             Button(L10n.t("settings_ellipsis", "Settings…"), action: inWindow { store.showSettings = true }).keyboardShortcut(",")
         }
         CommandMenu("Task") {
+            Button(L10n.t("inbox_next", "Next in Inbox"), action: inWindow {
+                if let next = store.sessionInbox.next(excluding: store.state.selectedConversationID) {
+                    store.openInboxItem(next)
+                } else {
+                    store.banner = L10n.t("inbox_no_other", "No other sessions need you.")
+                }
+            }).keyboardShortcut("i", modifiers: [.command, .option])
             Button(L10n.t("plan_mode", "Plan Mode"), action: inWindow { store.executeCommand(name: "plan") }).keyboardShortcut("p", modifiers: [.command, .option]).disabled(menu.isRunning)
             Button("Goal…", action: inWindow { store.featurePanel = .goals }).disabled(!menu.hasProject)
             Button("Subagents…", action: inWindow { store.featurePanel = .agents }).disabled(!menu.hasProject)

@@ -1103,6 +1103,8 @@ impl Viewer {
                     "cwd": row.get("cwd"),
                     "projectPath": row.get("projectPath"),
                     "status": row.get("status"),
+                    "pendingKind": row.get("pendingKind"),
+                    "unread": row.get("unread"),
                     "running": row.get("online"),
                     "lastActivityAt": row.get("lastActivityAt"),
                     "preview": row.get("preview"),
@@ -2078,6 +2080,7 @@ fn session_entry(row: &Value) -> Value {
         "title": row.get("title"),
         "cwd": row.get("cwd"),
         "status": row.get("status"),
+        "pendingKind": row.get("pendingKind"),
         "running": row.get("online"),
         "lastActivityAt": row.get("lastActivityAt"),
         "model": row.get("model"),
@@ -2288,13 +2291,13 @@ mod tests {
             { "deviceId": "me", "deviceName": "This Mac", "path": "/w", "sessions": [
                 { "_id": "a", "sessionId": "01a-local", "title": "Typed here", "lastActivityAt": 5.0 },
                 { "_id": "b", "sessionId": "01b-phone", "title": "From the phone", "cwd": "/w/app", "projectPath": "/w",
-                  "status": "running", "online": true, "lastActivityAt": 3.0,
+                  "status": "waiting", "online": true, "lastActivityAt": 3.0, "pendingKind": "permission", "unread": 1,
                   "startedFrom": { "kind": "phone", "name": "iPhone", "at": 2.0 } },
                 { "_id": "c", "sessionId": "pending:x", "title": "Still starting", "starting": true, "lastActivityAt": 9.0,
                   "startedFrom": { "kind": "web", "name": "Web", "at": 9.0 } },
             ] },
             { "deviceId": "other", "deviceName": "Office PC", "path": "/o", "sessions": [
-                { "_id": "d", "sessionId": "01d", "title": "Elsewhere", "lastActivityAt": 4.0,
+                { "_id": "d", "sessionId": "01d", "title": "Elsewhere", "lastActivityAt": 4.0, "pendingKind": "question",
                   "startedFrom": { "kind": "phone", "name": "iPhone", "at": 1.0 } },
             ] },
         ]);
@@ -2306,6 +2309,12 @@ mod tests {
         assert_eq!(here[0]["relayId"], "relay:b");
         assert_eq!(here[0]["projectPath"], "/w");
         assert_eq!(here[0]["running"], true);
+        assert_eq!(here[0]["pendingKind"], "permission");
+        assert_eq!(here[0]["unread"], 1);
+        assert_eq!(
+            payload["computers"][0]["projects"][0]["sessions"][0]["pendingKind"],
+            "question"
+        );
         assert_eq!(here[0]["startedFrom"]["name"], "iPhone");
     }
 

@@ -69,10 +69,20 @@ struct WorkingIndicator: View {
     }
 }
 
-/// The orange "Needs approval" chip: the agent asked something on the computer.
-struct NeedsApprovalChip: View {
+/// A project may contain multiple kinds of requests. Older relays also omit the kind.
+struct WaitingChip: View {
+    var kind: String?
+
+    private var title: LocalizedStringKey {
+        switch kind {
+        case "permission": "Needs approval"
+        case "question": "Needs your answer"
+        default: "Waiting for you"
+        }
+    }
+
     var body: some View {
-        Label("Needs approval", systemImage: "hand.raised.fill")
+        Label(title, systemImage: kind == "question" ? "questionmark.bubble.fill" : "hand.raised.fill")
             .font(.caption.weight(.semibold))
             .labelStyle(.titleAndIcon)
             .foregroundStyle(Theme.waiting)

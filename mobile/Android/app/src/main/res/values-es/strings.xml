@@ -49,6 +49,16 @@
     <string name="sessions_search">Buscar</string>
     <string name="sessions_search_hint">Buscar sesiones</string>
     <string name="sessions_working">trabajando</string>
+    <string name="inbox_title">Bandeja de entrada</string>
+    <string name="inbox_computers">Todos los equipos</string>
+    <string name="inbox_in_progress">%1$d en curso</string>
+    <string name="inbox_waiting">Pendientes de tu respuesta</string>
+    <string name="inbox_next">Revisar siguiente</string>
+    <string name="inbox_errors">Con errores</string>
+    <string name="inbox_replies">Resultados sin leer</string>
+    <string name="inbox_working">En curso</string>
+    <string name="inbox_empty">Estás al día</string>
+    <string name="sessions_needs_answer">Necesita tu respuesta</string>
     <string name="sessions_needs_approval">Requiere aprobación</string>
     <string name="sessions_you">"Tú: "</string>
     <string name="action_pin">Fijar</string>
