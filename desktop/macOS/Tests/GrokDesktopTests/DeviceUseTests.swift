@@ -366,7 +366,10 @@ final class ComputerUseCoreTests: XCTestCase {
         XCTAssertEqual(spec.text, "Click here")
         XCTAssertEqual(spec.color, "green")
 
-        if case .rejected(let reason) = ComputerDrawParser.parseLine("circle 200 150 40 \"Hi\" icon=apple.logo", width: 1280, height: 800) {
+        let label = ComputerDrawParser.parseLine("label 200 150 \"Hi\" icon=star", width: 1280, height: 800)
+        guard case .draw(let allowed) = label else { return XCTFail("Expected a label with an icon") }
+        XCTAssertEqual(allowed.icon, "star")
+        if case .rejected(let reason) = ComputerDrawParser.parseLine("label 200 150 \"Hi\" icon=apple.logo", width: 1280, height: 800) {
             XCTAssertTrue(reason.contains("not allowed"))
         } else {
             XCTFail("Expected apple.logo icon to be rejected")

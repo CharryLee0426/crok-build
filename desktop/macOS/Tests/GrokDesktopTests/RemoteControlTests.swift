@@ -1082,8 +1082,8 @@ WaitingHarness().run()
     func testRemoteControlReadsInEveryLanguage() {
         let english = L10n.englishRemote
         XCTAssertFalse(english.isEmpty)
-        // Words that are the same in a language: German keeps "Relay", "online" and "offline".
-        let same: Set<String> = ["de:remote_relay", "de:remote_computer_online", "de:remote_computer_offline"]
+        // French shares "Question" with English. German keeps "Relay", "online" and "offline".
+        let same: Set<String> = ["fr:inbox_question", "de:remote_relay", "de:remote_computer_online", "de:remote_computer_offline"]
         for code in L10n.languageCodes where code != "en" {
             for (key, text) in english {
                 let translated = L10n.text(key, in: code)
