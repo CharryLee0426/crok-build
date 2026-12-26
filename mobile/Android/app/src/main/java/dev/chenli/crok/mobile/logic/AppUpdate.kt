@@ -61,7 +61,7 @@ data class AppVersion(
             return AppVersion(major, minor, patch, pre)
         }
 
-        /** Release tags are `desktop-v2.2.0` (the fork's historical form), `v2.2.0`, or `2.2.0`. */
+        /** Release tags are `desktop-v2.2.0` (the earlier form), `v2.2.0`, or `2.2.0`. */
         fun fromTag(tag: String): AppVersion? {
             val trimmed = tag.trim()
             val bare = when {

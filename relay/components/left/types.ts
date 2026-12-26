@@ -5,6 +5,7 @@ import type { NewSessionTarget, OrderActions, SessionActions } from "../SessionL
 /** A page of the left column's stack (Telegram Web's left column): each slides in over the one before. */
 export type LeftPage =
   | { kind: "sessions" }
+  | { kind: "inbox" }
   | { kind: "project"; key: string }
   | { kind: "archived" }
   | { kind: "profile" }

@@ -80,6 +80,17 @@ Copyright:  Copyright (c) 2019-2026 Miguel de Icaza; Copyright (c) 2017-2019 The
 Used by:    desktop/macOS (the embedded terminal of Grok Desktop)
 
 --------------------------------------------------------------------------------
+Freefall (adapted computer-use architecture)
+--------------------------------------------------------------------------------
+Path:       crates/codegen/xai-grok-tools/src/implementations/grok_build/computer_use/
+            desktop/macOS/Sources/GrokDesktop/ComputerUse*.swift
+License:    MIT
+Upstream:   https://github.com/walidboulanouar/freefall
+Copyright:  Copyright (c) 2026 Freefall contributors
+Used by:    macOS Desktop App and TUI computer use (modes, capture/privacy
+            masking, element tables, safety gate, companion overlay, bridge)
+
+--------------------------------------------------------------------------------
 End of notices for vendored third_party/ crates.
 
 Full product notices (all crates.io / git dependencies shipped with the Grok

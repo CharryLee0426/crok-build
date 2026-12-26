@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds, signs and publishes one crok release: both Crok Desktop disk images, the standalone
-# crok tarball, SHA256SUMS.txt and its signature, as a GitHub release of the fork.
+# crok tarball, SHA256SUMS.txt and its signature, as a GitHub release of Crok.
 #
 #   release/publish.sh --notes dist/v1.5.0/release-notes.md
 #

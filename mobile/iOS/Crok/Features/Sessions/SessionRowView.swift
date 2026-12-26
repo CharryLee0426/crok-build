@@ -14,6 +14,7 @@ struct SessionRowView: View {
     let row: SessionRow
     /// A flat list (search results, Archived): the second line names the project.
     var showsProject = false
+    var showsComputer = false
 
     private var computerOffline: Bool { !row.deviceOnline }
 
@@ -60,6 +61,7 @@ struct SessionRowView: View {
     /// Flat list: `project · folder · offline`; in a project: `folder · offline`, or nothing.
     private var locationLine: String? {
         var parts = showsProject ? [row.projectDisplayName] : []
+        if showsComputer { parts.insert(row.deviceName, at: 0) }
         if let folder = row.folderIfNotProject { parts.append(folder) }
         if computerOffline { parts.append(String(localized: "offline")) }
         parts = parts.filter { !$0.isEmpty }
@@ -68,17 +70,17 @@ struct SessionRowView: View {
 
     @ViewBuilder
     private var previewLine: some View {
-        if row.isStarting && !computerOffline {
+        if row.isStarting && row.status != .error && !computerOffline {
             // Made from a device; a crok on the computer is opening it.
             Text("Starting…")
                 .font(.subheadline)
                 .foregroundStyle(Theme.accent)
                 .lineLimit(1)
                 .accessibilityIdentifier("startingPreview")
-        } else if row.online && row.status == .running {
+        } else if !computerOffline && row.isRunning {
             WorkingIndicator()
-        } else if row.online && row.status == .waiting {
-            NeedsApprovalChip()
+        } else if !computerOffline && row.online && row.status == .waiting {
+            WaitingChip(kind: row.pendingKind)
         } else if let preview = row.preview, !preview.isEmpty {
             SessionPreviewText(preview: preview, kind: row.previewKind)
                 .font(.subheadline)

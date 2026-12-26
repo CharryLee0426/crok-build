@@ -77,3 +77,11 @@ export function nextPhase(current: UpdatePhase, event: UpdateEvent): UpdatePhase
 export function installArguments(pid: number): string[] {
   return ["upgrade", "--json", "--wait-for-pid", String(pid), "--relaunch"];
 }
+
+/** IDs of tasks on this computer that are working now. A task of another computer keeps working there. */
+export function localRunningTaskIDs(
+  runs: Record<string, { isRunning: boolean } | undefined>,
+  taskFor: (id: string) => { remote?: unknown } | null | undefined,
+): string[] {
+  return Object.entries(runs).filter(([id, run]) => run?.isRunning === true && !taskFor(id)?.remote).map(([id]) => id);
+}

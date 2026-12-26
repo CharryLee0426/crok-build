@@ -19,13 +19,13 @@ import { parseSessionInfo, parseSessionUsage, type SessionInfo, type SessionUsag
 import { applySubagentSnapshot, lacksAnswer, newSubagent, subagentIsRunning, updateSubagent } from "@shared/session";
 import { message, newId } from "@shared/transcript";
 import { parseRewindPoints, parseRewindPreview, rewindFailure, rewindModeTitle, samePreview, type RewindMode, type RewindPoint, type RewindPreview } from "@shared/rewind";
-import { installArguments, nextPhase, parseUpdateEvent, phaseFromCheck, type UpdatePhase } from "@shared/update";
+import { installArguments, localRunningTaskIDs, nextPhase, parseUpdateEvent, phaseFromCheck, type UpdatePhase } from "@shared/update";
 import { create } from "zustand";
 import { alwaysApproveCommand, toggleAutoPermission } from "./composer";
 import { adoptRecordedAnswer, inspectSubagent, loadMissingAnswers } from "./subagents";
 import {
   addProject, appendMessage, bridge, cancel, currentRun, ensureConversation, errorText, featureSession, newTask, noteContext, openPanel,
-  openProjectPath, openSheet, queueMode, selectedProject, selectedTask, send, sessionFor, setBanner, setDraft, setPreferences,
+  openProjectPath, openSheet, projectOf, queueMode, selectedProject, selectedTask, send, sessionFor, setBanner, setDraft, setPreferences,
   setSessionOption, setState, setTranscript, showSidePanel, storeGet, storeSet, taskByID, updateRun, withHelper, deleteTask,
   renameTask, selectTask, discardConnection, prepareSessionOptions, flushSaves, stopOperation, ensureTranscript, connectionInfo,
 } from "./store";
@@ -43,6 +43,7 @@ export function handleDesktopCommand(name: string, args: string): boolean {
     case "tutorial": openSheet({ kind: "tutorial" }); break;
     case "settings": case "login": set({ settingsOpen: true, settingsTab: command === "login" ? "accounts" : "general" }); break;
     case "dashboard": openSheet({ kind: "dashboard" }); break;
+    case "inbox": set({ showSidebar: true, showInbox: true }); break;
     case "workflows": openPanel("workflows"); break;
     case "plugins": openPanel("plugins"); break;
     case "btw": void askSideQuestion(args); break;
@@ -71,7 +72,7 @@ export function handleDesktopCommand(name: string, args: string): boolean {
     case "rename": renameCommand(args); break;
     case "history": openSheet({ kind: "history" }); break;
     case "transcript": void exportTranscript("markdown", true); break;
-    case "trace": void sessionState(); break;
+    case "trace": void openTrace(); break;
     case "export": void exportTranscript(args || "markdown"); break;
     case "copy": void copyCommand(args); break;
     case "find": openSheet({ kind: "find", query: args }); break;
@@ -299,10 +300,13 @@ function generateMedia(kind: "image" | "video", description: string): void {
 }
 
 function deviceUseCommand(command: string, args: string): void {
-  const family = command === "browser-use" ? "browser" : command === "computer-use" ? "computer" : "phone";
-  if (family === "phone") { setBanner(t("phone_use_windows", "Phone use needs a phone paired with crok on this computer. Run /phone-use in the terminal to pair one.")); return; }
+  if (command === "computer-use") {
+    setBanner("Computer use runs on macOS. Run /computer-use on that computer. Open /inbox here to review pending requests.");
+    return;
+  }
+  if (command === "phone-use") { setBanner(t("phone_use_windows", "Phone use needs a phone paired with crok on this computer. Run /phone-use in the terminal to pair one.")); return; }
   const value = args.trim().toLowerCase();
-  if (!value || value === "status") { setBanner(`${family === "browser" ? "Browser" : "Computer"} use is controlled by the harness. Use /${command} on or /${command} off.`); return; }
+  if (!value || value === "status") { setBanner("Browser use is controlled by the harness. Use /browser-use on or /browser-use off."); return; }
   void send({ displayText: `/${command} ${args}`, bypassDesktopCommands: true });
 }
 
@@ -404,14 +408,17 @@ async function requestRecap(): Promise<void> {
   } catch (error) { setBanner(`Could not recap: ${errorText(error)}`, "error"); }
 }
 
-async function sessionState(): Promise<void> {
-  const project = selectedProject();
-  if (!project) { setBanner(t("open_project_first", "Open a project first.")); return; }
-  try {
-    const { client, session } = await featureSession();
-    const result = unwrapExtension(await client.request("_x.ai/session/state", { sessionId: session, cwd: project.path }));
-    openSheet({ kind: "text", title: "Trace", text: "```json\n" + JSON.stringify(result.summary ?? result, null, 2) + "\n```", markdown: true });
-  } catch (error) { setBanner(errorText(error), "error"); }
+/** `/trace`: open the selected task's trace explorer (macOS SessionFeatures.openTrace). */
+export async function openTrace(): Promise<void> {
+  const task = selectedTask();
+  const project = task ? projectOf(task) : null;
+  if (!task || !task.sessionID || !project) { setBanner("No active session to trace"); return; }
+  let directory: string | null;
+  try { directory = await bridge().trace.locate(project.path, task.sessionID); }
+  catch (error) { setBanner(errorText(error), "error"); return; }
+  if (get().state.selectedConversationID !== task.id) return;
+  if (!directory) { setBanner("This session has not been recorded yet"); return; }
+  openSheet({ kind: "trace" });
 }
 
 // ---- Usage ----
@@ -939,8 +946,7 @@ export async function installUpdate(): Promise<void> {
     if (!event) return;
     useAccounts.setState((s) => ({ update: nextPhase(s.update, event) }));
     if (event.event === "ready") {
-      const running = Object.values(get().runs).filter((r) => r.isRunning).length;
-      if (running === 0) void quitForUpdate();
+      if (localRunningTaskIDs(get().runs, taskByID).length === 0) void quitForUpdate();
     }
   });
   const phase = useAccounts.getState().update;
@@ -950,7 +956,7 @@ export async function installUpdate(): Promise<void> {
 }
 
 export async function quitForUpdate(): Promise<void> {
-  for (const id of Object.keys(get().runs)) if (get().runs[id]?.isRunning) stopOperation(id, "Stopped");
+  for (const id of localRunningTaskIDs(get().runs, taskByID)) stopOperation(id, "Stopped");
   await flushSaves();
   bridge().app.quit();
 }

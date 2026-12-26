@@ -1,5 +1,5 @@
 //! Home-directory resolution generally: USERPROFILE-first `home_dir`, plus
-//! grok-home (`$GROK_HOME` or `<home>/.crok`). This fork ships as `crok`, so its home is
+//! grok-home (`$GROK_HOME` or `<home>/.crok`). The project ships as `crok`, so its home is
 //! `~/.crok`; `$CROK_HOME` reaches this code as `$GROK_HOME` (see the pager binary's env aliasing). Shared by `xai-grok-config`
 //! and `xai-fast-worktree`.
 //!

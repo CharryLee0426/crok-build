@@ -599,6 +599,7 @@ fn available_commands_orders_builtins_first() {
             "workflow",
             "goal",
             "loop",
+            "coordinate",
             "commit",
             "deploy",
         ]
@@ -1422,6 +1423,7 @@ fn default_availability_is_fail_closed_on_every_gate() {
         "feedback",
         "goal",
         "loop",
+        "coordinate",
         "hooks-list",
         "hooks-trust",
         "hooks-untrust",
@@ -2223,4 +2225,73 @@ fn goal_tracker_account_elapsed_flushes_delta() {
     tracker.account_elapsed();
     let after = tracker.snapshot().unwrap().elapsed_ms;
     assert!(after > 0, "elapsed should be > 0 after account_elapsed");
+}
+
+#[test]
+fn coordinate_runs_only_for_a_human_with_child_sessions_available() {
+    let input = vec![
+        text_block("/coordinate check the build"),
+        text_block("Keep changes local"),
+    ];
+    let disabled = CommandAvailability {
+        subagents: false,
+        ..all_gated()
+    };
+    assert!(
+        resolve(
+            input.clone(),
+            &[],
+            disabled,
+            SkillSlashRewrite::default(),
+            &[]
+        )
+        .is_ok()
+    );
+    assert!(
+        super::resolve_model_authored_skill(
+            input.clone(),
+            "coordinate",
+            "check the build",
+            &[],
+            all_gated(),
+            true,
+        )
+        .is_ok()
+    );
+    let SlashCommandOutcome::InvokeSkill { blocks, skills } =
+        resolve(input, &[], all_gated(), SkillSlashRewrite::default(), &[]).unwrap_err()
+    else {
+        panic!("expected a prompt turn")
+    };
+    assert!(skills.is_empty());
+    let acp::ContentBlock::Text(command) = &blocks[0] else {
+        panic!("expected text")
+    };
+    assert_eq!(
+        command.meta.as_ref().unwrap()["displayText"],
+        "/coordinate check the build"
+    );
+    assert!(command.text.contains("spawn_subagent"));
+    assert!(command.text.ends_with("check the build"));
+    assert!(
+        matches!(&blocks[1], acp::ContentBlock::Text(text) if text.text == "Keep changes local")
+    );
+}
+
+#[test]
+fn coordinate_status_is_report_only() {
+    for args in ["", "status", "STATUS"] {
+        assert!(matches!(
+            resolve(
+                vec![text_block(&format!("/coordinate {args}"))],
+                &[],
+                all_gated(),
+                SkillSlashRewrite::default(),
+                &[],
+            ),
+            Err(SlashCommandOutcome::Builtin(
+                BuiltinAction::CoordinateStatus
+            ))
+        ));
+    }
 }

@@ -38,6 +38,7 @@ impl AgentView {
     /// A stale cursor relies on exact-match failure for safety; a stale highwater could dedup-drop the new session's events outright.
     pub(crate) fn bind_session_id(&mut self, session_id: agent_client_protocol::SessionId) {
         if self.session.session_id.as_ref() != Some(&session_id) {
+            self.unread_turn = None;
             self.session_binding_epoch = self.session_binding_epoch.wrapping_add(1);
             self.last_seen_event_id = None;
             self.last_seen_event_seq = None;
@@ -79,6 +80,7 @@ impl AgentView {
     /// Unbind this view from its current session identity.
     pub(crate) fn unbind_session_id(&mut self) {
         if self.session.session_id.take().is_some() {
+            self.unread_turn = None;
             self.session_binding_epoch = self.session_binding_epoch.wrapping_add(1);
             self.deferred_subagent_finishes.clear();
             self.clear_minimal_btw_lifecycle();
@@ -226,6 +228,7 @@ impl AgentView {
             interjection_painted_blocks: std::collections::HashMap::new(),
             interjection_retry_images: std::collections::HashMap::new(),
             last_active_at: Some(Instant::now()),
+            unread_turn: None,
             current_branch: None,
             is_worktree: false,
             main_repo: None,
@@ -736,6 +739,7 @@ impl AgentView {
     /// Start a locally-tracked turn: enter TurnRunning with the turn-scoped bookkeeping every real turn start must apply, so no caller can miss it.
     /// Deliberately NOT used by server-initiated synthetic turns (auto-wake / actor runs): they never call `start_turn`.
     pub(crate) fn start_turn_boundary(&mut self, starting_prompt_id: Option<&str>) {
+        self.unread_turn = None;
         self.clear_quick_feedback();
         if self
             .expect_send_now_cancel

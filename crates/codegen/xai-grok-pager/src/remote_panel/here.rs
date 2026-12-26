@@ -21,15 +21,86 @@ pub const RETRY: Duration = Duration::from_secs(30);
 pub struct HereWatch {
     generation: u64,
     running: bool,
+    /// Only live sessions with an address the relay viewer can open.
+    pub(crate) inbox: std::sync::Arc<[RemoteWait]>,
     /// The sessions seen so far; `None` until the first list, whose sessions are not announced.
     known: Option<HashSet<String>>,
+}
+
+#[derive(Debug)]
+pub(crate) struct RemoteWait {
+    pub relay_id: String,
+    pub local_id: Option<String>,
+    pub title: String,
+    pub location: String,
+    pub pending_kind: Option<String>,
+    pub working: bool,
+    pub last_activity_ms: i64,
+}
+
+fn live_sessions(payload: &Value) -> Vec<RemoteWait> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    let mut add = |parent: &Value, here: bool, location: &str| {
+        for session in parent["sessions"].as_array().into_iter().flatten() {
+            let Some(id) = session[if here { "relayId" } else { "sessionId" }].as_str() else {
+                continue;
+            };
+            if !id.strip_prefix("relay:").is_some_and(|s| {
+                !s.is_empty() && !s.chars().any(|c| c.is_control() || c.is_whitespace())
+            }) || session["running"] != true
+                || session["starting"] == true
+                || session["archived"] == true
+                || session["isArchived"] == true
+                || !matches!(session["status"].as_str(), Some("waiting" | "running"))
+                || !seen.insert(id.to_owned())
+            {
+                continue;
+            }
+            out.push(RemoteWait {
+                relay_id: id.to_owned(),
+                local_id: session["sessionId"]
+                    .as_str()
+                    .filter(|_| here)
+                    .map(str::to_owned),
+                title: session["title"]
+                    .as_str()
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or(id)
+                    .to_owned(),
+                location: location.to_owned(),
+                pending_kind: session["pendingKind"].as_str().map(str::to_owned),
+                working: session["status"] == "running",
+                last_activity_ms: session["lastActivityAt"].as_f64().unwrap_or_default() as i64,
+            });
+        }
+    };
+    add(&payload["here"], true, xai_grok_i18n::tl("This computer"));
+    for computer in payload["computers"].as_array().into_iter().flatten() {
+        if computer["online"] != true {
+            continue;
+        }
+        for project in computer["projects"].as_array().into_iter().flatten() {
+            add(
+                project,
+                false,
+                computer["deviceName"].as_str().unwrap_or_default(),
+            );
+        }
+    }
+    out
 }
 
 impl HereWatch {
     /// The bridge reports its link: on `connected`, the generation of a new watch loop to start (its first ask goes
     /// out at once), unless one runs.
     pub fn link_state(&mut self, state: &str) -> Option<u64> {
-        if state != "connected" || self.running {
+        if state != "connected" {
+            self.running = false;
+            self.inbox = Default::default();
+            return None;
+        }
+        if self.running {
             return None;
         }
         self.running = true;
@@ -53,14 +124,25 @@ impl HereWatch {
             }
             Ok(_) => {
                 self.running = false;
+                self.inbox = Default::default();
                 (Vec::new(), None)
             }
-            Err(_) => (Vec::new(), Some(RETRY)),
+            Err(_) => {
+                self.inbox = Default::default();
+                (Vec::new(), Some(RETRY))
+            }
         }
     }
 
     /// A new copy of the list: one line for each session another device started here since the last copy.
     pub fn changed(&mut self, payload: &Value) -> Vec<String> {
+        if payload["signedIn"] == false {
+            self.inbox = Default::default();
+            return Vec::new();
+        }
+        if self.running && payload.get("computers").is_some() {
+            self.inbox = live_sessions(payload).into();
+        }
         if payload.get("here").is_none() {
             return Vec::new();
         }
@@ -127,6 +209,40 @@ mod tests {
             lines[0].contains("iPhone") && lines[0].contains("Task b") && lines[0].contains("app")
         );
         assert!(watch.changed(&list(&["b", "a"])).is_empty());
+    }
+
+    #[test]
+    fn inbox_reuses_the_live_list_and_drops_old_relay_generations() {
+        let mut watch = HereWatch::default();
+        let generation = watch.link_state("connected").unwrap();
+        let payload = json!({
+            "signedIn": true,
+            "here": { "sessions": [
+                { "sessionId": "local", "relayId": "relay:local", "status": "waiting", "pendingKind": "question", "running": true },
+                { "sessionId": "no-viewer", "status": "waiting", "running": true }
+            ] },
+            "computers": [
+                { "online": true, "projects": [{ "sessions": [
+                    { "sessionId": "relay:closed", "running": false, "status": "waiting" },
+                    { "sessionId": "relay:archived", "running": true, "status": "waiting", "archived": true },
+                    { "sessionId": "relay:work", "running": true, "status": "running" }
+                ] }] },
+                { "online": false, "projects": [{ "sessions": [
+                    { "sessionId": "relay:away", "running": true, "status": "waiting" }
+                ] }] }
+            ]
+        });
+        watch.changed(&payload);
+        assert_eq!(watch.inbox.len(), 2);
+        assert_eq!(
+            watch.inbox.first().unwrap().pending_kind.as_deref(),
+            Some("question")
+        );
+        assert!(watch.inbox.last().unwrap().working);
+        watch.link_state("off");
+        watch.link_state("connected");
+        watch.answered(generation, &Ok(payload));
+        assert!(watch.inbox.is_empty());
     }
 
     #[test]

@@ -4,7 +4,7 @@ fn main() {
     println!("cargo:rerun-if-env-changed=GROK_VERSION");
     println!("cargo:rerun-if-env-changed=CROK_VERSION");
 
-    // The fork's release version at the repository root (shared with Crok Desktop and `crok upgrade`).
+    // Crok's release version at the repository root (shared with Crok Desktop and `crok upgrade`).
     // In an upstream checkout without VERSION, fall back to the crate's CARGO_PKG_VERSION.
     let release_file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../VERSION");
     println!("cargo:rerun-if-changed={}", release_file.display());

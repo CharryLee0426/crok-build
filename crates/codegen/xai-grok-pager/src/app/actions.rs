@@ -480,6 +480,8 @@ pub enum Action {
     ToggleDeviceFeature(xai_grok_shell::agent::config::Feature),
     /// Delete the saved key of a device feature so the default applies again (the settings reset path).
     ClearDeviceFeature(xai_grok_shell::agent::config::Feature),
+    /// Execute a `/computer-use` Freefall/Skydive subcommand (mode, capture, target, consent, notes, instant, status/doctor, replay, stop).
+    ComputerUseSubcommand(ComputerUseSubcommand),
     /// SHELL-owned `keep_text_selection` (`flash` | `hold`); cache and persist.
     SetKeepTextSelection(crate::appearance::TextSelection),
     /// Set the mouse-wheel scroll speed multiplier (1-100).
@@ -845,6 +847,8 @@ pub enum Action {
     },
     /// Open the Agent Dashboard view (`/dashboard`, `Ctrl+\`, `grok dashboard`).
     OpenDashboard,
+    /// Open the dashboard focused on outstanding requests and unseen turn outcomes.
+    OpenInbox,
     /// Close the dashboard, returning to the previous `ActiveView`.
     ExitDashboard,
     /// Attach to a dashboard row: switches to that agent's view.
@@ -1735,6 +1739,12 @@ pub enum Effect {
     PersistFeatureOverride {
         feature: xai_grok_shell::agent::config::Feature,
         saved: Option<bool>,
+    },
+    /// Execute a `/computer-use` Freefall/Skydive subcommand off-thread (config writes, live session updates, instant actions, doctor, replay, stop).
+    RunComputerUseSubcommand {
+        /// Originating agent and session binding epoch. A view can be rebound in place.
+        agent_id: Option<(AgentId, u32)>,
+        command: ComputerUseSubcommand,
     },
     /// Toggle mouse reporting off and on to unwedge xterm.js's button tracker
     /// (see `AgentView::reset_wedged_mouse_reporting`). An effect so it rides the escape
@@ -3375,6 +3385,12 @@ pub enum TaskResult {
         feature: xai_grok_shell::agent::config::Feature,
         result: Result<Option<bool>, String>,
     },
+    /// One [`Effect::RunComputerUseSubcommand`] completed.
+    ComputerUseSubcommandFinished {
+        agent_id: Option<(AgentId, u32)>,
+        toast: Option<String>,
+        message: Option<String>,
+    },
     /// Off-thread clipboard attachment probe finished (see [`Effect::ProbeClipboardAttachment`]); dispatch attaches the chip.
     ClipboardAttachmentProbed {
         ctx: ClipboardPasteContext,
@@ -3399,6 +3415,41 @@ pub enum TaskResult {
         target: DoctorFixTarget,
         result: Result<crate::diagnostics::FixOutcome, String>,
     },
+}
+
+/// Subcommands parsed by `/computer-use` (Freefall / Skydive desktop control).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ComputerUseSubcommand {
+    SetMode(xai_grok_tools::implementations::grok_build::computer_use::InputMode),
+    SetCapture {
+        mode: xai_grok_tools::implementations::grok_build::computer_use::CaptureMode,
+        target_app: Option<String>,
+    },
+    SetTargetApp(Option<String>),
+    SetDriveConsent(bool),
+    SetPointerTolerance(
+        xai_grok_tools::implementations::grok_build::computer_use::PointerTolerance,
+    ),
+    SetConfirmations(bool),
+    SetPrivacy(bool),
+    NotesList,
+    NotesAdd {
+        app: String,
+        note: String,
+    },
+    NotesRemove(String),
+    NotesClear,
+    Instant(String),
+    LiveStart,
+    LiveStop,
+    LiveStatus,
+    SetLiveBackend(xai_grok_tools::implementations::grok_build::computer_use::LiveBackendKind),
+    SetCompanionSpeed(xai_grok_tools::implementations::grok_build::computer_use::CompanionSpeed),
+    SetAutoObserve(bool),
+    ShowPrompt,
+    Status,
+    Replay,
+    Stop,
 }
 #[cfg(test)]
 mod tests {

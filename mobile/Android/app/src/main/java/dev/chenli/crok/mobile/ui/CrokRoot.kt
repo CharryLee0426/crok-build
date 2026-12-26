@@ -295,6 +295,7 @@ private fun SignedInApp(engine: CrokEngine, appearance: AppearanceUiState, appVi
 /** A screen of the Sessions tab's own stack: the computer's projects, then a project or the archived sessions. */
 sealed interface SessionsPage {
     data object Projects : SessionsPage
+    data object Inbox : SessionsPage
     data class Project(val key: String) : SessionsPage
     data class Archived(val deviceId: String, val computerName: String) : SessionsPage
 
@@ -303,6 +304,7 @@ sealed interface SessionsPage {
         fun save(stack: List<SessionsPage>): List<String> = stack.mapNotNull { page ->
             when (page) {
                 Projects -> null
+                Inbox -> "i"
                 is Project -> "p\u0000${page.key}"
                 is Archived -> "a\u0000${page.deviceId}\u0000${page.computerName}"
             }
@@ -311,6 +313,7 @@ sealed interface SessionsPage {
         fun restore(saved: List<String>): List<SessionsPage> = saved.mapNotNull { raw ->
             val parts = raw.split('\u0000')
             when (parts.firstOrNull()) {
+                "i" -> Inbox
                 "p" -> parts.getOrNull(1)?.let { Project(it) }
                 "a" -> parts.getOrNull(1)?.let { Archived(it, parts.getOrNull(2).orEmpty()) }
                 else -> null
@@ -389,11 +392,13 @@ private fun HomeTabs(
                 label = "sessions-stack",
             ) { (_, shown) ->
                 when (shown) {
-                    SessionsPage.Projects -> {
+                    SessionsPage.Projects, SessionsPage.Inbox -> {
                         val viewModel = viewModel { SessionsViewModel(engine, home.computers) }
                         SessionsScreen(
                             viewModel,
                             onOpenProject = { push(SessionsPage.Project(it.key)) },
+                            onOpenInbox = { push(SessionsPage.Inbox) },
+                            onBackFromInbox = if (shown == SessionsPage.Inbox) ::pop else null,
                             onOpenArchived = {
                                 computers.selected?.let { push(SessionsPage.Archived(it.deviceId, it.name)) }
                             },

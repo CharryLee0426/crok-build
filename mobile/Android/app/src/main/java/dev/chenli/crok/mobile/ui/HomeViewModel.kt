@@ -8,6 +8,7 @@ import dev.chenli.crok.mobile.data.SessionGroup
 import dev.chenli.crok.mobile.engine.CrokEngine
 import dev.chenli.crok.mobile.logic.ComputerAccount
 import dev.chenli.crok.mobile.logic.Computers
+import dev.chenli.crok.mobile.logic.SessionInbox
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
@@ -28,6 +29,8 @@ data class ComputerState(
     val listed: Boolean = false,
     /** `devices:list` answered. */
     val devicesLoaded: Boolean = false,
+    /** The shared Inbox covers all computers. A cold cache must not suggest that an old request is live. */
+    val inbox: SessionInbox = SessionInbox(),
 ) {
     val selectedId: String? get() = selected?.deviceId
 
@@ -38,7 +41,7 @@ data class ComputerState(
     val unreadElsewhere: Int get() = Computers.unreadElsewhere(computers, selectedId)
 
     companion object {
-        fun build(groups: List<SessionGroup>, listed: Boolean, devices: List<Device>?, remembered: String?): ComputerState {
+        fun build(groups: List<SessionGroup>, listed: Boolean, devices: List<Device>?, remembered: String?, live: Boolean = listed): ComputerState {
             val computers = Computers.list(devices, groups)
             val selected = Computers.selected(computers, remembered)
             return ComputerState(
@@ -47,6 +50,7 @@ data class ComputerState(
                 projects = Computers.projects(groups, selected?.deviceId),
                 listed = listed,
                 devicesLoaded = devices != null,
+                inbox = if (live) SessionInbox.from(groups) else SessionInbox(),
             )
         }
     }
@@ -88,7 +92,7 @@ class HomeViewModel(private val engine: CrokEngine, private val selection: Compu
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     val computers: StateFlow<ComputerState> = combine(engine.sessions.active, devices, selection.selected) { list, devices, remembered ->
-        ComputerState.build(list.groups, list.live || list.groups.isNotEmpty(), devices, remembered)
+        ComputerState.build(list.groups, list.live || list.groups.isNotEmpty(), devices, remembered, live = list.live)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, ComputerState())
 
     val account: StateFlow<AccountInfo> = engine.accounts.me().map { result ->

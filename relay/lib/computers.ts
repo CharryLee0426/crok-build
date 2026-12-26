@@ -100,12 +100,36 @@ export function forumSummary(group: ProjectGroup): ForumSummary {
   const recent = [...group.sessions].sort((a, b) =>
     a.lastActivityAt !== b.lastActivityAt ? b.lastActivityAt - a.lastActivityAt : a._id < b._id ? -1 : 1,
   );
-  const activity = group.sessions.some((s) => s.online && s.status === "running")
-    ? "running"
-    : group.sessions.some((s) => s.online && s.status === "waiting")
-      ? "waiting"
+  const activity = group.deviceOnline && group.sessions.some((s) => s.deviceOnline && s.online && s.status === "waiting")
+    ? "waiting"
+    : group.deviceOnline && group.sessions.some((s) => s.deviceOnline && s.online && s.status === "running")
+      ? "running"
       : "none";
   return { topics: recent.slice(0, 3), latest: recent[0] ?? null, activity, unread: groupUnread(group) };
+}
+
+/** A live view over the linked computers. Each session contributes at most one badge, even for a long reply. */
+export function sessionInbox(groups: readonly ProjectGroup[]) {
+  const waiting: SessionRow[] = [];
+  const failed: SessionRow[] = [];
+  const results: SessionRow[] = [];
+  const running: SessionRow[] = [];
+  for (const group of groups) {
+    for (const row of group.sessions) {
+      if (row.archived) continue;
+      const connected = group.deviceOnline && row.deviceOnline;
+      if (row.status === "error") failed.push(row);
+      else if (row.status === "waiting" && row.online && connected) waiting.push(row);
+      else if (row.status === "running" && (row.online || row.starting) && connected) running.push(row);
+      else if (row.status === "idle" && !row.starting && row.unread > 0) results.push(row);
+    }
+  }
+  const newest = (a: SessionRow, b: SessionRow) => b.lastActivityAt - a.lastActivityAt || a._id.localeCompare(b._id);
+  waiting.sort((a, b) => a.lastActivityAt - b.lastActivityAt || a._id.localeCompare(b._id));
+  failed.sort(newest);
+  results.sort(newest);
+  running.sort(newest);
+  return { waiting, failed, results, running, count: waiting.length + failed.length + results.length };
 }
 
 /** FNV-1a over the UTF-8 bytes: the same index on every platform (`ProjectAvatar.colorIndex` on the phones). */

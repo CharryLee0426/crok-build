@@ -23,6 +23,7 @@ struct GrokDesktopApp: App {
                 .preferredColorScheme(appearance == "system" ? nil : appearance == "dark" ? .dark : .light)
                 .onAppear {
                     delegate.store = store; NSApp.setActivationPolicy(.regular); NSApp.activate(ignoringOtherApps: true)
+                    ComputerUseController.shared.attach(store: store)
                     store.reportLastInstall()
                     store.installUpdateIfAsked()
                 }
@@ -82,6 +83,13 @@ private struct AppCommands: Commands {
             Button(L10n.t("settings_ellipsis", "Settings…"), action: inWindow { store.showSettings = true }).keyboardShortcut(",")
         }
         CommandMenu("Task") {
+            Button(L10n.t("inbox_next", "Next in Inbox"), action: inWindow {
+                if let next = store.sessionInbox.next(excluding: store.state.selectedConversationID) {
+                    store.openInboxItem(next)
+                } else {
+                    store.banner = L10n.t("inbox_no_other", "No other sessions need you.")
+                }
+            }).keyboardShortcut("i", modifiers: [.command, .option])
             Button(L10n.t("plan_mode", "Plan Mode"), action: inWindow { store.executeCommand(name: "plan") }).keyboardShortcut("p", modifiers: [.command, .option]).disabled(menu.isRunning)
             Button("Goal…", action: inWindow { store.featurePanel = .goals }).disabled(!menu.hasProject)
             Button("Subagents…", action: inWindow { store.featurePanel = .agents }).disabled(!menu.hasProject)
@@ -95,6 +103,7 @@ private struct AppCommands: Commands {
             Button("Side Chat", action: inWindow { store.showSidePanel(.sideChat); store.features.sideChat.requestFocus() })
             Button(L10n.t("terminal", "Terminal"), action: inWindow { store.openTerminal() }).keyboardShortcut("`", modifiers: .control).disabled(!menu.hasProject)
             Button(L10n.t("browser", "Browser"), action: inWindow { store.openBrowser() }).keyboardShortcut("b", modifiers: [.command, .option])
+            Button(L10n.t("device_computer_companion_menu", "Computer Use Companion")) { ComputerUseController.shared.toggleCommandBox(preferFloating: true) }
             Button("Reveal Project in Finder") { store.revealProject() }.disabled(!menu.hasProject)
             Button("Git Graph") { store.features.gitGraph.open() }.keyboardShortcut("g", modifiers: [.command, .option]).disabled(!menu.hasProject)
         }
@@ -155,7 +164,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         // Quit and Install has already said that running tasks stop.
-        if store?.runs.values.contains(where: { $0.isRunning }) == true, store?.softwareUpdate.quitConfirmed != true {
+        if (store?.runningLocalTaskCount ?? 0) > 0, store?.softwareUpdate.quitConfirmed != true {
             let alert = NSAlert()
             alert.messageText = "Quit while Crok is working?"
             alert.informativeText = "Active tasks will stop. Your conversations are saved and can be resumed."

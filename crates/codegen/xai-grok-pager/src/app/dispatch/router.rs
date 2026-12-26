@@ -1187,6 +1187,14 @@ fn dispatch_inner(action: Action, app: &mut AppView) -> Vec<Effect> {
         Action::ClearDeviceFeature(feature) => {
             super::settings::setters::set_device_feature(app, feature, None)
         }
+        Action::ComputerUseSubcommand(command) => vec![Effect::RunComputerUseSubcommand {
+            agent_id: app.active_view.agent_id().and_then(|id| {
+                app.agents
+                    .get(&id)
+                    .map(|agent| (id, agent.session_binding_epoch))
+            }),
+            command,
+        }],
         Action::SetKeepTextSelection(v) => set_keep_text_selection(app, v),
         Action::SetScrollSpeed(v) => set_scroll_speed(app, v),
         Action::SetScrollMode(v) => set_scroll_mode(app, v),
@@ -1528,6 +1536,7 @@ fn dispatch_inner(action: Action, app: &mut AppView) -> Vec<Effect> {
         }
         Action::EditPromptExternal => super::external_editor::dispatch_edit_prompt_external(app),
         Action::OpenDashboard => dispatch_open_dashboard(app),
+        Action::OpenInbox => super::dashboard::dispatch_open_inbox(app),
         Action::ExitDashboard => dispatch_exit_dashboard(app),
         Action::DashboardAttach(id) => dispatch_dashboard_attach(app, id),
         Action::DashboardCloseSessionPicker => dispatch_dashboard_close_session_picker(app),

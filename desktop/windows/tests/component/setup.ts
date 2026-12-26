@@ -6,6 +6,7 @@ import { afterEach, beforeEach, vi } from "vitest";
 import { DEFAULT_PREFERENCES, type AppInfo, type DesktopBridge } from "@shared/ipc";
 import { emptyState, type Conversation, type Project } from "@shared/state";
 import { emptyRun, useStore } from "@renderer/store/store";
+import { useRemote } from "@renderer/store/remote";
 
 const noop = () => undefined;
 const off = () => noop;
@@ -57,6 +58,10 @@ export function fakeBridge(): DesktopBridge {
     },
     accounts: { status: vi.fn(async () => ({}) as never) },
     cliTool: { status: vi.fn(async () => ({ installed: false, directory: null, onPath: false })), install: vi.fn(async () => ({ ok: true, message: "" })) },
+    trace: {
+      locate: vi.fn(async () => null), export: vi.fn(async () => ({ ok: false, cancelled: true })),
+      cancel: vi.fn(), discard: vi.fn(), save: vi.fn(async () => null),
+    },
     memory: {
       mode: vi.fn(async () => ({ mode: "legacy" as const, legacy: "C:\\Users\\tester\\.crok\\memory\\MEMORY.md", v2: "" })),
       save: vi.fn(async () => "C:\\Users\\tester\\.crok\\memory\\MEMORY.md"),
@@ -91,6 +96,7 @@ const initial = useStore.getState();
 beforeEach(() => {
   window.crok = fakeBridge();
   useStore.setState({ ...initial, state: emptyState(), runs: {}, transcripts: {}, prefs: { ...DEFAULT_PREFERENCES } }, true);
+  useRemote.setState({ computers: [], link: null, hostReady: false, refreshing: false, newTask: null });
 });
 
 afterEach(() => {

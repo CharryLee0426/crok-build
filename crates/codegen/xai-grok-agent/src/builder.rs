@@ -825,7 +825,7 @@ impl AgentBuilder {
                 tool_config.tools.push((&grok_build::BrowserTool).into());
             }
             // One desktop: only the primary agent may drive it
-            if self.device_use.computer
+            if self.device_use.computer.is_enabled()
                 && xai_grok_tools::implementations::grok_build::computer_use::is_supported()
                 && self.prompt_audience == PromptAudience::Primary
             {
@@ -1246,9 +1246,11 @@ impl AgentBuilder {
                     ))
                     .await;
             }
-            if self.device_use.computer {
+            if let computer_use::ComputerUseConfig::Enabled { params } = &self.device_use.computer {
                 tool_bridge
-                    .update_resource(computer_use::ComputerSessionHandle::shared())
+                    .update_resource(
+                        computer_use::ComputerSessionHandle::with_params(params.clone()).await,
+                    )
                     .await;
             }
             if self.device_use.phone {
@@ -1365,6 +1367,31 @@ impl AgentBuilder {
         let display_working_dir = self
             .prompt_working_directory
             .unwrap_or_else(|| self.working_directory.to_string_lossy().into_owned());
+        let computer_use_prompt = if self.prompt_audience == PromptAudience::Primary
+            && xai_grok_tools::implementations::grok_build::computer_use::is_supported()
+        {
+            if let xai_grok_tools::implementations::grok_build::computer_use::ComputerUseConfig::Enabled {
+                params,
+            } = &self.device_use.computer
+            {
+                let notes_path =
+                    xai_grok_tools::implementations::grok_build::computer_use::config::AppNotesStore::default_path();
+                let notes =
+                    xai_grok_tools::implementations::grok_build::computer_use::config::AppNotesStore::load(
+                        &notes_path,
+                    );
+                Some(
+                    xai_grok_tools::implementations::grok_build::computer_use::build_agent_computer_use_prompt(
+                        params,
+                        Some(&notes),
+                    ),
+                )
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         let prompt_context = PromptContext {
             version: 1,
             prompt_mode: definition.prompt_mode.clone(),
@@ -1391,6 +1418,7 @@ impl AgentBuilder {
             ),
             is_non_interactive: self.is_non_interactive,
             a2ui_enabled,
+            computer_use_prompt,
             system_prompt_label: self.system_prompt_label,
         };
         let (prompt_render_timer, prompt_render_span) = build_await_step!("prompt_render");

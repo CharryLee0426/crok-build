@@ -169,6 +169,9 @@ pub struct ShellToolsetConfig {
     /// `[toolset.browser]`: the browser the `browser` tool drives (on with `[features] browser_use`).
     #[serde(default)]
     pub browser: xai_grok_tools::implementations::grok_build::BrowserParams,
+    /// `[toolset.computer]`: Freefall/Skydive mode, capture scope, safety, and companion settings for `computer` (on with `[features] computer_use`).
+    #[serde(default)]
+    pub computer: xai_grok_tools::implementations::grok_build::ComputerParams,
     /// Which file-operation toolset to use: `"standard"` (default) or `"hashline"`.
     #[serde(default)]
     pub file_toolset: FileToolset,
@@ -254,6 +257,7 @@ impl ShellToolsetConfig {
             web_fetch: WebFetchToolConfig::default(),
             ask_user_question: AskUserQuestionToolConfig::default(),
             browser: Default::default(),
+            computer: Default::default(),
             file_toolset: FileToolset::default(),
             hashline: HashlineSchemeConfig::default(),
         });

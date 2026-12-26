@@ -36,6 +36,15 @@ export function costFromUsageFile(text: string): SessionCost | null {
   } catch { return null; }
 }
 
+/** One read of a task's session cost: the open harness's ledger over the session's `usage.json`. The
+ * ledger counts the task's subagents too (finished ones in full, running ones so far), so the live
+ * figure is the whole session's spend. Null when neither source has anything to show. */
+export function sessionCostReading(recordedText: string | null | undefined, response: Obj | null | undefined): SessionCost | null {
+  const recorded = recordedText ? costFromUsageFile(recordedText) : null;
+  const live = response ? costFromUsageResponse(response) : null;
+  return live ? mergeCost(live, recorded) : recorded;
+}
+
 export const costDollars = (c: SessionCost) => (c.ticks === null ? null : c.ticks / TICKS_PER_DOLLAR);
 export const mayUndercount = (c: SessionCost) => c.isPartial || c.isIncomplete;
 

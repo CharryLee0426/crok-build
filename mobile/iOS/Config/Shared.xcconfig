@@ -3,8 +3,8 @@
 // carry too, and the build number is made from it (major, then minor and patch as two digits each: 2.2.2 is 20202).
 // An xcconfig cannot read another file, so these two are a copy: release/set-version.sh writes them with VERSION, and
 // .github/scripts/check-parity.py fails when they differ. mobile/scripts/build-apps.sh passes the same two anyway.
-MARKETING_VERSION = 2.3.0
-CURRENT_PROJECT_VERSION = 20300
+MARKETING_VERSION = 2.4.0
+CURRENT_PROJECT_VERSION = 20400
 
 // The relay a build signs in to (the Info.plist's CrokRelayURL) is per configuration: Debug.xcconfig names the dev
 // relay, Release.xcconfig the production one (README.md, "The relay URL"). Nobody types it in the app.

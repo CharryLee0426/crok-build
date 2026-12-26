@@ -90,7 +90,7 @@ final class DemoWorld {
             preview: session.preview, previewKind: session.previewKind, lastActivityAt: d.lastActivityAt, pinned: d.pinned,
             archived: d.archived, unread: d.unread, plan: plan, projectKey: Self.projectKey(deviceId: d.deviceId, path: path),
             projectPath: path, projectName: PathText.lastComponent(path), historyState: d.historyState,
-            starting: Self.isStarting(d))
+            starting: Self.isStarting(d), pendingKind: d.pending?.kind)
     }
 
     static func isStarting(_ detail: SessionDetail) -> Bool { detail.sessionId.hasPrefix("pending:") }

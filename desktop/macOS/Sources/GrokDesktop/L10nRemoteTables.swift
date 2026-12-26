@@ -10,6 +10,13 @@ extension L10n {
     // MARK: English
 
     static let englishRemote: [String: String] = [
+        "inbox_title": "Inbox",
+        "inbox_question": "Question",
+        "inbox_permission": "Permission",
+        "inbox_failed": "Failed",
+        "inbox_next": "Next in Inbox",
+        "inbox_no_other": "No other sessions need you.",
+        "inbox_empty": "You’re all caught up.",
         "remote_settings_title": "Remote control",
         "remote_settings_detail": "Follow and steer this Mac's tasks from the Crok app on your phone or from the web. This sign-in is separate from the model providers under Accounts.",
         "remote_not_signed_in": "This Mac is not signed in",
@@ -78,6 +85,13 @@ extension L10n {
     // MARK: Simplified Chinese
 
     static let chineseSimplifiedRemote: [String: String] = [
+        "inbox_title": "收件箱",
+        "inbox_question": "问题",
+        "inbox_permission": "权限",
+        "inbox_failed": "失败",
+        "inbox_next": "收件箱中的下一项",
+        "inbox_no_other": "其他会话都无需你处理。",
+        "inbox_empty": "暂无待处理事项。",
         "remote_settings_title": "远程控制",
         "remote_settings_detail": "用手机上的 Crok App 或在网页上查看并操控这台 Mac 的任务。此登录与“账号”中的模型服务商相互独立。",
         "remote_not_signed_in": "这台 Mac 尚未登录",
@@ -146,6 +160,13 @@ extension L10n {
     // MARK: Japanese
 
     static let japaneseRemote: [String: String] = [
+        "inbox_title": "受信トレイ",
+        "inbox_question": "質問",
+        "inbox_permission": "許可",
+        "inbox_failed": "失敗",
+        "inbox_next": "受信トレイの次の項目",
+        "inbox_no_other": "他に対応が必要なセッションはありません。",
+        "inbox_empty": "すべて確認済みです。",
         "remote_settings_title": "リモートコントロール",
         "remote_settings_detail": "スマートフォンの Crok アプリや Web から、この Mac のタスクを確認・操作できます。このサインインは「アカウント」のモデルプロバイダとは別です。",
         "remote_not_signed_in": "この Mac はサインインしていません",
@@ -214,6 +235,13 @@ extension L10n {
     // MARK: Spanish
 
     static let spanishRemote: [String: String] = [
+        "inbox_title": "Bandeja de entrada",
+        "inbox_question": "Pregunta",
+        "inbox_permission": "Permiso",
+        "inbox_failed": "Error",
+        "inbox_next": "Siguiente en la bandeja",
+        "inbox_no_other": "Ninguna otra sesión requiere tu atención.",
+        "inbox_empty": "Estás al día.",
         "remote_settings_title": "Control remoto",
         "remote_settings_detail": "Sigue y dirige las tareas de este Mac desde la app Crok de tu teléfono o desde la web. Este inicio de sesión es independiente de los proveedores de modelos de Cuentas.",
         "remote_not_signed_in": "Este Mac no ha iniciado sesión",
@@ -282,6 +310,13 @@ extension L10n {
     // MARK: French
 
     static let frenchRemote: [String: String] = [
+        "inbox_title": "Boîte de réception",
+        "inbox_question": "Question",
+        "inbox_permission": "Autorisation",
+        "inbox_failed": "Échec",
+        "inbox_next": "Élément suivant",
+        "inbox_no_other": "Aucune autre session ne demande votre attention.",
+        "inbox_empty": "Vous êtes à jour.",
         "remote_settings_title": "Contrôle à distance",
         "remote_settings_detail": "Suivez et pilotez les tâches de ce Mac depuis l'app Crok sur votre téléphone ou depuis le web. Cette connexion est distincte de celle des fournisseurs de modèles dans Comptes.",
         "remote_not_signed_in": "Ce Mac n'est pas connecté",
@@ -350,6 +385,13 @@ extension L10n {
     // MARK: German
 
     static let germanRemote: [String: String] = [
+        "inbox_title": "Posteingang",
+        "inbox_question": "Frage",
+        "inbox_permission": "Berechtigung",
+        "inbox_failed": "Fehlgeschlagen",
+        "inbox_next": "Weiter im Posteingang",
+        "inbox_no_other": "Keine weiteren Sitzungen erfordern deine Aufmerksamkeit.",
+        "inbox_empty": "Alles erledigt.",
         "remote_settings_title": "Fernsteuerung",
         "remote_settings_detail": "Verfolge und steuere die Aufgaben dieses Macs mit der Crok-App auf deinem Telefon oder im Web. Diese Anmeldung ist unabhängig von den Modellanbietern unter Accounts.",
         "remote_not_signed_in": "Dieser Mac ist nicht angemeldet",

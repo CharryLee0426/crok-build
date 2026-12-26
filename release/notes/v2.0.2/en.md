@@ -1,6 +1,6 @@
 > **简体中文 · 日本語 · Español · Français · Deutsch**: translations of these notes follow the English text, under **Translations**.
 
-Crok Desktop 2.0.2 is the native macOS app for this fork. It bundles crok, the agent runtime and the `crok` terminal UI, so there is nothing else to install. It follows 2.0.1, which redesigned both phone apps around computers, projects and topics. In 2.0.2 the browser tool works in the Chrome you already use, signed in as you. Every device can pick the model and thinking level of a session's computer, the web app follows the phone apps' design, and the terminal has a Remote panel. A turn's end now reaches the web and the phones within about a second. Agent Observability follows whole turns, and the release workflow can run an eval suite before it publishes.
+Crok Desktop 2.0.2 is the native macOS app for Crok. It bundles crok, the agent runtime and the `crok` terminal UI, so there is nothing else to install. It follows 2.0.1, which redesigned both phone apps around computers, projects and topics. In 2.0.2 the browser tool works in the Chrome you already use, signed in as you. Every device can pick the model and thinking level of a session's computer, the web app follows the phone apps' design, and the terminal has a Remote panel. A turn's end now reaches the web and the phones within about a second. Agent Observability follows whole turns, and the release workflow can run an eval suite before it publishes.
 
 This release is built and published by GitHub Actions, as soon as its pull request merged, as 2.0.1 was.
 

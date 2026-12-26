@@ -82,6 +82,7 @@ pub fn builtin_commands() -> Vec<Arc<dyn SlashCommand>> {
         Arc::new(tutorial::TutorialCommand),
         Arc::new(settings_cmd::SettingsCommand),
         Arc::new(dashboard::DashboardCommand),
+        Arc::new(dashboard::InboxCommand),
         Arc::new(workflows::WorkflowsCommand),
         Arc::new(plugin::PluginsCommand),
         Arc::new(btw::BtwCommand),

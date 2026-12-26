@@ -120,6 +120,23 @@ final class DemoTourUITests: XCTestCase {
         XCTAssertTrue(refresh.waitForNonExistence(timeout: 5))
     }
 
+    func testInboxShowsOtherComputersAndOpensTheQuestionWithoutAnswering() {
+        let app = launch(["-CrokDemoQuestion", "YES"])
+        waitForList(app)
+        let inbox = element(app, "inboxRow")
+        XCTAssertTrue(inbox.waitForExistence(timeout: 10))
+        inbox.tap()
+        XCTAssertTrue(element(app, "inboxNext").waitForExistence(timeout: 5))
+        XCTAssertTrue(element(app, "sessionRow-Benchmark the tokenizer").exists)
+        element(app, "sessionRow-Bump the relay's dependencies").tap()
+        XCTAssertTrue(element(app, "questionCard").waitForExistence(timeout: 5))
+        XCTAssertFalse(element(app, "questionSend").isEnabled)
+        app.goBack()
+        XCTAssertTrue(element(app, "inboxNext").waitForExistence(timeout: 5))
+        app.goBack()
+        waitForList(app)
+    }
+
     func testMainScreens() {
         let app = launch()
         waitForList(app)

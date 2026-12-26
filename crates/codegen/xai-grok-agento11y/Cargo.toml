@@ -8,7 +8,7 @@ build = "build.rs"
 
 [dependencies]
 blake3 = { workspace = true }
-# Fetching Node for a machine without one (node.rs)
+# Fetching Node for a machine without one (node.rs); zip is for the Windows builds
 flate2 = { workspace = true }
 gethostname = { workspace = true }
 reqwest = { workspace = true }
@@ -22,6 +22,7 @@ xai-grok-config-types = { workspace = true }
 xai-grok-extra-ca = { workspace = true }
 xai-grok-sampler = { path = "../xai-grok-sampler" }
 xai-tty-utils = { workspace = true }
+zip = { version = "3", default-features = false, features = ["deflate-flate2"] }
 
 [dev-dependencies]
 # Harness events and collector payloads in the tests.

@@ -28,6 +28,13 @@ export function option(id: string, name: string): ModelOption {
   return { id, name, reasoningOptions: [], defaultReasoningID: "" };
 }
 
+/** The models whose name or id holds `query`, ignoring case, as the macOS composer's model search filters them. */
+export function filterModels(models: readonly ModelOption[], query: string): ModelOption[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return [...models];
+  return models.filter((model) => model.name.toLowerCase().includes(needle) || model.id.toLowerCase().includes(needle));
+}
+
 /** `availableModels` of a model state (`session/new`'s `models`, `_x.ai/models/list`) as model options. */
 export function parseModels(state: unknown): ModelOption[] {
   if (!isObject(state) || !Array.isArray(state.availableModels)) return [];

@@ -7,6 +7,7 @@ import { subagentRows } from "@shared/features";
 import {
   adoptSubagentAnswer, applySubagentSnapshot, finalAnswer, lacksAnswer, subagentRecordAnswer, type SubagentState,
 } from "@shared/session";
+import { refreshSessionCost } from "./cost";
 import { bridge, connectionInfo, projectRecord, storeGet, storeSet, taskByID, updateRun } from "./store";
 
 /** How long the cost waits, after a subagent reports progress, before it is read again. Each running
@@ -127,7 +128,7 @@ export function subagentActivity(taskID: string, finished: boolean): void {
   }
   const timer = setTimeout(() => {
     costRefreshes.delete(taskID);
-    storeSet((s) => ({ subagentSpend: { ...s.subagentSpend, [taskID]: (s.subagentSpend[taskID] ?? 0) + 1 } }));
+    void refreshSessionCost(taskID);
   }, finished ? 0 : SUBAGENT_COST_DELAY_MS);
   costRefreshes.set(taskID, { timer, delayed: !finished });
 }

@@ -3,6 +3,7 @@ package dev.chenli.crok.mobile.logic
 import dev.chenli.crok.mobile.data.Device
 import dev.chenli.crok.mobile.data.SessionGroup
 import dev.chenli.crok.mobile.data.SessionRow
+import dev.chenli.crok.mobile.data.SessionStatus
 
 /**
  * A linked computer as the phone shows it: one of the person's "accounts" (mobile/DESIGN.md, Telegram's accounts under
@@ -79,6 +80,44 @@ object Computers {
         groups.flatMapTo(LinkedHashSet()) { group -> group.sessions.filter { it.unread > 0 }.map { it.id } }
 }
 
+/** One entry per session across all computers, independent of the number of unread replies. */
+data class SessionInbox(
+    val waiting: List<SessionRow> = emptyList(),
+    val errors: List<SessionRow> = emptyList(),
+    val replies: List<SessionRow> = emptyList(),
+    val working: List<SessionRow> = emptyList(),
+) {
+    val count: Int get() = waiting.size + errors.size + replies.size
+    val isEmpty: Boolean get() = count == 0 && working.isEmpty()
+    val next: SessionRow? get() = waiting.firstOrNull() ?: errors.firstOrNull() ?: replies.firstOrNull()
+
+    companion object {
+        fun from(groups: List<SessionGroup>): SessionInbox {
+            val waiting = mutableListOf<SessionRow>()
+            val errors = mutableListOf<SessionRow>()
+            val replies = mutableListOf<SessionRow>()
+            val working = mutableListOf<SessionRow>()
+            for (group in groups) for (row in group.sessions) {
+                if (row.archived) continue
+                val connected = group.deviceOnline && row.deviceOnline
+                when {
+                    // A failed remote start may still be a placeholder with no running host.
+                    row.status == SessionStatus.ERROR -> errors.add(row)
+                    row.isWaiting && connected -> waiting.add(row)
+                    row.status == SessionStatus.RUNNING && (row.online || row.starting) && connected -> working.add(row)
+                    row.status == SessionStatus.IDLE && !row.starting && row.unread > 0 -> replies.add(row)
+                }
+            }
+            val recent = compareByDescending<SessionRow> { it.lastActivityAt }.thenBy { it.id }
+            waiting.sortWith(compareBy<SessionRow> { it.lastActivityAt }.thenBy { it.id })
+            errors.sortWith(recent)
+            replies.sortWith(recent)
+            working.sortWith(recent)
+            return SessionInbox(waiting, errors, replies, working)
+        }
+    }
+}
+
 /** A project as a group with topics (Telegram's forum row): what its second and third lines show. */
 object Forum {
     /** Topics shown on a project's second line. */
@@ -97,10 +136,10 @@ object Forum {
 
     enum class Activity { Working, Waiting, Idle }
 
-    /** "working…" while any session runs, else "Needs approval" while one waits. */
+    /** A waiting session stays visible even when another session in the project is running. */
     fun activity(group: SessionGroup): Activity = when {
-        group.sessions.any { it.isRunning } -> Activity.Working
-        group.sessions.any { it.isWaiting } -> Activity.Waiting
+        group.deviceOnline && group.sessions.any { it.deviceOnline && it.isWaiting } -> Activity.Waiting
+        group.deviceOnline && group.sessions.any { it.deviceOnline && it.isRunning } -> Activity.Working
         else -> Activity.Idle
     }
 

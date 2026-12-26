@@ -233,6 +233,41 @@ fn doctor_planning_opens_refuses_remote_and_rejects_stale_identity() {
 }
 
 #[test]
+fn inbox_computer_use_output_stays_with_the_initiating_session() {
+    let mut app = three_agent_app();
+    let initiator = AgentId(0);
+    let other = AgentId(1);
+    let epoch = expect_agent(&app, initiator).session_binding_epoch;
+    let result = || TaskResult::ComputerUseSubcommandFinished {
+        agent_id: Some((initiator, epoch)),
+        message: Some("Private application output".into()),
+        toast: Some("Private command".into()),
+    };
+    app.active_view = ActiveView::Agent(other);
+    let other_len = expect_agent(&app, other).scrollback.len();
+    dispatch_task_result(result(), &mut app);
+    assert_eq!(
+        last_system_text(&app, initiator),
+        "Private application output"
+    );
+    assert_eq!(
+        expect_agent(&app, initiator).toast.as_ref().unwrap().0,
+        "Private command"
+    );
+    let agent = app.agents.get_mut(&initiator).unwrap();
+    agent.bind_session_id("replacement".into());
+    agent.toast = None;
+    let len = agent.scrollback.len();
+    dispatch_task_result(result(), &mut app);
+    assert_eq!(expect_agent(&app, initiator).scrollback.len(), len);
+    assert!(expect_agent(&app, initiator).toast.is_none());
+    app.agents.shift_remove(&initiator);
+    dispatch_task_result(result(), &mut app);
+    assert_eq!(expect_agent(&app, other).scrollback.len(), other_len);
+    assert!(expect_agent(&app, other).toast.is_none());
+}
+
+#[test]
 fn doctor_apply_completion_prefers_initiator_then_active_and_welcome_fallback() {
     let mut app = three_agent_app();
     let initiator = AgentId(0);

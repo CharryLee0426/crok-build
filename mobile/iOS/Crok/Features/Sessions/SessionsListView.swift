@@ -134,6 +134,7 @@ struct SessionsListView: View {
 
     private func list(_ groups: [ProjectGroup]) -> some View {
         let archived = archivedRows
+        let inbox = SessionInbox(engine.groupList.isLoading || engine.groupList.error != nil ? [] : engine.groupList.value ?? [])
         let results = isSearching
             ? SessionSearch.filter(groups, query: query).flatMap(\.sessions) : []
         return List {
@@ -142,6 +143,12 @@ struct SessionsListView: View {
                     SessionLink(row: row, showsProject: true, onError: { actionError = $0 })
                 }
             } else {
+                if !isEditing && (!groups.isEmpty || !archived.isEmpty || !inbox.isEmpty) {
+                    RowLink(value: InboxRoute()) {
+                        InboxRow(inbox: inbox)
+                    }
+                    .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 14))
+                }
                 if !archived.isEmpty && !isEditing {
                     RowLink(value: ArchivedRoute(deviceId: archived[0].deviceId)) {
                         ArchivedSessionsRow(rows: archived)
@@ -161,7 +168,7 @@ struct SessionsListView: View {
         .overlay {
             if isSearching && results.isEmpty {
                 ContentUnavailableView.search(text: query)
-            } else if !isSearching && groups.isEmpty && archived.isEmpty {
+            } else if !isSearching && groups.isEmpty && archived.isEmpty && inbox.isEmpty {
                 emptyState
             }
         }
@@ -297,6 +304,100 @@ struct RowLink<Value: Hashable, Label: View>: View {
     }
 }
 
+/// This route deliberately has no device id. Browsing another computer preserves the tab's selection.
+struct InboxRoute: Hashable {}
+
+private struct InboxRow: View {
+    let inbox: SessionInbox
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "tray.full.fill")
+                .font(.system(size: 22, weight: .medium))
+                .foregroundStyle(Theme.onAccent)
+                .frame(width: 54, height: 54)
+                .background(Theme.accent.gradient, in: Circle())
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Inbox")
+                    .font(.body.weight(.semibold))
+                HStack(spacing: 6) {
+                    Text("All computers")
+                    if !inbox.working.isEmpty {
+                        Text(verbatim: "·")
+                        Text("\(inbox.working.count) in progress")
+                    }
+                }
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 4)
+            if inbox.count > 0 {
+                UnreadBadge(count: inbox.count)
+                    .accessibilityLabel(Text("\(inbox.count) sessions"))
+            }
+        }
+        .padding(.vertical, 2)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("inboxRow")
+    }
+}
+
+struct SessionInboxView: View {
+    @Environment(CrokEngine.self) private var engine
+    @State private var actionError: RelayError?
+
+    var body: some View {
+        let inbox = SessionInbox(engine.groupList.value ?? [])
+        return List {
+            section("Waiting for you", rows: inbox.waiting)
+            section("Failed", rows: inbox.errors)
+            section("Unread results", rows: inbox.replies)
+            section("In progress", rows: inbox.working)
+        }
+        .listStyle(.plain)
+        .overlay {
+            if inbox.isEmpty {
+                if engine.groupList.isLoading {
+                    ProgressView()
+                } else {
+                    ContentUnavailableView("You’re all caught up", systemImage: "tray")
+                }
+            }
+        }
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                ConnectionTitleView(
+                    title: String(localized: "Inbox"), connection: engine.connection,
+                    subtitle: AnyView(Text("All computers").font(.caption).foregroundStyle(.secondary)))
+            }
+            if let next = inbox.next {
+                ToolbarItem(placement: .topBarTrailing) {
+                    NavigationLink("Review next", value: SessionRoute.session(next.id))
+                        .accessibilityIdentifier("inboxNext")
+                }
+            }
+        }
+        .relayErrorAlert($actionError)
+    }
+
+    @ViewBuilder
+    private func section(_ title: LocalizedStringKey, rows: [SessionRow]) -> some View {
+        if !rows.isEmpty {
+            Section {
+                ForEach(rows) { row in
+                    SessionLink(row: row, showsProject: true, showsComputer: true, onError: { actionError = $0 })
+                }
+            } header: {
+                HStack {
+                    Text(title)
+                    Text(rows.count, format: .number).monospacedDigit().foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+}
+
 /// A project's screen on the Sessions stack.
 struct ProjectRoute: Hashable {
     let key: String
@@ -376,12 +477,13 @@ struct SessionLink: View {
     /// The project it sits in, for Move Up / Move Down; nil in a flat list.
     var group: ProjectGroup?
     var showsProject = false
+    var showsComputer = false
     var canReorder = false
     let onError: (RelayError?) -> Void
 
     var body: some View {
         RowLink(value: SessionRoute.session(row.id)) {
-            SessionRowView(row: row, showsProject: showsProject)
+            SessionRowView(row: row, showsProject: showsProject, showsComputer: showsComputer)
         }
         .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 14))
         .swipeActions(edge: .leading, allowsFullSwipe: true) {

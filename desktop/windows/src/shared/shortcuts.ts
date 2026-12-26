@@ -2,7 +2,7 @@
 // how Windows apps spell them. The menu (main process) and the sheet (renderer) both read this table.
 
 export type MenuAction =
-  | "new-task" | "open-project" | "search-tasks" | "command-palette" | "toggle-sidebar" | "settings"
+  | "new-task" | "open-project" | "search-tasks" | "next-inbox" | "command-palette" | "toggle-sidebar" | "settings"
   | "keyboard-shortcuts" | "quit" | "plan-mode" | "stop-turn" | "toggle-overview" | "toggle-side-panel"
   | "terminal" | "browser" | "git-graph" | "attach" | "release-notes" | "docs" | "check-updates" | "about"
   | "zoom-in" | "zoom-out" | "zoom-reset" | "find" | "doctor" | "feedback" | "usage" | "resume" | "tutorial";
@@ -27,6 +27,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
   {
     title: "Task",
     entries: [
+      { action: "Next in Inbox", keys: ["Ctrl", "Alt", "I"], menu: "next-inbox", accelerator: "CmdOrCtrl+Alt+I" },
       { action: "Plan mode", keys: ["Ctrl", "Alt", "P"], menu: "plan-mode", accelerator: "CmdOrCtrl+Alt+P" },
       { action: "Stop the running turn", keys: ["Ctrl", "."], menu: "stop-turn", accelerator: "CmdOrCtrl+." },
       { action: "Show or hide the overview", keys: ["Ctrl", "Alt", "O"], menu: "toggle-overview", accelerator: "CmdOrCtrl+Alt+O" },

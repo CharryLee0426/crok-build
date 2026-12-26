@@ -648,7 +648,7 @@ crok -p "..." --no-auto-update
 
 ## Unterdrückung der Update-Prüfung
 
-Aus diesem Fork gebautes Crok prüft nie auf Updates und aktualisiert sich nie selbst, daher ändern die folgenden Einstellungen dafür nichts. Sie bleiben zur Kompatibilität mit für grok geschriebenen Skripten erhalten.
+Crok prüft nie auf Updates und aktualisiert sich nie selbst, daher haben die folgenden Einstellungen keine Wirkung. Sie bleiben für die Kompatibilität mit bestehenden Skripten erhalten.
 
 | Methode                         | Geltungsbereich |
 | ------------------------------- | --------- |

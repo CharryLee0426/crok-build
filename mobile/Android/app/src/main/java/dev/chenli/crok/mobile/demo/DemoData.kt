@@ -64,6 +64,7 @@ data class DemoSession(
         projectName = detail.projectName,
         historyState = detail.historyState,
         starting = detail.starting,
+        pendingKind = detail.pending?.kind,
     )
 }
 

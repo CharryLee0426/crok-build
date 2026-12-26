@@ -51,6 +51,16 @@
     <string name="sessions_search">Search</string>
     <string name="sessions_search_hint">Search sessions</string>
     <string name="sessions_working">working</string>
+    <string name="inbox_title">Inbox</string>
+    <string name="inbox_computers">All computers</string>
+    <string name="inbox_in_progress">%1$d in progress</string>
+    <string name="inbox_waiting">Waiting for you</string>
+    <string name="inbox_next">Review next</string>
+    <string name="inbox_errors">Failed</string>
+    <string name="inbox_replies">Unread results</string>
+    <string name="inbox_working">In progress</string>
+    <string name="inbox_empty">You’re all caught up</string>
+    <string name="sessions_needs_answer">Needs your answer</string>
     <string name="sessions_needs_approval">Needs approval</string>
     <string name="sessions_you">"You: "</string>
     <string name="action_pin">Pin</string>

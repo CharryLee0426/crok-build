@@ -2,19 +2,21 @@
 // images, A2UI cards and notices, following the stream while it is at the bottom — the macOS
 // TranscriptView, TranscriptRowViews and TranscriptToolViews.
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { deviceTitle } from "@shared/device-call";
 import { t } from "@shared/l10n";
+import { EXECUTING_COLORS, THINKING_COLORS, toolTitleSegments, toolTone } from "@shared/thinking";
 import { statusKey, type Message, type MessageAttachment } from "@shared/transcript";
 import { useStore, sendA2uiAction, openSheet, bridge } from "../store/store";
 import { rateReply } from "../store/actions";
 import { renderMarkdown } from "../markdown/markdown";
 import { A2uiSurfaceView } from "./A2uiSurfaceView";
 import {
-  ArrowDownIcon, BrainIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, CopyIcon, FileIcon, FolderIcon, PencilIcon, ThumbDownIcon, ThumbUpIcon,
-  ToolKindIcon, XIcon, AlertIcon, GlobeIcon, PhoneIcon, ComputerIcon,
+  ArrowDownIcon, CheckIcon, CheckCircleFillIcon, ChevronDownIcon, ChevronRightIcon, CopyIcon, FileIcon, FolderIcon, PencilIcon, TerminalIcon, ThumbDownIcon, ThumbUpIcon,
+  XCircleFillIcon, AlertIcon, GlobeIcon, PhoneIcon, ComputerIcon,
 } from "./icons";
-import { Spinner, useCopy } from "./ui";
+import { SpinnerLayer, ThinkingLiquid, ThinkingProgressBar, TurningSparkle } from "./ThinkingEffects";
+import { useCopy } from "./ui";
 
 const PAGE = 150;
 
@@ -142,7 +144,7 @@ const MessageRow = memo(function MessageRow({ entry, conversationID, isLast, run
     case "user": body = <UserMessage entry={entry} />; break;
     case "assistant": body = <AssistantMessage entry={entry} rateable={rateable} streaming={isLast && running} />; break;
     case "thought": body = <ThoughtMessage entry={entry} active={isLast && running} />; break;
-    case "tool": body = <ToolMessage entry={entry} />; break;
+    case "tool": body = <ToolMessage entry={entry} running={running} />; break;
     case "a2ui": body = entry.a2uiSurface && entry.status !== "deleted" ? (
       <div className="card p-3" data-testid="a2ui-card">
         <A2uiSurfaceView rawText={JSON.stringify(entry.a2uiSurface)} title={entry.a2uiSurface.title} onAction={(action) => void sendA2uiAction(action, conversationID)} />
@@ -205,57 +207,140 @@ function useExpandNext(setOpen: (open: boolean) => void, open: boolean) {
   }, [open, setOpen]);
 }
 
+/** Four lines of the 14 px reasoning text: macOS `ThoughtPreview.height`. */
+const THOUGHT_PREVIEW_HEIGHT = 108;
+const FOLD_CHEVRON_STROKE = 2.2;
+
+function FoldChevron({ open }: { open: boolean }) {
+  return (
+    <span className="fold-chevron" aria-hidden="true">
+      {open ? <ChevronDownIcon size={12} strokeWidth={FOLD_CHEVRON_STROKE} /> : <ChevronRightIcon size={12} strokeWidth={FOLD_CHEVRON_STROKE} />}
+    </span>
+  );
+}
+
+/**
+ * A reasoning block: folded to its header, open to its text, and while it streams folded, a glimpse
+ * of its newest lines with the thinking colours around it — macOS `TranscriptThoughtRow`.
+ */
 function ThoughtMessage({ entry, active }: { entry: Message; active: boolean }) {
   const [open, setOpen] = useState(false);
   useExpandNext(setOpen, open);
   const content = useMemo(() => (open ? renderMarkdown(entry.text) : null), [open, entry.text]);
+  const preview = useMemo(() => (!open && active && entry.text ? renderMarkdown(entry.text) : null), [open, active, entry.text]);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const previewRef = useRef<HTMLDivElement>(null);
+  const [previewFull, setPreviewFull] = useState(false);
+  // Reasoning streams: keep the open text and the folded glimpse at its newest lines.
+  useLayoutEffect(() => {
+    if (active && contentRef.current) contentRef.current.scrollTop = contentRef.current.scrollHeight;
+  }, [active, content, entry.text]);
+  useLayoutEffect(() => {
+    const element = previewRef.current;
+    if (!element) { setPreviewFull(false); return; }
+    element.scrollTop = element.scrollHeight;
+    setPreviewFull(element.scrollHeight >= THOUGHT_PREVIEW_HEIGHT - 1);
+  }, [preview, entry.text]);
+  const label = active ? `${t("thinking", "Thinking")}…` : t("thinking", "Thinking");
+  const gradient = { "--thinking-gradient": `linear-gradient(90deg, ${THINKING_COLORS.join(", ")})` } as CSSProperties;
   return (
-    <div className="text-[13px]" data-testid="thought">
-      <button className="flex items-center gap-1.5 text-muted hover:text-ink" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
-        {open ? <ChevronDownIcon size={13} /> : <ChevronRightIcon size={13} />}
-        <BrainIcon size={14} />
-        <span className={active ? "shimmer" : ""}>{active ? t("thinking", "Thinking") : t("thought", "Thought")}</span>
-      </button>
-      {open ? <div className="md mt-1 border-l-2 border-line pl-3 text-muted">{content}</div> : null}
+    <div className="thought" data-testid="thought" data-streaming={active ? "true" : "false"} style={gradient}>
+      <ThinkingLiquid active={active} cornerRadius={12} kind="thinking">
+        <div className="thought-card">
+          <button type="button" className="fold-header" onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-label={label} data-testid="thought-header">
+            <FoldChevron open={open} />
+            <span className="thought-title">
+              <TurningSparkle turns={active} colored={active} />
+              <span className={active ? "thinking-title-gradient" : "text-muted"} data-testid="thought-title">{label}</span>
+            </span>
+          </button>
+          {open ? (
+            <div className="thought-content" data-testid="thought-content">
+              <div ref={contentRef} className="thought-body md thought-scroll selectable">{content}</div>
+            </div>
+          ) : null}
+          {preview ? (
+            <div
+              className={`thought-preview${previewFull ? " thought-preview-fade" : ""}`}
+              aria-label="Latest reasoning"
+              data-testid="thought-preview"
+              data-full={previewFull ? "true" : "false"}
+            >
+              <div ref={previewRef} className="thought-body md thought-preview-scroll">{preview}</div>
+            </div>
+          ) : null}
+          {active ? (
+            <div className="px-[14px] pb-2 pt-0.5">
+              <ThinkingProgressBar />
+            </div>
+          ) : null}
+        </div>
+      </ThinkingLiquid>
     </div>
   );
 }
 
-function ToolMessage({ entry }: { entry: Message }) {
+function ToolTitleText({ text }: { text: string }) {
+  const segments = useMemo(() => toolTitleSegments(text), [text]);
+  return (
+    <>
+      {segments.map((segment, index) => {
+        if (segment.kind === "code") return <code key={index}>{segment.text}</code>;
+        if (segment.kind === "strong") return <strong key={index}>{segment.text}</strong>;
+        if (segment.kind === "em") return <em key={index}>{segment.text}</em>;
+        return <span key={index}>{segment.text}</span>;
+      })}
+    </>
+  );
+}
+
+/**
+ * A tool call: its title and status, folded over what it printed, with the images it returned in
+ * sight under it. A green card when it completed, red when it failed, and while it runs a spinner
+ * and a blue sweep like reasoning's — macOS `TranscriptToolRow`.
+ */
+function ToolMessage({ entry, running }: { entry: Message; running: boolean }) {
   const [open, setOpen] = useState(false);
   useExpandNext(setOpen, open || !entry.detail);
   const status = entry.status ?? "pending";
   const label = statusKey(status);
+  const statusText = label.key ? t(label.key, label.en) : label.en;
+  const tone = toolTone(status, running);
   const title = entry.device ? deviceTitle(entry.device) : entry.text;
-  const icon = entry.device ? (entry.device.phone ? <PhoneIcon size={14} /> : entry.device.computer ? <ComputerIcon size={14} /> : <GlobeIcon size={14} />) : <ToolKindIcon kind={entry.toolKind} size={14} />;
-  const isDiff = entry.toolKind === "edit" && !!entry.detail;
+  const waitingIcon = entry.device
+    ? entry.device.phone ? <PhoneIcon size={14} /> : entry.device.computer ? <ComputerIcon size={14} /> : <GlobeIcon size={14} />
+    : <TerminalIcon size={14} />;
+  const attachments = entry.attachments?.length ? entry.attachments : undefined;
+  const toneClass = `tool-tone-${tone}`;
   return (
-    <div className="text-[13px]" data-testid="tool-call" data-status={status}>
-      <button className="flex w-full items-center gap-2 rounded-md px-1 py-0.5 text-left hover:bg-hover" onClick={() => setOpen((v) => !v)} aria-expanded={open} disabled={!entry.detail && !entry.attachments?.length}>
-        <span className="text-muted">{icon}</span>
-        <span className="min-w-0 flex-1 truncate">{title}</span>
-        {status === "in_progress" || status === "pending" ? <Spinner size={12} /> : status === "failed" ? <XIcon size={13} className="text-bad" /> : <CheckIcon size={13} className="text-good" />}
-        <span className="sr-only">{label.key ? t(label.key, label.en) : label.en}</span>
-        {entry.detail ? (open ? <ChevronDownIcon size={13} className="text-muted" /> : <ChevronRightIcon size={13} className="text-muted" />) : null}
-      </button>
-      {open && entry.detail ? (
-        isDiff ? <DiffBlock text={entry.detail} /> : (
-          <pre className="mono selectable mt-1 max-h-80 overflow-auto rounded-md border border-line bg-code p-2 text-[12px] leading-relaxed whitespace-pre-wrap break-words">{entry.detail}</pre>
-        )
-      ) : null}
-      {entry.attachments?.length ? <div className="mt-1"><Attachments attachments={entry.attachments} /></div> : null}
-    </div>
-  );
-}
-
-function DiffBlock({ text }: { text: string }) {
-  const [first, ...rest] = text.split("\n");
-  return (
-    <div className="mt-1 overflow-hidden rounded-md border border-line bg-code">
-      <div className="border-b border-line px-2 py-1 text-xs text-muted">{first}</div>
-      <div className="diff max-h-80 overflow-auto p-2">
-        {rest.map((line, index) => <span key={index} className={line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : line.startsWith("@@") ? "hunk" : ""}>{line || " "}{"\n"}</span>)}
-      </div>
+    <div className="tool-row" data-testid="tool-call" data-status={status} data-tone={tone}>
+      <ThinkingLiquid active={tone === "running"} cornerRadius={9} colors={EXECUTING_COLORS} kind="executing">
+        <div className={`tool-card ${toneClass}`} data-tone={tone}>
+          <button type="button" className="fold-header tool-header" onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-label={`${title} — ${statusText}`} data-testid="tool-header">
+            <FoldChevron open={open} />
+            <span className={`fold-icon ${toneClass}`}>
+              {tone === "running" ? <SpinnerLayer size={13} /> : tone === "completed" ? <CheckCircleFillIcon size={14} /> : tone === "failed" ? <XCircleFillIcon size={14} /> : waitingIcon}
+            </span>
+            <span className="tool-title" data-testid="tool-title">
+              {entry.device ? title : <ToolTitleText text={title} />}
+            </span>
+            <span className={`tool-status ${toneClass}`} data-testid="tool-status">{statusText}</span>
+          </button>
+          {open && entry.detail ? (
+            <div className="tool-detail" data-testid="tool-detail">
+              <pre className="mono selectable">{entry.detail}</pre>
+            </div>
+          ) : null}
+          {open && !entry.detail && !attachments ? (
+            <div className="tool-no-output" data-testid="tool-no-output">{t("tool_no_output", "No additional output.")}</div>
+          ) : null}
+          {attachments ? (
+            <div className="tool-attachments" data-testid="tool-attachments">
+              <Attachments attachments={attachments} className="" />
+            </div>
+          ) : null}
+        </div>
+      </ThinkingLiquid>
     </div>
   );
 }
@@ -277,10 +362,10 @@ function attachmentSource(attachment: MessageAttachment): string | null {
   return null;
 }
 
-function Attachments({ attachments, align = "start" }: { attachments: MessageAttachment[]; align?: "start" | "end" }) {
+function Attachments({ attachments, align = "start", className = "mb-1" }: { attachments: MessageAttachment[]; align?: "start" | "end"; className?: string }) {
   const [viewing, setViewing] = useState<MessageAttachment | null>(null);
   return (
-    <div className={`mb-1 flex flex-wrap gap-2 ${align === "end" ? "justify-end" : ""}`}>
+    <div className={`${className} flex flex-wrap gap-2 ${align === "end" ? "justify-end" : ""}`}>
       {attachments.map((attachment) => {
         const source = attachment.kind === "image" ? attachmentSource(attachment) : null;
         if (source) {

@@ -1,6 +1,6 @@
 > **简体中文 · 日本語 · Español · Français · Deutsch**: translations of these notes follow the English text, under **Translations**.
 
-Crok Desktop 2.2.1 is the native macOS app for this fork. It bundles crok, the agent runtime and the `crok` terminal UI, so there is nothing else to install. It follows 2.2.0, which focused on trace performance, reliability and polish. 2.2.1 adds Google A2A agent team orchestration and native A2UI v1.0 interactive surface rendering across the backend and every client, a new Overview side panel and model provider icons in Crok Desktop, built-in GitHub Releases updates on Android, and Crok version reporting, complete guides and a `/btw` image-flicker fix in the terminal UI.
+Crok Desktop 2.2.1 is the native macOS app for Crok. It bundles crok, the agent runtime and the `crok` terminal UI, so there is nothing else to install. It follows 2.2.0, which focused on trace performance, reliability and polish. 2.2.1 adds Google A2A agent team orchestration and native A2UI v1.0 interactive surface rendering across the backend and every client, a new Overview side panel and model provider icons in Crok Desktop, built-in GitHub Releases updates on Android, and Crok version reporting, complete guides and a `/btw` image-flicker fix in the terminal UI.
 
 This release is built and published by GitHub Actions, as soon as its pull request merges, as 2.2.0 was.
 

@@ -112,6 +112,10 @@ Use `render_a2ui` whenever the user asks for an interactive UI, card, widget, da
 Always call `render_a2ui` directly with valid A2UI v1.0 `messages` (including a `"root"` component) instead of only printing raw A2UI JSON in markdown. After rendering a card, add a brief plain-text summary alongside it so users in text-only terminals still get the key information.
 </interactive_ui>
 ${%- endif %}
+${%- if computer_use_prompt %}
+
+${{ computer_use_prompt }}
+${%- endif %}
 ${%- if include_browser_verification %}
 
 <browser_verification>

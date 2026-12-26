@@ -429,7 +429,7 @@ fn with_env<T>(vars: &[(&str, Option<&str>)], body: impl FnOnce() -> T) -> T {
     result
 }
 
-/// Releases come from the fork on GitHub unless `CROK_UPGRADE_REPO_URL` says otherwise; the API base follows a
+/// Releases come from Crok on GitHub unless `CROK_UPGRADE_REPO_URL` says otherwise; the API base follows a
 /// GitHub repository and is replaced or turned off with `CROK_UPGRADE_API_URL`.
 #[test]
 fn the_release_source_comes_from_the_environment() {

@@ -157,6 +157,7 @@ struct PermissionOption: Identifiable {
 
 struct Approval: Identifiable {
     var id = UUID()
+    var requestedAt = Date()
     var requestID: Any
     var title: String
     var detail: String
@@ -203,6 +204,7 @@ struct AgentQuestion: Identifiable {
 
 struct QuestionRequest: Identifiable {
     var id = UUID()
+    var requestedAt = Date()
     var requestID: Any
     var questions: [AgentQuestion]
     /// The `ask_user_question` tool call it is for, so a request answered on another device can be withdrawn.
@@ -233,6 +235,8 @@ struct QuestionRequest: Identifiable {
 
 struct RunState {
     var isRunning = false
+    /// This turn requested the computer tool. Reset before every new turn.
+    var usesComputer = false
     var isConfiguring = false
     var phase = "Ready"
     var approvals: [Approval] = []

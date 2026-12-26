@@ -66,6 +66,45 @@ enum ComputerList {
     }
 }
 
+/// All computers share one Inbox. Each session appears once, independent of the number of unread replies.
+struct SessionInbox: Equatable, Sendable {
+    private(set) var waiting: [SessionRow] = []
+    private(set) var errors: [SessionRow] = []
+    private(set) var replies: [SessionRow] = []
+    private(set) var working: [SessionRow] = []
+
+    var count: Int { waiting.count + errors.count + replies.count }
+    var isEmpty: Bool { count == 0 && working.isEmpty }
+    var next: SessionRow? { waiting.first ?? errors.first ?? replies.first }
+
+    init(_ groups: [ProjectGroup]) {
+        for group in groups {
+            for row in group.sessions where !row.archived {
+                let connected = group.deviceOnline && row.deviceOnline
+                if row.status == .error {
+                    // A failed remote start can still have its placeholder id and no running host.
+                    errors.append(row)
+                } else if row.status == .waiting && row.online && connected {
+                    waiting.append(row)
+                } else if row.status == .running && (row.online || row.isStarting) && connected {
+                    working.append(row)
+                } else if row.status == .idle && !row.isStarting && row.unreadCount > 0 {
+                    replies.append(row)
+                }
+            }
+        }
+        func recent(_ a: SessionRow, _ b: SessionRow) -> Bool {
+            a.lastActivityAt != b.lastActivityAt ? a.lastActivityAt > b.lastActivityAt : a.id < b.id
+        }
+        waiting.sort { a, b in
+            a.lastActivityAt != b.lastActivityAt ? a.lastActivityAt < b.lastActivityAt : a.id < b.id
+        }
+        errors.sort(by: recent)
+        replies.sort(by: recent)
+        working.sort(by: recent)
+    }
+}
+
 /// What a project's row on the Sessions tab shows (Telegram's forum row): its newest topics, and what is going on in
 /// it.
 struct ForumSummary: Equatable, Sendable {
@@ -91,10 +130,10 @@ struct ForumSummary: Equatable, Sendable {
             a.lastActivityAt != b.lastActivityAt ? a.lastActivityAt > b.lastActivityAt : a.id < b.id
         }
         let activity: Activity =
-            if group.sessions.contains(where: { $0.online && $0.status == .running }) {
-                .running
-            } else if group.sessions.contains(where: { $0.online && $0.status == .waiting }) {
+            if group.deviceOnline && group.sessions.contains(where: { $0.deviceOnline && $0.online && $0.status == .waiting }) {
                 .waiting
+            } else if group.deviceOnline && group.sessions.contains(where: { $0.deviceOnline && $0.isRunning }) {
+                .running
             } else {
                 .none
             }

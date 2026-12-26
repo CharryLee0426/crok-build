@@ -1,6 +1,6 @@
 > **简体中文 · 日本語 · Español · Français · Deutsch**: translations of these notes follow the English text, under **Translations**.
 
-Crok Desktop 2.1.1 is the native macOS app for this fork. It bundles crok, the agent runtime and the `crok` terminal UI, so there is nothing else to install. It follows 2.1.0, which added the Meta Model API and lighter glass. 2.1.1 is about the agent's questions: Crok Desktop's question card shows every question and choice again, so you no longer have to skip it, and the web and the phone apps can now answer a question the agent asks on any of your computers. Pasted text in the side panel's terminal can be read again in light mode.
+Crok Desktop 2.1.1 is the native macOS app for Crok. It bundles crok, the agent runtime and the `crok` terminal UI, so there is nothing else to install. It follows 2.1.0, which added the Meta Model API and lighter glass. 2.1.1 is about the agent's questions: Crok Desktop's question card shows every question and choice again, so you no longer have to skip it, and the web and the phone apps can now answer a question the agent asks on any of your computers. Pasted text in the side panel's terminal can be read again in light mode.
 
 This release is built and published by GitHub Actions, as soon as its pull request merged, as 2.1.0 was.
 

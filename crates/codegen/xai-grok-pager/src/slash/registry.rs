@@ -167,6 +167,7 @@ impl CommandRegistry {
         // Fail-closed until the matching `set_*_visible` call reveals them.
         let mut hidden = HashSet::new();
         hidden.insert("dashboard".to_string());
+        hidden.insert("inbox".to_string());
         hidden.insert("recap".to_string());
         // Voice is fail-closed until `set_voice_visible` runs after the runtime gate resolves (GA default on; remote kill switch may hide)
         hidden.insert("voice".to_string());
@@ -367,6 +368,7 @@ impl CommandRegistry {
     /// When hidden it won't appear in the dropdown or be executable.
     pub fn set_dashboard_visible(&mut self, visible: bool) {
         self.set_command_visible("dashboard", visible);
+        self.set_command_visible("inbox", visible);
     }
 
     /// Whether `/dashboard` would run if typed, so header affordances follow the same gate as the command.

@@ -310,7 +310,7 @@ final class ExtensionIntegrationTests: XCTestCase {
         XCTAssertEqual(extensions.notice?.text, "New sessions will start with 'release-captain'")
         XCTAssertEqual(GrokConfig(url: fixture.grokHome.appendingPathComponent("config.toml")).string("name", in: "agent"), "release-captain")
         extensions.toggleDefaultAgent(captain, available: available)
-        XCTAssertEqual(extensions.notice?.text, "Cleared: new sessions use 'grok-build-plan'")
+        XCTAssertEqual(extensions.notice?.text, "Cleared: new sessions use 'crok-build-plan'")
         extensions.toggleDefaultAgent(pluginAgent, available: available)
         XCTAssertEqual(extensions.notice?.text, "Plugin agents can't be the session default — they are spawned as subagents via the Task tool.")
 

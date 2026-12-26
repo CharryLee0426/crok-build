@@ -31,16 +31,41 @@ struct RemoteSessionUsage: Equatable, Sendable {
     }
 }
 
+/// Signals shared by other computers' sessions and this Mac's sessions started from a phone.
+struct RemoteSessionActivity: Equatable, Sendable {
+    var status: String
+    /// A crok has this session open, in addition to its computer being online.
+    var running: Bool
+    var lastActivityAt: Date
+    var pendingKind: String?
+    var unread: Bool
+    var starting: Bool
+    /// A local session hosted by another crok answers through the same relay viewer as another computer.
+    var relayID: String?
+    var isBusy: Bool { running && (status == "running" || status == "waiting") }
+
+    init(json: [String: Any]) {
+        status = json["status"] as? String ?? "idle"
+        running = json["running"] as? Bool ?? false
+        lastActivityAt = Date(timeIntervalSince1970: ((json["lastActivityAt"] as? NSNumber)?.doubleValue ?? 0) / 1000)
+        pendingKind = json["pendingKind"] as? String
+        unread = ((json["unread"] as? NSNumber)?.intValue ?? 0) > 0
+        starting = json["starting"] as? Bool ?? false
+        relayID = (json["relayId"] as? String).flatMap {
+            $0.hasPrefix(RemoteSessions.prefix) && $0.count > RemoteSessions.prefix.count ? $0 : nil
+        }
+    }
+}
+
 /// One session of another computer, as `x.ai/remote/sessions` lists it.
 struct RemoteSessionEntry: Identifiable, Equatable, Sendable {
     /// `relay:<id>`, the session id a task opens it by.
     var sessionID: String
     var title: String
     var cwd: String
-    var status: String
-    /// A crok there has it open.
-    var running: Bool
-    var lastActivityAt: Date
+    var activity: RemoteSessionActivity
+    var status: String { activity.status }
+    var lastActivityAt: Date { activity.lastActivityAt }
     var model: String?
     var preview: String?
     /// The branch its folder has checked out, when that computer last reported one.
@@ -49,17 +74,15 @@ struct RemoteSessionEntry: Identifiable, Equatable, Sendable {
     var usage: RemoteSessionUsage?
     var id: String { sessionID }
 
-    var isWorking: Bool { status == "running" }
-    var needsInput: Bool { status == "waiting" }
+    var isWorking: Bool { activity.running && status == "running" }
+    var needsInput: Bool { activity.running && status == "waiting" }
 
     init?(json: [String: Any]) {
         guard let sessionID = RemoteAccount.text(json["sessionId"]), sessionID.hasPrefix(RemoteSessions.prefix) else { return nil }
         self.sessionID = sessionID
         cwd = json["cwd"] as? String ?? ""
         title = RemoteAccount.text(json["title"]) ?? URL(fileURLWithPath: cwd).lastPathComponent
-        status = json["status"] as? String ?? "idle"
-        running = json["running"] as? Bool ?? false
-        lastActivityAt = Date(timeIntervalSince1970: ((json["lastActivityAt"] as? NSNumber)?.doubleValue ?? 0) / 1000)
+        activity = RemoteSessionActivity(json: json)
         model = RemoteAccount.text(json["model"])
         preview = RemoteAccount.text(json["preview"])
         gitBranch = RemoteAccount.text(json["gitBranch"])
@@ -77,12 +100,10 @@ struct StartedHereSession: Equatable, Sendable {
     var cwd: String
     /// The folder it is grouped under on the relay: a worktree's source workspace, its git root, or its folder.
     var projectPath: String
-    var status: String
-    var lastActivityAt: Date
+    var activity: RemoteSessionActivity
+    var lastActivityAt: Date { activity.lastActivityAt }
     /// The device that started it.
     var from: String
-
-    var isWorking: Bool { status == "running" || status == "waiting" }
 
     init?(json: [String: Any]) {
         guard let sessionID = RemoteAccount.text(json["sessionId"]), !RemoteSessions.isRemote(sessionID) else { return nil }
@@ -90,8 +111,7 @@ struct StartedHereSession: Equatable, Sendable {
         cwd = json["cwd"] as? String ?? ""
         projectPath = RemoteAccount.text(json["projectPath"]) ?? cwd
         title = RemoteAccount.text(json["title"]) ?? URL(fileURLWithPath: projectPath).lastPathComponent
-        status = json["status"] as? String ?? "idle"
-        lastActivityAt = Date(timeIntervalSince1970: ((json["lastActivityAt"] as? NSNumber)?.doubleValue ?? 0) / 1000)
+        activity = RemoteSessionActivity(json: json)
         from = RemoteAccount.text((json["startedFrom"] as? [String: Any])?["name"]) ?? ""
     }
 
@@ -451,6 +471,7 @@ extension AppStore {
         guard wanted else {
             if remoteHost != nil { stopRemoteHost() }
             if !remoteComputers.isEmpty { remoteComputers = [] }
+            if !startedHereActivity.isEmpty { startedHereActivity = [:] }
             return
         }
         if remoteHost == nil {
@@ -615,22 +636,22 @@ extension AppStore {
             changed = true
             DesktopLog.info("remote.started_here", session: session.sessionID, ["from": session.from, "task": task.id.uuidString])
         }
-        let working = Set(sessions.filter(\.isWorking).map(\.sessionID))
+        let activity = Dictionary(sessions.map { ($0.sessionID, $0.activity) }, uniquingKeysWith: { first, _ in first })
         // A turn that ended there leaves its task unread, as a turn that ends here does.
-        for session in workingElsewhere.subtracting(working) {
+        for (session, previous) in startedHereActivity where previous.isBusy && activity[session]?.isBusy != true {
             if let task = state.conversations.first(where: { $0.sessionID == session }), task.id != state.selectedConversationID,
                clients[task.id] == nil {
                 unreadConversationIDs.insert(task.id)
             }
         }
-        if working != workingElsewhere { workingElsewhere = working }
+        if activity != startedHereActivity { startedHereActivity = activity }
         if changed { save() }
     }
 
     /// A task of this Mac that another device's turn is working in, while no harness of this app runs it.
     func isWorkingElsewhere(_ task: Conversation) -> Bool {
         guard let session = task.sessionID, clients[task.id] == nil else { return false }
-        return workingElsewhere.contains(session)
+        return startedHereActivity[session]?.isBusy == true
     }
 
     /// `x.ai/remote/permission_resolved`: another device answered a request a task still shows (a permission request,

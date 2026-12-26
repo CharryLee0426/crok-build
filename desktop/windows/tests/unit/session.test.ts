@@ -10,6 +10,7 @@ import { setLanguage, t, textIn } from "@shared/l10n";
 import {
   applySubagentUpdate,
   configChoices,
+  filterModels,
   goalIsActive,
   goalIsPaused,
   isAnswered,
@@ -108,6 +109,26 @@ describe("models and thinking levels (SessionOptions.models)", () => {
     ] }).map((o) => [o.id, o.name])).toEqual([["default", "Default"], ["plan", "plan"], ["auto", "Auto"]]);
     expect(configChoices({})).toEqual([]);
     expect(configChoices(null)).toEqual([]);
+  });
+
+  it("filters the model search by name or id, ignoring case and surrounding spaces (ComposerView.filteredModels)", () => {
+    const models = parseModels({ availableModels: [
+      { modelId: "anthropic/claude-opus-4.1", name: "Claude Opus 4.1" },
+      { modelId: "fixture-grok-build", name: "Grok Build (fixture)" },
+      { modelId: "openai/gpt-5.2", name: "GPT-5.2" },
+    ] });
+    const ids = (query: string) => filterModels(models, query).map((m) => m.id);
+    expect(ids("")).toEqual(models.map((m) => m.id));
+    expect(ids("   ")).toEqual(models.map((m) => m.id));
+    expect(ids("grok")).toEqual(["fixture-grok-build"]);
+    expect(ids("GROK")).toEqual(["fixture-grok-build"]);
+    expect(ids("Opus")).toEqual(["anthropic/claude-opus-4.1"]);
+    expect(ids("anthropic/")).toEqual(["anthropic/claude-opus-4.1"]);
+    expect(ids("  gpt-5  ")).toEqual(["openai/gpt-5.2"]);
+    expect(ids("grok build")).toEqual(["fixture-grok-build"]);
+    expect(ids("missing")).toEqual([]);
+    expect(filterModels(models, "")).not.toBe(models);
+    expect(models).toHaveLength(3);
   });
 
   it("names a level in the interface language, a custom level by the harness's label (ComposerView.reasoningName)", () => {

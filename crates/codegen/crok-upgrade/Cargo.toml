@@ -3,7 +3,7 @@ name = "crok-upgrade"
 version = "0.1.0"
 edition.workspace = true
 license = "Apache-2.0"
-description = "Self-update for crok and Crok Desktop from the fork's GitHub releases"
+description = "Self-update for crok and Crok Desktop from Crok's GitHub releases"
 
 [dependencies]
 anyhow = { workspace = true }

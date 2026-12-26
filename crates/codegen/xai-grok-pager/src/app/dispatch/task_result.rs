@@ -2485,5 +2485,35 @@ pub(super) fn dispatch_task_result(result: TaskResult, app: &mut AppView) -> Vec
         TaskResult::FeatureOverridePersisted { feature, result } => {
             settings::handle_feature_override_persisted(app, feature, result)
         }
+        TaskResult::ComputerUseSubcommandFinished {
+            agent_id,
+            toast,
+            message,
+        } => {
+            // The foreground session can change while a Live or Fast Stream request runs.
+            // Keep captured content and even short command echoes on the initiating binding.
+            if let Some((id, epoch)) = agent_id {
+                let Some(agent) = app
+                    .agents
+                    .get_mut(&id)
+                    .filter(|a| a.session_binding_epoch == epoch)
+                else {
+                    return vec![];
+                };
+                if let Some(msg) = message {
+                    agent.scrollback.push_block(RenderBlock::System(
+                        crate::scrollback::blocks::SystemMessageBlock::new(msg),
+                    ));
+                }
+                if let Some(t) = toast {
+                    agent.show_toast(&t);
+                }
+            } else if app.active_view.agent_id().is_none()
+                && let Some(text) = message.or(toast)
+            {
+                app.show_toast(&text);
+            }
+            vec![]
+        }
     }
 }

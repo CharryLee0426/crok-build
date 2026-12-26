@@ -12,12 +12,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::types::output::ImageContent;
 
-/// Whether the `browser` and `computer` tools are offered, and how the browser is set up.
+/// Whether the `browser`, `computer`, and `phone` tools are offered, and how browser/computer are set up.
 #[derive(Debug, Clone, Default)]
 pub struct DeviceUseConfig {
     pub browser: crate::implementations::grok_build::browser_use::BrowserUseConfig,
-    /// Offer the `computer` tool to the primary agent; only where it is supported (macOS).
-    pub computer: bool,
+    /// Offer the `computer` tool to the primary agent with `[toolset.computer]` configuration; only where supported (macOS).
+    pub computer: crate::implementations::grok_build::computer_use::ComputerUseConfig,
     /// Offer the `phone` tool to the primary agent.
     pub phone: bool,
 }
@@ -264,19 +264,43 @@ pub fn format_seconds(value: f64) -> String {
 ///
 /// A process keeps its claim while it acts; another Crok process (another task in Crok Desktop,
 /// another terminal) is refused, with `refusal(holder)`, until the claim has been idle for `idle`
-/// or its holder has quit, so two agents never take turns driving one pointer or one phone.
+/// or its holder has quit. Serialize the check and renewal even when two terminals start together.
 pub fn claim(
     lock_file: &str,
     idle: std::time::Duration,
     refusal: impl FnOnce(u32) -> String,
 ) -> Result<(), String> {
     let path = crate::util::grok_home::grok_home().join(lock_file);
+    claim_at(&path, idle, refusal)
+}
+
+fn claim_at(
+    path: &std::path::Path,
+    idle: std::time::Duration,
+    refusal: impl FnOnce(u32) -> String,
+) -> Result<(), String> {
+    use std::io::{Read, Seek, Write};
+    let failed = |e: std::io::Error| format!("could not claim the device: {e}");
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(failed)?;
+    }
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(path)
+        .map_err(failed)?;
+    file.try_lock()
+        .map_err(|e| format!("could not lock the device claim: {e}"))?;
+    let mut contents = String::new();
+    file.read_to_string(&mut contents).map_err(failed)?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
     let ours = std::process::id();
-    if let Ok(contents) = std::fs::read_to_string(&path) {
+    if !contents.is_empty() {
         let mut fields = contents.split_whitespace();
         let holder = fields.next().and_then(|pid| pid.parse::<u32>().ok());
         let stamp = fields
@@ -291,11 +315,9 @@ pub fn claim(
             return Err(refusal(holder));
         }
     }
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    std::fs::write(&path, format!("{ours} {now}\n"))
-        .map_err(|e| format!("could not claim the device: {e}"))
+    file.rewind().map_err(failed)?;
+    file.set_len(0).map_err(failed)?;
+    writeln!(file, "{ours} {now}").map_err(failed)
 }
 
 #[cfg(unix)]
@@ -409,6 +431,25 @@ mod tests {
     fn a_dead_process_holds_no_claim() {
         assert!(process_alive(std::process::id()));
         assert!(!process_alive(u32::MAX - 7));
+    }
+
+    #[test]
+    fn device_claim_cannot_overwrite_a_concurrent_renewal() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("claim");
+        let renew = || {
+            claim_at(&path, std::time::Duration::from_secs(30), |pid| {
+                pid.to_string()
+            })
+        };
+        renew().unwrap();
+        let original = std::fs::read(&path).unwrap();
+        let writer = std::fs::File::options().write(true).open(&path).unwrap();
+        writer.try_lock().unwrap();
+        assert!(renew().is_err());
+        drop(writer);
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        renew().unwrap();
     }
 
     #[test]

@@ -1,7 +1,7 @@
 // Check for Updates: `crok upgrade --json` events and the phases they lead to (macOS SoftwareUpdate.swift,
 // SoftwareUpdateTests).
 import { describe, expect, it } from "vitest";
-import { installArguments, nextPhase, parseUpdateEvent, phaseFromCheck, type UpdatePhase } from "@shared/update";
+import { installArguments, localRunningTaskIDs, nextPhase, parseUpdateEvent, phaseFromCheck, type UpdatePhase } from "@shared/update";
 
 const CHECK_LINE = JSON.stringify({
   event: "check", current: "1.4.0", latest: "1.5.0", tag: "desktop-v1.5.0",
@@ -113,5 +113,22 @@ describe("nextPhase", () => {
 describe("installArguments", () => {
   it("waits for this process and relaunches", () => {
     expect(installArguments(4242)).toEqual(["upgrade", "--json", "--wait-for-pid", "4242", "--relaunch"]);
+  });
+});
+
+describe("localRunningTaskIDs", () => {
+  it("counts tasks of this computer, not another computer's tasks", () => {
+    const runs = {
+      local: { isRunning: true },
+      remote: { isRunning: true },
+      idle: { isRunning: false },
+      gone: { isRunning: true },
+    };
+    const tasks: Record<string, { remote?: unknown }> = {
+      local: { remote: null },
+      remote: { remote: { computer: "Office PC", deviceID: "d2", cwd: "/w/api" } },
+      idle: { remote: null },
+    };
+    expect(localRunningTaskIDs(runs, (id) => tasks[id])).toEqual(["local", "gone"]);
   });
 });

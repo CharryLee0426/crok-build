@@ -141,7 +141,7 @@ fn crok_shell_runs_the_tool_in_powershell() {
     marker_reaches_model_answer_and_transcript("CROK_SHELL", "pwsh");
 }
 
-/// `GROK_SHELL=pwsh`, the upstream name, works the same.
+/// `GROK_SHELL=pwsh`, the existing name, works the same.
 #[test]
 fn grok_shell_runs_the_tool_in_powershell() {
     if !have_pwsh() {

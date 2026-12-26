@@ -36,6 +36,7 @@ import { EMPTY,
 } from "../store/store";
 import { CheckIcon, CopyIcon, ExternalIcon, RefreshIcon, TrashIcon, WarningIcon } from "./icons";
 import { updateText } from "./Settings";
+import { TraceSheet } from "./TraceSheet";
 import { Empty, Kbd, Sheet as SheetFrame, Spinner, Toggle, useCopy, useListNavigation } from "./ui";
 
 const close = () => openSheet(null);
@@ -70,6 +71,7 @@ function SheetView({ sheet }: { sheet: Sheet }) {
     case "gitGraph": return <GitGraphSheet />;
     case "dashboard": return <DashboardSheet />;
     case "remember": return <RememberSheet initial={sheet.text ?? ""} />;
+    case "trace": return <TraceSheet />;
     case "subagentAnswer": return <SubagentAnswerSheet subagentID={sheet.id} />;
   }
 }

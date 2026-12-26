@@ -648,7 +648,7 @@ crok -p "..." --no-auto-update
 
 ## Suppression de la vérification des mises à jour
 
-Crok compilé à partir de ce fork ne vérifie jamais les mises à jour et ne se met jamais à jour lui-même : les réglages ci-dessous ne changent donc rien pour lui. Ils sont conservés pour la compatibilité avec les scripts écrits pour grok.
+Crok ne vérifie jamais les mises à jour et ne se met jamais à jour lui-même : les réglages ci-dessous n'ont donc aucun effet. Ils sont conservés pour la compatibilité avec les scripts existants.
 
 | Méthode                         | Portée    |
 | ------------------------------- | --------- |

@@ -658,7 +658,7 @@ where
 )]
 #[strum(serialize_all = "kebab-case")]
 pub enum BuiltinAgentName {
-    // The `grok-build*` names stay the ids that config files, sessions and models carry; this fork shows them
+    // The `grok-build*` names stay the ids that config files, sessions and models carry; Crok shows them
     // as `crok-build*` (see [`display_agent_name`]) and accepts that spelling wherever a name is parsed.
     #[strum(to_string = "grok-build", serialize = "crok-build")]
     GrokBuild,
@@ -687,7 +687,7 @@ pub enum BuiltinAgentName {
 }
 /// The prefix of the built-in Build agents' ids (`grok-build`, `grok-build-plan`, …).
 const BUILD_AGENT_ID_PREFIX: &str = "grok-build";
-/// The prefix this fork shows for them, and accepts in their place.
+/// The prefix Crok shows for them, and accepts in their place.
 const BUILD_AGENT_DISPLAY_PREFIX: &str = "crok-build";
 /// The name to show a person for the agent `name`: a built-in `grok-build*` agent reads `crok-build*`.
 ///

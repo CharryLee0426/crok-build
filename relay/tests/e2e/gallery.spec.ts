@@ -110,6 +110,22 @@ test.describe("profile pages", () => {
 });
 
 test.describe("sessions list", () => {
+  test("Inbox leads with a question and keeps running work out of the count", async ({ page }) => {
+    await openPreview(page, "dashboard");
+    const inbox = page.getByRole("button", { name: /^Inbox/ });
+    await expect(inbox).toHaveText(/3$/);
+    await inbox.click();
+    await settled(page);
+    await expect(page.getByRole("link", { name: "Review next" })).toHaveAttribute("href", "/sessions/s_settings");
+    await expect(page.getByRole("link", { name: /Needs your answer/ })).toContainText("MacBook Pro");
+    await expect(page.getByRole("heading", { name: /In progress/ })).toHaveText(/2$/);
+    const search = page.getByRole("searchbox", { name: "Search sessions" });
+    await search.fill("release notes");
+    await expect(page.getByRole("link", { name: "Review next" })).toHaveAttribute("href", "/sessions/s_docs");
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(inbox).toBeVisible();
+  });
+
   test("filters sessions by a search", async ({ page }) => {
     await openPreview(page, "sessions-search");
     const search = page.getByRole("searchbox", { name: "Search sessions" }).filter({ visible: true }).first();

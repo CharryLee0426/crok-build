@@ -9,7 +9,7 @@ use xai_grok_i18n::{tl, tl_parts, tlf};
 use super::animation::{Animation, NEEDS_INPUT_BLINK_DIVISOR, PaintedAnimations, SPINNER_DIVISOR};
 pub use super::chrome::HeaderUpgradeCta;
 use super::layout::MIN_DASHBOARD_WIDTH;
-use super::row::{DashboardRow, build_rows_with_roster, build_rows_with_workspace};
+use super::row::{DashboardRow, RowList, roster_rows, workspace_row_list};
 use super::state::{
     DashboardRowId, DashboardState, DashboardStopAction, Filter, Focusable, Grouping,
     LocationPickerState, RenameDraft, RowState, SectionKey,
@@ -85,10 +85,15 @@ pub(crate) fn render_dashboard(
         state.clear_workspace_grouping();
         state.grouping
     };
-    let rows = if workspace_dashboard_enabled {
-        build_rows_with_workspace(agents, row_inputs, &state.filter, home)
+    // Count working sessions from the same membership snapshot as the inbox.
+    let inbox = matches!(state.filter, Filter::Inbox);
+    let RowList {
+        visible: mut rows,
+        mut working,
+    } = if workspace_dashboard_enabled {
+        workspace_row_list(agents, row_inputs, &state.filter, home)
     } else {
-        build_rows_with_roster(
+        roster_rows(
             agents,
             &state.pinned,
             &state.reorder,
@@ -98,6 +103,9 @@ pub(crate) fn render_dashboard(
             roster,
         )
     };
+    if inbox {
+        working += super::row::merge_remote_waits(&mut rows, agents, &state.remote_inbox);
+    }
     state.painted_animations = PaintedAnimations::default();
     // Chat-conversation roster rows can't be deleted from the dashboard yet; record them so the `[✗]` button and the Ctrl+X arm both skip them
     state.conversation_row_ids = if workspace_dashboard_enabled {
@@ -143,15 +151,19 @@ pub(crate) fn render_dashboard(
         }
     }
 
-    super::chrome::render_header(
-        buf,
-        layout.header,
-        &theme,
-        &rows,
-        state,
-        registry,
-        upgrade_cta,
-    );
+    if inbox {
+        super::chrome::render_inbox_header(buf, layout.header, &theme, &rows, working);
+    } else {
+        super::chrome::render_header(
+            buf,
+            layout.header,
+            &theme,
+            &rows,
+            state,
+            registry,
+            upgrade_cta,
+        );
+    }
     super::chrome::render_actions_row(
         buf,
         layout.actions,
@@ -163,7 +175,14 @@ pub(crate) fn render_dashboard(
 
     // Body: key off visible rows (local agents and roster), not the local map alone
     if rows.is_empty() {
-        if state.filter.is_active() {
+        // The final request may have been answered elsewhere since the last frame.
+        state.row_rects.clear();
+        state.row_delete_rects.clear();
+        state.section_rects.clear();
+        state.idle_overflow_rect = None;
+        if inbox && dashboard_sessions_loading {
+            render_empty_state(buf, layout.list, &theme, true);
+        } else if state.filter.is_active() {
             render_no_match(buf, layout.list, &theme, &state.filter);
         } else {
             render_empty_state(buf, layout.list, &theme, dashboard_sessions_loading);
@@ -803,6 +822,10 @@ fn build_dashboard_lines<'a>(
     idle_show_all: bool,
     search_active: bool,
 ) -> Vec<DashboardLine<'a>> {
+    if matches!(filter, Filter::Inbox) {
+        // A collapsed section or a pin must never hide or reorder pending requests.
+        return rows.iter().map(DashboardLine::Row).collect();
+    }
     let groups_on = matches!(grouping, Grouping::State);
     let emit_state_headers = groups_on && !matches!(filter, Filter::State(_));
 
@@ -2030,6 +2053,7 @@ fn render_no_match(buf: &mut Buffer, area: Rect, theme: &Theme, filter: &Filter)
         return;
     }
     let hint = match filter {
+        Filter::Inbox => tl("All caught up. New requests and results will appear here.").to_owned(),
         Filter::None => tl("No matching rows.").to_string(),
         Filter::Agent(n) => tlf(
             "No agents match `a:{query}`. Press Esc to clear the filter.",

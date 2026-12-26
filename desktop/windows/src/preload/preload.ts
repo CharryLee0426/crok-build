@@ -107,6 +107,13 @@ const bridge: DesktopBridge = {
     status: () => invoke(CHANNELS.cliToolStatus),
     install: () => invoke(CHANNELS.cliToolInstall),
   },
+  trace: {
+    locate: (cwd, sessionID) => invoke(CHANNELS.traceLocate, cwd, sessionID),
+    export: (request) => invoke(CHANNELS.traceExport, request),
+    cancel: (requestID) => ipcRenderer.send(CHANNELS.traceCancel, requestID),
+    discard: (file) => ipcRenderer.send(CHANNELS.traceDiscard, file),
+    save: (file, defaultName) => invoke(CHANNELS.traceSave, file, defaultName),
+  },
   memory: {
     mode: () => invoke(CHANNELS.memoryMode),
     save: (text, mode) => invoke(CHANNELS.memorySave, text, mode),

@@ -29,19 +29,17 @@ interface RemoteState {
   link: RemoteBridgeStatus | null;
   hostReady: boolean;
   refreshing: boolean;
-  /** Sessions of this computer another device's turn is working in. */
-  workingElsewhere: string[];
   /** Sidebar › Other computers › a folder › New task. */
   newTask: RemoteNewTask | null;
 }
 
 export const useRemote = create<RemoteState>(() => ({
-  computers: [], link: null, hostReady: false, refreshing: false, workingElsewhere: [], newTask: null,
+  computers: [], link: null, hostReady: false, refreshing: false, newTask: null,
 }));
 
 const STARTING_TURN = "remote-starting";
 const statuses = new Map<string, RemoteBridgeStatus>();
-const remoteTurns = new Map<string, string>();
+const { remoteTurns } = internals;
 const remoteFirstPrompts = new Map<string, string>();
 let host: AcpClient | null = null;
 let hostRetryAt = 0;
@@ -56,7 +54,7 @@ const HOST_ID = "remote-host";
 /** Keeps the remote host running while `isWanted` (signed in to remote control) holds. */
 export function startRemoteHostLoop(isWanted: () => boolean): void {
   wanted = isWanted;
-  if (loop || storeGet().info?.testMode) return;
+  if (loop) return;
   setRemoteReceiver(receiveRemote);
   loop = setInterval(tendRemoteHost, 5000);
   tendRemoteHost();
@@ -68,6 +66,7 @@ export function tendRemoteHost(): void {
   if (!wanted()) {
     if (host) stopRemoteHost();
     if (useRemote.getState().computers.length) useRemote.setState({ computers: [] });
+    if (storeGet().startedHere.size) storeSet({ startedHere: new Map() });
     return;
   }
   if (!host) {
@@ -214,13 +213,14 @@ export function noteStartedHere(sessions: StartedHereSession[]): void {
     unread.push(task.id);
     changed = true;
   }
-  const working = sessions.filter(startedHereIsWorking).map((x) => x.sessionID);
+  const activity = new Map(sessions.map((session) => [session.sessionID, session]));
   // A turn that ended there leaves its task unread, as a turn that ends here does.
-  for (const session of useRemote.getState().workingElsewhere.filter((w) => !working.includes(w))) {
+  for (const [session, previous] of s.startedHere) {
+    if (!startedHereIsWorking(previous) || activity.get(session)?.status !== "idle") continue;
     const task = conversations.find((c) => c.sessionID === session);
     if (task && task.id !== s.state.selectedConversationID && !clients.has(task.id)) unread.push(task.id);
   }
-  if (JSON.stringify(working) !== JSON.stringify(useRemote.getState().workingElsewhere)) useRemote.setState({ workingElsewhere: working });
+  if (JSON.stringify(sessions) !== JSON.stringify([...s.startedHere.values()])) storeSet({ startedHere: activity });
   if (changed) setState(() => ({ conversations: dedupe(conversations), startedHereSessionIDs: startedHere }));
   if (unread.length) storeSet((st) => ({ unread: [...new Set([...st.unread, ...unread])] }));
 }
@@ -241,8 +241,8 @@ function openProjectPathQuietly(path: string): void {
 }
 
 /** A task of this computer that another device's turn is working in, while no harness of this app runs it. */
-export function isWorkingElsewhere(task: Conversation): boolean {
-  return !!task.sessionID && !internals.clients.has(task.id) && useRemote.getState().workingElsewhere.includes(task.sessionID);
+export function isWorkingElsewhere(task: Conversation, activity: StartedHereSession | undefined): boolean {
+  return !!activity && !internals.clients.has(task.id) && startedHereIsWorking(activity);
 }
 
 // ---- Opening sessions of other computers ----
@@ -328,8 +328,8 @@ export function startRemoteTask(prompt: string, sending: string, target: RemoteN
       await connect(taskID, remoteProject(), operationID);
       internals.checkOperation(taskID, operationID);
       // The computer runs the prompt; the task stays working until that turn ends there.
-      internals.operationIDs.delete(taskID);
-      updateRun(taskID, () => ({ isRunning: true, phase: "Working" }));
+      if (!remoteTurns.has(taskID)) updateRun(taskID, () => ({ phase: "Ready" }));
+      internals.finishOperation(taskID, operationID);
     } catch (error) {
       if (internals.operationIDs.get(taskID) !== operationID) return;
       if (remoteTurns.get(taskID) === STARTING_TURN) remoteTurns.delete(taskID);

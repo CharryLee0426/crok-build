@@ -13,6 +13,17 @@ impl SessionActor {
             args_provided: action.args_provided(),
         });
         match action {
+            BuiltinAction::CoordinateStatus => {
+                let dir = crate::session::persistence::session_dir(&self.session_info);
+                let parent = self.session_id_string();
+                let report = tokio::task::spawn_blocking(move || {
+                    crate::session::resume_status::coordination_status(&dir, &parent)
+                })
+                .await
+                .unwrap_or_else(|_| "Could not load child session status.".to_owned());
+                self.send_host_turn_slash_command_output(&report).await;
+                ok_end_turn(0, None)
+            }
             BuiltinAction::Compact => {
                 self.run_compact().await?;
                 ok_end_turn(0, None)

@@ -9,6 +9,46 @@ fn buf_cell(buf: &Buffer, x: u16, y: u16) -> &ratatui::buffer::Cell {
 }
 
 #[test]
+fn inbox_shows_running_count_without_live_rows_or_old_history() {
+    let area = Rect::new(0, 0, 95, 20);
+    let mut state = DashboardState::new();
+    state.filter = Filter::Inbox;
+    state
+        .row_rects
+        .push((DashboardRowId::TopLevel(AgentId(0)), area));
+    let mut working = crate::test_util::make_agent_view(Some("working"), "/tmp");
+    working.display_name = Some("Busy agent".into());
+    working.begin_local_turn("task");
+    let mut history = crate::test_util::make_agent_view(Some("idle"), "/tmp");
+    history.display_name = Some("Old result".into());
+    let mut agents = IndexMap::from([(AgentId(0), working), (AgentId(1), history)]);
+    let mut buf = Buffer::empty(area);
+    let _ = render_dashboard(
+        &mut buf,
+        area,
+        &mut state,
+        &mut agents,
+        &crate::actions::ActionRegistry::defaults(),
+        None,
+        &[],
+        false,
+        Default::default(),
+        None,
+        false,
+        None,
+        None,
+    );
+    let text = buf_to_text(&buf);
+    assert!(
+        text.contains("Inbox") && text.contains("1 working"),
+        "{text}"
+    );
+    assert!(text.contains("All caught up"), "{text}");
+    assert!(state.row_rects.is_empty());
+    assert!(!text.contains("Busy agent") && !text.contains("Old result"));
+}
+
+#[test]
 fn state_icon_spinner_advances_every_n_ticks() {
     let g0 = state_icon(RowState::Working, 0);
     for t in 1..SPINNER_DIVISOR {

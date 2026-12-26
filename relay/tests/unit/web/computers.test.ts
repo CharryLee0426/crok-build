@@ -7,6 +7,7 @@ import {
   lighten,
   nameInitials,
   resolveComputer,
+  sessionInbox,
   sessionMatches,
   TOPIC_COLORS,
   topicColor,
@@ -207,9 +208,10 @@ describe("forumSummary", () => {
     expect(forumSummary(group({ deviceId: "d", sessions })).topics.map((s) => s._id)).toEqual(["a", "b"]);
   });
 
-  it("is running when an online session runs, else waiting, ignoring offline ones", () => {
+  it("prioritizes waiting over running, ignoring offline ones", () => {
     const running = [row({ _id: "a", status: "waiting" }), row({ _id: "b", status: "running" })];
-    expect(forumSummary(group({ deviceId: "d", sessions: running })).activity).toBe("running");
+    expect(forumSummary(group({ deviceId: "d", sessions: running })).activity).toBe("waiting");
+    expect(forumSummary(group({ deviceId: "d", sessions: running, deviceOnline: false })).activity).toBe("none");
     const waiting = [row({ _id: "a", status: "waiting" }), row({ _id: "b", status: "running", online: false })];
     expect(forumSummary(group({ deviceId: "d", sessions: waiting })).activity).toBe("waiting");
     const offline = [row({ _id: "a", status: "waiting", online: false })];
@@ -218,6 +220,40 @@ describe("forumSummary", () => {
 
   it("has no latest topic for an empty project", () => {
     expect(forumSummary(group({ deviceId: "d", sessions: [] }))).toEqual({ topics: [], latest: null, activity: "none", unread: 0 });
+  });
+});
+
+describe("sessionInbox", () => {
+  it("pulls decisions from every project and computer without modifying project order or counting work twice", () => {
+    const groups = [
+      group({ deviceId: "a", sessions: [
+        row({ _id: "new", status: "waiting", lastActivityAt: 8, pinned: true, unread: 3 }),
+        row({ _id: "streaming", status: "running", unread: 8 }),
+        row({ _id: "failed", status: "error", online: false, starting: true }),
+        row({ _id: "archived", status: "waiting", archived: true }),
+        row({ _id: "read" }),
+      ] }),
+      group({ deviceId: "b", sessions: [
+        row({ _id: "old", status: "waiting", lastActivityAt: 1 }),
+        row({ _id: "stale", status: "waiting", online: false }),
+        row({ _id: "starting", status: "running", online: false, starting: true, lastActivityAt: 3 }),
+        row({ _id: "cancelled", status: "idle", online: false, starting: true }),
+      ] }),
+      group({ deviceId: "c", deviceOnline: false, sessions: [
+        row({ _id: "offline", status: "waiting" }),
+        row({ _id: "offline-run", status: "running" }),
+        row({ _id: "delivered", unread: 5, lastActivityAt: 7 }),
+        row({ _id: "later", unread: 2, lastActivityAt: 9 }),
+      ] }),
+    ];
+    const original = structuredClone(groups);
+    const inbox = sessionInbox(groups);
+    expect(inbox.waiting.map((s) => s._id)).toEqual(["old", "new"]);
+    expect(inbox.failed.map((s) => s._id)).toEqual(["failed"]);
+    expect(inbox.results.map((s) => s._id)).toEqual(["later", "delivered"]);
+    expect(inbox.running.map((s) => s._id)).toEqual(["streaming", "starting"]);
+    expect(inbox.count).toBe(5);
+    expect(groups).toEqual(original);
   });
 });
 

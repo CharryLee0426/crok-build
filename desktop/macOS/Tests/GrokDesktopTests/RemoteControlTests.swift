@@ -466,6 +466,48 @@ LoggingHarness().run()
         XCTAssertTrue(store.remoteTurns.isEmpty)
     }
 
+    func testInboxLoadsActivePhoneTurnThroughRelayAndKeepsItsDecision() async throws {
+        // The relay can send the pending decision before the load response. Only an explicit
+        // answer to that request finishes the fixture turn.
+        let executable = try fixtureExecutable(main: #"""
+class WaitingHarness(MockHarness):
+    def handle(self, message):
+        if message.get("method") == "session/load":
+            if message["params"].get("sessionId") != "relay:here":
+                self.error(message["id"], -32602, "Expected the relay viewer")
+                return
+            self.emit({"id": "pending", "method": "session/request_permission", "params": {
+                "sessionId": "relay:here",
+                "toolCall": {"toolCallId": "t1", "title": "Open browser", "content": [
+                    {"type": "content", "content": {"type": "text", "text": "Use the work profile?"}}]},
+                "options": [{"optionId": "no", "kind": "reject_once", "name": "No"}]}})
+            self.result(message["id"], {"_meta": {"x.ai/runningPromptId": "remote-existing"}})
+        elif message.get("id") == "pending":
+            if message.get("result", {}).get("outcome", {}).get("optionId") == "no":
+                self.emit({"method": "_x.ai/session/prompt_complete", "params": {
+                    "sessionId": "relay:here", "promptId": "remote-existing", "stopReason": "end_turn"}})
+        else:
+            super().handle(message)
+WaitingHarness().run()
+"""#)
+        let store = AppStore(stateFile: directory.appendingPathComponent("state.json"), binaryPath: executable.path)
+        defer { store.shutdown() }
+        store.noteStartedHere([try XCTUnwrap(StartedHereSession(json: [
+            "sessionId": "local-id", "relayId": "relay:here", "title": "Started from phone",
+            "cwd": directory.path, "status": "waiting", "running": true, "pendingKind": "permission"
+        ]))])
+        store.openInboxItem(try XCTUnwrap(store.sessionInbox.items.first))
+        await store.prepareSessionOptions()
+        XCTAssertTrue(store.run.isRunning)
+        XCTAssertEqual(store.conversation?.sessionID, "local-id")
+        let approval = try XCTUnwrap(store.run.approvals.first)
+        XCTAssertEqual(approval.detail, "Use the work profile?")
+        store.approve(approval, option: try XCTUnwrap(approval.options.first))
+        try await eventually { !store.run.isRunning }
+        XCTAssertTrue(store.run.approvals.isEmpty)
+        XCTAssertTrue(store.remoteTurns.isEmpty)
+    }
+
     func testOnlyTheRemoteTurnsOwnEndFinishesIt() throws {
         let store = AppStore(stateFile: directory.appendingPathComponent("state.json"), binaryPath: "/usr/bin/false")
         defer { store.shutdown() }
@@ -1040,8 +1082,8 @@ LoggingHarness().run()
     func testRemoteControlReadsInEveryLanguage() {
         let english = L10n.englishRemote
         XCTAssertFalse(english.isEmpty)
-        // Words that are the same in a language: German keeps "Relay", "online" and "offline".
-        let same: Set<String> = ["de:remote_relay", "de:remote_computer_online", "de:remote_computer_offline"]
+        // French shares "Question" with English. German keeps "Relay", "online" and "offline".
+        let same: Set<String> = ["fr:inbox_question", "de:remote_relay", "de:remote_computer_online", "de:remote_computer_offline"]
         for code in L10n.languageCodes where code != "en" {
             for (key, text) in english {
                 let translated = L10n.text(key, in: code)

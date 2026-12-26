@@ -49,6 +49,16 @@
     <string name="sessions_search">搜索</string>
     <string name="sessions_search_hint">搜索会话</string>
     <string name="sessions_working">工作中</string>
+    <string name="inbox_title">收件箱</string>
+    <string name="inbox_computers">所有电脑</string>
+    <string name="inbox_in_progress">%1$d 个进行中</string>
+    <string name="inbox_waiting">等你处理</string>
+    <string name="inbox_next">查看下一项</string>
+    <string name="inbox_errors">失败</string>
+    <string name="inbox_replies">未读结果</string>
+    <string name="inbox_working">进行中</string>
+    <string name="inbox_empty">已全部处理</string>
+    <string name="sessions_needs_answer">需要你回答</string>
     <string name="sessions_needs_approval">需要批准</string>
     <string name="sessions_you">"你："</string>
     <string name="action_pin">置顶</string>

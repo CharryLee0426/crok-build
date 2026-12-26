@@ -6,8 +6,8 @@ import { t } from "@shared/l10n";
 import { XIcon } from "./icons";
 
 /** A modal sheet like the macOS app's `.sheet`: Esc or a click outside closes it. */
-export function Sheet({ title, onClose, children, width = 560, footer, testID }: {
-  title: ReactNode; onClose: () => void; children: ReactNode; width?: number; footer?: ReactNode; testID?: string;
+export function Sheet({ title, onClose, children, width = 560, footer, testID, bodyClassName }: {
+  title: ReactNode; onClose: () => void; children: ReactNode; width?: number; footer?: ReactNode; testID?: string; bodyClassName?: string;
 }) {
   useEscape(onClose);
   return (
@@ -17,7 +17,7 @@ export function Sheet({ title, onClose, children, width = 560, footer, testID }:
           <h2 className="min-w-0 flex-1 truncate text-[15px] font-semibold">{title}</h2>
           <button className="icon-btn" onClick={onClose} aria-label={t("close", "Close")}><XIcon size={16} /></button>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">{children}</div>
+        <div className={bodyClassName ?? "min-h-0 flex-1 overflow-y-auto px-4 py-3"}>{children}</div>
         {footer ? <div className="flex items-center justify-end gap-2 border-t border-line px-4 py-3">{footer}</div> : null}
       </div>
     </div>

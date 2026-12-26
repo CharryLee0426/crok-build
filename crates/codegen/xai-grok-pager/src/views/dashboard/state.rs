@@ -140,7 +140,7 @@ pub(crate) fn send_echo_window_open(since_send: std::time::Duration) -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(test, derive(strum::EnumIter))]
 pub enum RowState {
-    /// Pending permission OR pending ask_user_question.
+    /// Pending permission, question, plan approval or MCP request.
     NeedsInput,
     /// Live turn or command running.
     Working,
@@ -282,6 +282,8 @@ pub enum Filter {
     /// Show everything.
     #[default]
     None,
+    /// Live requests and unread outcomes, ordered independently of pins and grouping.
+    Inbox,
     /// Match by agent label (`a:<name>`).
     /// Case-insensitive substring.
     Agent(String),
@@ -389,6 +391,7 @@ pub struct DashboardState {
     /// Last v2 grouping observed by the renderer; transition detection only.
     workspace_grouping: Option<Grouping>,
     pub filter: Filter,
+    pub(crate) remote_inbox: std::sync::Arc<[crate::remote_panel::here::RemoteWait]>,
     /// Search mode (toggled by `Ctrl+/`). While active the [`Self::dispatch`] buffer is interpreted as
     /// a live filter query rather than a prompt: every keystroke reparses into.
     pub search_mode: bool,
@@ -1137,6 +1140,7 @@ impl DashboardState {
             grouping: Grouping::default(),
             workspace_grouping: None,
             filter: Filter::None,
+            remote_inbox: Default::default(),
             search_mode: false,
             dispatch,
             pending_effects: Vec::new(),
@@ -2624,6 +2628,9 @@ impl DashboardState {
             }
             self.set_peek(None);
             self.focus_new_agent_button();
+            if matches!(self.filter, Filter::Inbox) {
+                self.filter = Filter::None;
+            }
             return Some(InputOutcome::Changed);
         }
 

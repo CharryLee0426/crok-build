@@ -4,6 +4,7 @@ import { _electron, type ElectronApplication, type Page } from "@playwright/test
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { removeTree } from "../remove-tree";
 
 export const ROOT = path.resolve(__dirname, "..", "..");
 export const FIXTURE = path.resolve(ROOT, "..", "macOS", "Tests", "Fixtures", "mock-grok.py");
@@ -74,7 +75,7 @@ export async function launch(options: LaunchOptions = {}): Promise<Launched> {
     app, page, home, project, errors,
     async close() {
       await app.close().catch(() => undefined);
-      if (!options.home) fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      if (!options.home) removeTree(home);
     },
   };
 }

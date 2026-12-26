@@ -33,9 +33,9 @@ fn main() {
         .map(|s| s.chars().take(12).collect::<String>())
         .filter(|s| s.len() == 12)
         .unwrap_or_else(|| "unknown".to_string());
-    // The fork's release number, shared by this binary and Crok Desktop: VERSION at the repository
+    // Crok's release number, shared by this binary and Crok Desktop: VERSION at the repository
     // root. `crok upgrade` compares it with the latest GitHub release. A tree without the file
-    // (an upstream checkout) gets 0.0.0 for CROK_RELEASE_VERSION and falls back to GROK_VERSION /
+    // gets 0.0.0 for CROK_RELEASE_VERSION and falls back to GROK_VERSION /
     // CARGO_PKG_VERSION for VERSION_WITH_COMMIT.
     let release_file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../VERSION");
     println!("cargo:rerun-if-changed={}", release_file.display());

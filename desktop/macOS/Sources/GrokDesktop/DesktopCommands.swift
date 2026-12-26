@@ -11,6 +11,7 @@ enum DesktopCommands {
         command("tutorial", "Quick tips to get the most out of Crok Build", aliases: ["tour", "onboarding"]),
         command("settings", "Open settings", aliases: ["config", "preferences", "prefs"]),
         command("dashboard", "Switch between your tasks and see which need you", aliases: ["agents-dashboard", "sessions"]),
+        command("inbox", "Review waiting sessions, errors and unread results"),
         command("workflows", "Browse and launch saved workflows"),
         command("plugins", "Manage installed plugins", aliases: ["plugin"]),
         command("btw", "Ask a side question without interrupting your task", hint: "<question>"),
@@ -78,7 +79,7 @@ enum DesktopCommands {
         command("terminal", "Open a terminal in this project"),
         command("browser", "Open the side panel's browser", hint: "[address or search]", aliases: ["web", "browse"]),
         command("browser-use", "Turn browser use on or off: Crok works in web pages in your own browser", hint: "[on|off]"),
-        command("computer-use", "Turn computer use on or off: Crok sees the screen and uses the mouse and keyboard", hint: "[on|off]"),
+        command("computer-use", "Control computer use: toggle on/off, set Skydive/Freefall mode, capture scope, instant actions, or companion", hint: "[on|off|mode|capture|do|companion|stop]"),
         command("phone-use", "Turn phone use on or off: Crok uses your iPhone (through iPhone Mirroring) or Android phone (over adb)", hint: "[on|off]"),
         command("remote", "Remote control: follow and steer this Mac's tasks from your phone or the web", hint: "[on|off]"),
         // Docs, account, and one-off maintenance.
@@ -154,6 +155,7 @@ extension SlashCommand {
         case "mcps": return "point.3.connected.trianglepath.dotted"
         case "skills": return "sparkles"
         case "subagents", "config-agents", "personas", "dashboard": return "person.2"
+        case "inbox": return "tray"
         case "workflows", "workflow": return "arrow.triangle.branch"
         case "plugins", "marketplace": return "puzzlepiece.extension"
         case "model": return "sparkles"
@@ -195,6 +197,7 @@ extension AppStore {
         case "tutorial": features.extras.openTutorial()
         case "settings": showSettings = true
         case "dashboard": features.sessions.openDashboard()
+        case "inbox": showInbox = true
         case "workflows": featurePanel = .workflows
         case "plugins": featurePanel = .plugins
         case "btw": askSideQuestion(arguments)

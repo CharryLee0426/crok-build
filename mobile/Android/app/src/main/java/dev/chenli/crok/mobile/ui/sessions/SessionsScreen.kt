@@ -120,6 +120,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 data class SessionsActions(
     val onOpenProject: (SessionGroup) -> Unit = {},
     val onOpenArchived: () -> Unit = {},
+    val onOpenInbox: () -> Unit = {},
     /** A search result. */
     val onOpen: (SessionRow) -> Unit = {},
     val onQuery: (String) -> Unit = {},
@@ -147,6 +148,8 @@ fun SessionsScreen(
     viewModel: SessionsViewModel,
     onOpenProject: (SessionGroup) -> Unit,
     onOpenArchived: () -> Unit,
+    onOpenInbox: () -> Unit,
+    onBackFromInbox: (() -> Unit)?,
     onOpen: (SessionRow) -> Unit,
     onNewSession: (NewSessionTarget) -> Unit,
     onLinkComputer: () -> Unit,
@@ -174,12 +177,25 @@ fun SessionsScreen(
             }
         }
     }
+    val topics = TopicActions(
+        onOpen = onOpen,
+        onTogglePin = viewModel::togglePin,
+        onToggleArchive = viewModel::toggleArchive,
+        onStop = viewModel::stop,
+        onMarkRead = viewModel::markRead,
+        onSwiping = viewModel::setSwiping,
+    )
+    if (onBackFromInbox != null) {
+        InboxContent(state, topics, onBackFromInbox, snackbar)
+        return
+    }
     SessionsContent(
         state = state,
         snackbar = snackbar,
         actions = SessionsActions(
             onOpenProject = onOpenProject,
             onOpenArchived = onOpenArchived,
+            onOpenInbox = onOpenInbox,
             onOpen = onOpen,
             onQuery = viewModel::setQuery,
             onEditing = viewModel::setEditing,
@@ -195,14 +211,7 @@ fun SessionsScreen(
             onLinkComputer = onLinkComputer,
             onSelectComputer = onSelectComputer,
             onRefresh = viewModel::refresh,
-            topics = TopicActions(
-                onOpen = onOpen,
-                onTogglePin = viewModel::togglePin,
-                onToggleArchive = viewModel::toggleArchive,
-                onStop = viewModel::stop,
-                onMarkRead = viewModel::markRead,
-                onSwiping = viewModel::setSwiping,
-            ),
+            topics = topics,
         ),
     )
 }
@@ -285,7 +294,7 @@ fun SessionsContent(
                 onDragging = actions.onDragging,
                 contentPadding = listPadding,
             )
-            state.projects.isEmpty() && state.archived.isEmpty() -> PullToRefresh(state.refreshing, actions.onRefresh, padding) {
+            state.inbox.isEmpty && state.projects.isEmpty() && state.archived.isEmpty() -> PullToRefresh(state.refreshing, actions.onRefresh, padding) {
                 ScrollableEmpty(inner) { NoSessions(state, onCompose = { picking = true }) }
             }
             else -> PullToRefresh(state.refreshing, actions.onRefresh, padding) { ProjectList(state, actions, listPadding) }
@@ -506,10 +515,13 @@ private fun SearchBar(query: String, onQuery: (String) -> Unit, onClose: () -> U
     )
 }
 
-/** The computer's list: Archived Sessions first (when there are any), then one forum row per project. */
+/** The shared Inbox, then the selected computer's archived sessions and projects. */
 @Composable
 private fun ProjectList(state: SessionsUiState, actions: SessionsActions, contentPadding: PaddingValues) {
     LazyColumn(Modifier.fillMaxSize().testTag("sessions-list"), contentPadding = contentPadding) {
+        item(key = "inbox") {
+            InboxRow(state.inbox, onClick = actions.onOpenInbox, modifier = Modifier.animateItem())
+        }
         if (state.archived.isNotEmpty()) {
             item(key = "archived", contentType = "archived") {
                 ArchivedRow(state.archived, onClick = actions.onOpenArchived, modifier = Modifier.animateItem())
@@ -672,7 +684,7 @@ private fun ForumRow(group: SessionGroup, now: Long, canMoveUp: Boolean, canMove
                         Box(Modifier.weight(1f)) {
                             when (Forum.activity(group)) {
                                 Forum.Activity.Working -> WorkingDots(stringResource(R.string.sessions_working), colors.accent)
-                                Forum.Activity.Waiting -> NeedsApprovalChip()
+                                Forum.Activity.Waiting -> WaitingChip()
                                 Forum.Activity.Idle -> if (latest != null) LatestPreview(latest, dimmed) else {
                                     Text(stringResource(R.string.sessions_no_messages), fontSize = 14.sp, color = colors.textTertiary, maxLines = 1)
                                 }

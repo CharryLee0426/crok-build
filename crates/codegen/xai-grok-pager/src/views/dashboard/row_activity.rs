@@ -25,22 +25,40 @@ pub(crate) fn top_level_secondary_line(
     match state {
         RowState::NeedsInput => {
             if let Some(perm) = agent.permission_queue.front() {
+                // Computer tool titles can include typed text. Keep it inside the approval card.
+                let input = perm.request.request.tool_call.fields.raw_input.as_ref();
+                if input
+                    .and_then(|raw| raw.get("variant"))
+                    .and_then(|variant| variant.as_str())
+                    == Some("Computer")
+                {
+                    return Some(tl("Computer use · permission required").to_owned());
+                }
                 let title = perm.title.trim();
                 if !title.is_empty() {
                     return Some(tlf("Pending: {what}", &[("what", &sanitize(title))]));
                 }
             }
+            if agent.plan_approval_view.is_some() && !agent.is_post_turn_build_starting() {
+                return Some(tl("Review the plan").to_owned());
+            }
             if agent.question_view.is_some() {
                 return Some(tlf("Pending: {what}", &[("what", &tl("question"))]));
             }
+            if let Some(view) = &agent.elicitation_view {
+                return Some(tlf(
+                    "Input requested by {server}",
+                    &[("server", &sanitize(&view.server_name))],
+                ));
+            }
             activity.map(sanitize)
         }
+        RowState::Failed => match &agent.unread_turn {
+            Some(crate::app::agent_view::UnreadTurn::Failed(error)) => Some(sanitize(error)),
+            _ => None,
+        },
         RowState::Working if has_live_parent_activity(agent) => activity.map(sanitize),
-        RowState::Working
-        | RowState::Idle
-        | RowState::Inactive
-        | RowState::Completed
-        | RowState::Failed => {
+        RowState::Working | RowState::Idle | RowState::Inactive | RowState::Completed => {
             // The local model already appears in peek; it is not a last-turn preview.
             agent
                 .last_turn_summary

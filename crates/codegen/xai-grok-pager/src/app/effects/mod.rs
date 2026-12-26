@@ -2349,6 +2349,11 @@ pub(crate) fn execute(
                     }
                 });
         }
+        Effect::RunComputerUseSubcommand { agent_id, command } => {
+            tasks.spawn(async move {
+                run_computer_use_subcommand(agent_id, command).await
+            });
+        }
         Effect::Authenticate {
             request_seq,
             method_id,
@@ -5882,5 +5887,419 @@ fn build_interject_params(
     }
     params
 }
+async fn run_computer_use_subcommand(
+    agent_id: Option<(AgentId, u32)>,
+    command: crate::app::actions::ComputerUseSubcommand,
+) -> TaskResult {
+    use crate::app::actions::ComputerUseSubcommand as Cmd;
+    use xai_grok_tools::implementations::grok_build::computer_use::live::shared_live_manager;
+
+    if matches!(command, Cmd::Stop | Cmd::LiveStop) {
+        return execute_computer_use_subcommand(agent_id, command).await;
+    }
+    let owner = agent_id.map(|(id, epoch)| (id.0, epoch));
+    shared_live_manager()
+        .with_owner(owner, execute_computer_use_subcommand(agent_id, command))
+        .await
+        .unwrap_or_else(|error| TaskResult::ComputerUseSubcommandFinished {
+            agent_id,
+            toast: Some(error),
+            message: None,
+        })
+}
+
+async fn execute_computer_use_subcommand(
+    agent_id: Option<(AgentId, u32)>,
+    command: crate::app::actions::ComputerUseSubcommand,
+) -> TaskResult {
+    use crate::app::actions::ComputerUseSubcommand as Cmd;
+    use xai_grok_shell::util::config::{load_computer_params_sync, set_computer_toolset_key};
+    use xai_grok_tools::implementations::grok_build::computer_use::{
+        AppNotesStore, CaptureMode, ComputerSessionHandle, InputMode,
+    };
+
+    let session = ComputerSessionHandle::shared().0;
+    let mut params = load_computer_params_sync();
+
+    let (toast, message) = match command {
+        Cmd::SetMode(mode) => {
+            if let Err(e) =
+                set_computer_toolset_key("mode", Some(toml::Value::String(mode.as_str().to_owned())))
+                    .await
+            {
+                return TaskResult::ComputerUseSubcommandFinished {
+                    agent_id,
+                    toast: Some(format!("✗ Could not save [toolset.computer].mode: {e}")),
+                    message: None,
+                };
+            }
+            params.mode = mode;
+            session.configure(params.clone()).await;
+            let suffix = if mode == InputMode::Drive && !params.drive_consent {
+                " (note: run `/computer-use drive-consent on` to allow live mouse/keyboard input)"
+            } else {
+                ""
+            };
+            (
+                Some(format!("✓ Computer use mode: {}{suffix}", mode.as_str())),
+                None,
+            )
+        }
+        Cmd::SetCapture { mode, target_app } => {
+            if let Err(e) = set_computer_toolset_key(
+                "capture_mode",
+                Some(toml::Value::String(mode.as_str().to_owned())),
+            )
+            .await
+            {
+                return TaskResult::ComputerUseSubcommandFinished {
+                    agent_id,
+                    toast: Some(format!(
+                        "✗ Could not save [toolset.computer].capture_mode: {e}"
+                    )),
+                    message: None,
+                };
+            }
+            params.capture_mode = mode;
+            if let Some(ref app) = target_app {
+                let _ = set_computer_toolset_key(
+                    "target_app",
+                    Some(toml::Value::String(app.clone())),
+                )
+                .await;
+                params.target_app = Some(app.clone());
+            }
+            session.configure(params.clone()).await;
+            let scope_label = if mode == CaptureMode::App {
+                match params.target_app.as_deref() {
+                    Some(app) => format!("Private ({app})"),
+                    None => "Private app (set one via `/computer-use target <AppName>`)".to_owned(),
+                }
+            } else {
+                "Whole screen".to_owned()
+            };
+            (Some(format!("✓ Computer capture: {scope_label}")), None)
+        }
+        Cmd::SetTargetApp(app) => {
+            let val = app.clone().map(toml::Value::String);
+            if let Err(e) = set_computer_toolset_key("target_app", val).await {
+                return TaskResult::ComputerUseSubcommandFinished {
+                    agent_id,
+                    toast: Some(format!(
+                        "✗ Could not save [toolset.computer].target_app: {e}"
+                    )),
+                    message: None,
+                };
+            }
+            params.target_app = app.clone();
+            session.configure(params).await;
+            let label = app.unwrap_or_else(|| "cleared (frontmost app)".to_owned());
+            (Some(format!("✓ Computer target app: {label}")), None)
+        }
+        Cmd::SetDriveConsent(consent) => {
+            if let Err(e) =
+                set_computer_toolset_key("drive_consent", Some(toml::Value::Boolean(consent))).await
+            {
+                return TaskResult::ComputerUseSubcommandFinished {
+                    agent_id,
+                    toast: Some(format!(
+                        "✗ Could not save [toolset.computer].drive_consent: {e}"
+                    )),
+                    message: None,
+                };
+            }
+            params.drive_consent = consent;
+            session.configure(params).await;
+            (
+                Some(format!(
+                    "✓ Drive mode consent: {}",
+                    if consent { "allowed" } else { "revoked" }
+                )),
+                None,
+            )
+        }
+        Cmd::SetPointerTolerance(tol) => {
+            if let Err(e) = set_computer_toolset_key(
+                "pointer_tolerance",
+                Some(toml::Value::String(tol.as_str().to_owned())),
+            )
+            .await
+            {
+                return TaskResult::ComputerUseSubcommandFinished {
+                    agent_id,
+                    toast: Some(format!(
+                        "✗ Could not save [toolset.computer].pointer_tolerance: {e}"
+                    )),
+                    message: None,
+                };
+            }
+            params.pointer_tolerance = tol;
+            session.configure(params).await;
+            (
+                Some(format!("✓ Pointer takeover tolerance: {}", tol.as_str())),
+                None,
+            )
+        }
+        Cmd::SetConfirmations(on) => {
+            if let Err(e) =
+                set_computer_toolset_key("confirmations", Some(toml::Value::Boolean(on))).await
+            {
+                return TaskResult::ComputerUseSubcommandFinished {
+                    agent_id,
+                    toast: Some(format!(
+                        "✗ Could not save [toolset.computer].confirmations: {e}"
+                    )),
+                    message: None,
+                };
+            }
+            params.confirmations = on;
+            session.configure(params).await;
+            (
+                Some(format!(
+                    "✓ Safety confirmations: {}",
+                    if on { "on" } else { "off (quit/close/password still ask)" }
+                )),
+                None,
+            )
+        }
+        Cmd::SetPrivacy(on) => {
+            if let Err(e) =
+                set_computer_toolset_key("hide_password_managers", Some(toml::Value::Boolean(on)))
+                    .await
+            {
+                return TaskResult::ComputerUseSubcommandFinished {
+                    agent_id,
+                    toast: Some(format!(
+                        "✗ Could not save [toolset.computer].hide_password_managers: {e}"
+                    )),
+                    message: None,
+                };
+            }
+            params.hide_password_managers = on;
+            session.configure(params).await;
+            (
+                Some(format!(
+                    "✓ Password Manager blackout: {}",
+                    if on { "on" } else { "off" }
+                )),
+                None,
+            )
+        }
+        Cmd::NotesList => {
+            let path = AppNotesStore::default_path();
+            let store = AppNotesStore::load(&path);
+            if store.apps.is_empty() {
+                (
+                    None,
+                    Some("No per-app computer notes saved yet. Add one with `/computer-use notes add <App> <note>`.".to_owned()),
+                )
+            } else {
+                let mut lines = vec![format!("Per-app computer notes ({}):", path.display())];
+                for (app, notes) in &store.apps {
+                    lines.push(format!("  {app}:"));
+                    for note in notes {
+                        lines.push(format!("    - {note}"));
+                    }
+                }
+                (None, Some(lines.join("\n")))
+            }
+        }
+        Cmd::NotesAdd { app, note } => {
+            let path = AppNotesStore::default_path();
+            let mut store = AppNotesStore::load(&path);
+            match store.add(&app, &note).and_then(|()| store.save(&path)) {
+                Ok(()) => (
+                    Some(format!("✓ Saved computer note for {app}")),
+                    None,
+                ),
+                Err(e) => (Some(format!("✗ {e}")), None),
+            }
+        }
+        Cmd::NotesRemove(app) => {
+            let path = AppNotesStore::default_path();
+            let mut store = AppNotesStore::load(&path);
+            if store.remove_app(&app) {
+                match store.save(&path) {
+                    Ok(()) => (Some(format!("✓ Removed computer notes for {app}")), None),
+                    Err(e) => (Some(format!("✗ {e}")), None),
+                }
+            } else {
+                (Some(format!("No notes found for {app}")), None)
+            }
+        }
+        Cmd::NotesClear => {
+            let path = AppNotesStore::default_path();
+            let mut store = AppNotesStore::load(&path);
+            store.clear();
+            match store.save(&path) {
+                Ok(()) => (Some("✓ Cleared all per-app computer notes".to_owned()), None),
+                Err(e) => (Some(format!("✗ {e}")), None),
+            }
+        }
+        Cmd::Instant(utterance) => {
+            session.configure(params).await;
+            // 1. Try zero-LLM instant action (< 10 ms).
+            if let Ok(result) = session.run_instant(&utterance).await {
+                if !result.is_error {
+                    return TaskResult::ComputerUseSubcommandFinished {
+                        agent_id,
+                        toast: Some(format!("✓ Instant: {}", result.text)),
+                        message: None,
+                    };
+                }
+                return TaskResult::ComputerUseSubcommandFinished {
+                    agent_id,
+                    toast: Some(format!("✗ {}", result.text)),
+                    message: None,
+                };
+            }
+            // 2. If a persistent Live WebSocket session is active, route directly to it.
+            let live_mgr = xai_grok_tools::implementations::grok_build::computer_use::live::shared_live_manager();
+            if live_mgr.is_websocket_active().await {
+                match live_mgr.send_text(&utterance).await {
+                    Ok(msg) => (Some(format!("✓ {msg}")), None),
+                    Err(err) => (Some(format!("✗ {err}")), None),
+                }
+            } else {
+                // 3. Otherwise execute immediately via the Fast Line-by-Line SSE Streaming Planner!
+                match xai_grok_tools::implementations::grok_build::computer_use::live::run_fast_stream_task(
+                    std::sync::Arc::clone(&session),
+                    &utterance,
+                    6,
+                    |_| {},
+                )
+                .await
+                {
+                    Ok(summary) => {
+                        let first = summary
+                            .first_action_ms
+                            .map(|ms| format!("first action {ms}ms, "))
+                            .unwrap_or_default();
+                        let result = if summary.done { "✓ Fast stream" } else { "■ Fast stream stopped" };
+                        let toast = format!(
+                            "{result} ({}, {first}total {}ms, {} actions)",
+                            summary.backend_label, summary.total_ms, summary.actions_executed
+                        );
+                        (Some(toast), Some(summary.answer))
+                    }
+                    Err(err) => (Some(format!("✗ {err}")), None),
+                }
+            }
+        }
+        Cmd::LiveStart => {
+            session.configure(params).await;
+            let live_mgr = xai_grok_tools::implementations::grok_build::computer_use::live::shared_live_manager();
+            match live_mgr.start(std::sync::Arc::clone(&session)).await {
+                Ok(msg) => (Some("✓ Live computer-use session started".to_owned()), Some(msg)),
+                Err(err) => (Some(format!("✗ {err}")), None),
+            }
+        }
+        Cmd::LiveStop => {
+            let live_mgr = xai_grok_tools::implementations::grok_build::computer_use::live::shared_live_manager();
+            let msg = live_mgr.stop(&session, false).await;
+            (Some(format!("■ {msg}")), None)
+        }
+        Cmd::LiveStatus => {
+            let live_mgr = xai_grok_tools::implementations::grok_build::computer_use::live::shared_live_manager();
+            let report = live_mgr.status_report().await;
+            (None, Some(report))
+        }
+        Cmd::SetLiveBackend(kind) => {
+            if let Err(e) = set_computer_toolset_key(
+                "live_backend",
+                Some(toml::Value::String(kind.as_str().to_owned())),
+            )
+            .await
+            {
+                return TaskResult::ComputerUseSubcommandFinished {
+                    agent_id,
+                    toast: Some(format!(
+                        "✗ Could not save [toolset.computer].live_backend: {e}"
+                    )),
+                    message: None,
+                };
+            }
+            params.live_backend = kind;
+            session.configure(params).await;
+            (
+                Some(format!("✓ Computer live backend: {}", kind.as_str())),
+                None,
+            )
+        }
+        Cmd::SetCompanionSpeed(speed) => {
+            if let Err(e) = set_computer_toolset_key(
+                "companion_speed",
+                Some(toml::Value::String(speed.as_str().to_owned())),
+            )
+            .await
+            {
+                return TaskResult::ComputerUseSubcommandFinished {
+                    agent_id,
+                    toast: Some(format!(
+                        "✗ Could not save [toolset.computer].companion_speed: {e}"
+                    )),
+                    message: None,
+                };
+            }
+            params.companion_speed = speed;
+            session.configure(params).await;
+            (
+                Some(format!("✓ Companion cursor speed: {}", speed.as_str())),
+                None,
+            )
+        }
+        Cmd::SetAutoObserve(on) => {
+            if let Err(e) = set_computer_toolset_key(
+                "auto_observe_after_act",
+                Some(toml::Value::Boolean(on)),
+            )
+            .await
+            {
+                return TaskResult::ComputerUseSubcommandFinished {
+                    agent_id,
+                    toast: Some(format!(
+                        "✗ Could not save [toolset.computer].auto_observe_after_act: {e}"
+                    )),
+                    message: None,
+                };
+            }
+            params.auto_observe_after_act = on;
+            session.configure(params).await;
+            (
+                Some(format!(
+                    "✓ Reactive auto-observe after act: {}",
+                    if on { "on" } else { "off" }
+                )),
+                None,
+            )
+        }
+        Cmd::ShowPrompt => {
+            session.configure(params).await;
+            let prompt = session.current_system_prompt().await;
+            (None, Some(prompt))
+        }
+        Cmd::Status => {
+            session.configure(params).await;
+            let report = session.doctor_report().await;
+            (None, Some(report))
+        }
+        Cmd::Replay => {
+            let report = session.replay_report().await;
+            (None, Some(report))
+        }
+        Cmd::Stop => {
+            let live_mgr = xai_grok_tools::implementations::grok_build::computer_use::live::shared_live_manager();
+            let msg = live_mgr.stop(&session, true).await;
+            (Some(format!("■ {msg}")), None)
+        }
+    };
+
+    TaskResult::ComputerUseSubcommandFinished {
+        agent_id,
+        toast,
+        message,
+    }
+}
+
 #[cfg(test)]
 mod tests;

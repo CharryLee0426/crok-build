@@ -71,23 +71,84 @@ Las páginas no pueden detener el trabajo con un diálogo: las alertas se acepta
 
 ## El ordenador (macOS)
 
-La herramienta `computer` hace capturas de la pantalla principal y mueve el puntero, hace clic, se desplaza y escribe con el ratón y el teclado reales. macOS pide dos permisos, para la app en la que se ejecuta Crok (tu app de terminal, o Crok Desktop):
+En macOS, `computer` ofrece automatización y un compañero de escritorio al estilo Skydive / Freefall en **Crok Desktop** y en la **TUI del terminal**. Lee la pantalla en directo y los elementos `#N` de Accesibilidad, ejecuta comandos locales sin llamar al modelo y muestra un cursor flotante a 60 Hz con indicaciones. Puedes detenerlo desde cualquier app con **Esc × 2**.
 
-- **Grabación de pantalla**, para hacer capturas.
-- **Accesibilidad**, para mover el puntero, hacer clic y escribir.
+### Cuatro modos de ejecución
 
-Concédelos en **Ajustes del Sistema → Privacidad y seguridad**. Crok Desktop muestra ambos en **Ajustes → Uso del navegador y del ordenador**, con un botón que le pide a macOS el que falte.
+| Modo | Función |
+|---|---|
+| `background` | **Predeterminado en Crok Desktop.** Envía eventos a la app de destino en segundo plano mediante Accesibilidad (`press_element`, `type_element`, `focus_element`). Tu puntero no se mueve y puedes trabajar en otras apps. |
+| `dry-run` | **Predeterminado en el terminal.** Planifica y muestra dónde actuaría el compañero sin enviar entradas al sistema. |
+| `drive` | Usa tu ratón y teclado reales (`CGEventPost`) con tu autorización expresa (`drive_consent = true`). El agente se pausa en cuanto los usas. |
+| `guide` | Guía de solo lectura con puntos, círculos, flechas, resaltado y tarjetas de respuesta en Markdown. Tanto el filtro de seguridad como el ejecutor rechazan clics, escritura y pulsaciones. |
+
+### Compañero, Live y Fast Stream
+
+En la TUI, la conexión Live pertenece a la sesión que la inició. Abre `/inbox` para revisar otras sesiones mientras sigue activa. Vuelve a la sesión original para enviar una petición o consultar las respuestas. Usa `/computer-use stop` desde cualquier sesión de esa TUI para cancelar Live, incluso durante la conexión inicial. **Al cambiar de sesión se sigue compartiendo la pantalla.**
+
+Al activar el uso del ordenador en Crok Desktop o el terminal, dispones de estas funciones.
+
+- **Barra de menús y cuadro flotante.** Haz clic en el cursor de la barra de menús de macOS, pulsa **`⇧⌘Space`** o elige **Tarea → Compañero de uso del ordenador**. Al abrir el cuadro de comandos o mantener pulsado **`⌃Space`**, se preparan ScreenCaptureKit y la tabla `#N` de Accesibilidad para que el primer turno no tenga que esperar la inicialización de la captura.
+- Pulsa **Live** en el cuadro o ejecuta `/computer-use live start` en la TUI para mantener una conexión WebSocket con Gemini Live u OpenAI Realtime. Ambos reciben imágenes de pantalla y pueden llamar a herramientas (`act`, `find`, `draw`, `say`, `stop`). En el terminal, las peticiones y respuestas son de texto. Crok Desktop admite voz.
+- **SSE línea a línea con todos los proveedores.** Incluso sin clave de Gemini Live u OpenAI Realtime y **sin proyecto abierto** en Crok Desktop, Fast Stream (`live_backend = "fast"` o como alternativa automática) recibe comandos Freefall de texto por SSE desde OpenRouter, Anthropic, OpenAI o Gemini. Ejecuta la primera línea al recibir `\n` mientras se genera la segunda.
+- **Comandos locales en menos de 10 ms.** Se ejecutan sin llamar al modelo `scroll down`, `scroll up`, `page down`, `page up`, `again`, `undo`, `redo`, `copy`, `paste`, `next tab`, `zoom in`, `open Safari`, `open github.com`, `stop`. Con un navegador en primer plano también están disponibles `reload`, `back`, `forward`, `new tab`, `find`.
+- **Identificación semántica `@"target"` y elementos `#N`.** Los modelos y las herramientas Live pueden señalar controles con `click @"Send button"`, `scroll @"second tab" 0 -5` o `action: "find"` (devuelve `@t1`). La búsqueda local en el árbol de Accesibilidad tarda `< 2 ms`, da prioridad a menús y diálogos abiertos y admite funciones, ordinales y coincidencias en chino, japonés y coreano.
+- **Prompt de sistema `<computer_use>`.** Con `[features].computer_use = true` en macOS, el agente principal recibe un bloque dinámico `<computer_use>` para el modo actual (`background` / `guide` / `drive` / `dry-run`), el ámbito privado de una app, referencias `#N` / `@"target"`, lotes `command_lines` de hasta seis pasos, observación automática, protección ante texto de pantalla no fiable y notas delimitadas por app.
+- **Menos latencia.** El puente local mantiene una conexión `TCP_NODELAY` y `wait_change` reanuda la ejecución al estabilizarse la pantalla. La observación tras actuar (`auto_observe_after_act = true`) reduce a la mitad los intercambios con el modelo. Cada `CGEvent` envía hasta 20 unidades UTF-16. Los intervalos entre clics, arrastres y combinaciones son más cortos y el compañero se mueve deprisa (`companion_speed = "fast"`).
+- **Compañero a 60 Hz y guía.** El cursor en forma de gota sigue curvas de Bézier y muestra ondas de clic, la señal del micrófono, la latencia y el estado. Las confirmaciones se pausan al pasar el puntero y descartan entradas inyectadas durante 0,5 s para evitar clics accidentales. La guía dibuja 15 formas, entre ellas `circle`, `box`, `arrow`, `highlight`, `step`, `card`, `answer`.
+- **Puente entre terminal y escritorio.** Con Crok Desktop abierto, `crok` se conecta automáticamente por un puente local autenticado persistente (`127.0.0.1`, puerto efímero y token aleatorio de 32 bytes en `$CROK_HOME/computer-bridge.json`, permisos `0600`). Las sesiones comparten la captura de ScreenCaptureKit, `wait_change`, los elementos de Accesibilidad y el compañero flotante.
+
+### Privacidad y seguridad
+
+- **Captura de una sola app.** Selecciona **Privado (una app)** (`capture_mode = "app"`, `target_app = "Safari"`) para limitar la captura, los elementos de Accesibilidad y los clics a una sola instancia (`pid + launch time`). Si se cierra o no tiene ventanas, no se comparte ninguna imagen.
+- **Protección de contraseñas.** Con `hide_password_managers = true` (valor predeterminado), las ventanas de gestores conocidos como 1Password, Bitwarden, Acceso a Llaveros, KeePassXC y Dashlane se ocultan antes de enviar imágenes desde el Mac. La transmisión se pausa al enfocar un campo de contraseña.
+- **Acciones protegidas.** Se bloquean comandos de shell peligrosos u ofuscados y combinaciones para bloquear, cerrar sesión o forzar la salida. En segundo plano y en modo privado también se bloquean los atajos globales. Salir de una app (`⌘Q`), cerrar ventanas o pestañas (`⌘W`) e introducir credenciales o contraseñas requieren confirmación incluso con `confirmations = false` o autorización de sesión.
+- **Detener y tomar el control.** En cualquier modo, pulsa **Esc dos veces** en un segundo para detener el turno y soltar teclas y botones. En `drive` y `dry-run`, mover el ratón o escribir pausa el agente inmediatamente. Elige `sensitive`, `standard` o `assistive` para punteros de cabeza o mandos.
+- **Notas por app y seis tiempos de ejecución.** Guarda consejos breves en `$CROK_HOME/computer-app-notes.json`. Se envían solo cuando la app está activa, sin marcadores de estructura del prompt y delimitados como datos no fiables. Consulta los tiempos con `/computer-use replay`.
+
+### Permisos de macOS
+
+macOS pide estos permisos para Crok Desktop o la app de terminal en la que se ejecuta Crok.
+
+- **Grabación de pantalla** para capturar imágenes en directo.
+- **Accesibilidad** para leer elementos `#N`, hacer clic en segundo plano y enviar entradas.
+- **Monitorización de entrada** para detectar Esc × 2 y devolverte el control en cuanto uses el ratón o el teclado.
+- **Micrófono** (opcional) para pulsar y hablar o mantener una conversación de voz en Live en Crok Desktop.
+
+Concédelos en **Ajustes del Sistema → Privacidad y seguridad**. Crok Desktop muestra los cuatro en **Ajustes → Uso del navegador y del ordenador** con un botón **Permitir…** por cada permiso pendiente.
 
 Todas las versiones de Crok Desktop se firman con el mismo certificado, así que estos permisos se conservan cuando se actualiza. En una terminal, pertenecen a la app de terminal, que una actualización de Crok no toca.
 
+### Comandos de barra de `/computer-use`
+
+| Comando | Función |
+|---|---|
+| `/computer-use [on\|off]` | Alterna o establece `[features].computer_use` |
+| `/computer-use mode <dry-run\|background\|drive\|guide>` | Cambia el modo de ejecución |
+| `/computer-use live [start\|stop\|status\|backend <auto\|gemini\|openai\|fast>]` | Controla la conexión WebSocket de Live o la transmisión rápida por SSE línea a línea |
+| `/computer-use speed <slow\|normal\|fast>` | Ajusta la velocidad del cursor (por defecto `fast`) |
+| `/computer-use auto-observe <on\|off>` | Activa o desactiva la observación tras actuar (por defecto `on`) |
+| `/computer-use capture <screen\|app> [AppName]` | Alterna entre pantalla completa y captura privada de una app |
+| `/computer-use target <AppName\|clear>` | Fija o borra la app de destino |
+| `/computer-use drive-consent <on\|off>` | Autoriza o revoca el control del ratón y el teclado en `drive` |
+| `/computer-use tolerance <sensitive\|standard\|assistive>` | Ajusta la sensibilidad para recuperar el control del puntero |
+| `/computer-use confirm <on\|off>` | Cambia las confirmaciones generales (salir, cerrar e introducir credenciales siempre requieren confirmación) |
+| `/computer-use privacy <on\|off>` | Activa o desactiva la ocultación de gestores de contraseñas y campos seguros |
+| `/computer-use notes [list\|add <App> <note>\|rm <App> [idx]]` | Gestiona las notas por app de `$CROK_HOME/computer-app-notes.json` |
+| `/computer-use do <request>` | Ejecuta una acción local sin modelo, la envía a Live o la ejecuta por SSE línea a línea |
+| `/computer-use prompt` | Imprime el bloque `<computer_use>` del prompt de sistema actual |
+| `/computer-use status` / `doctor` | Comprueba el modo, los permisos, la conexión del puente y la telemetría reciente |
+| `/computer-use replay` | Muestra la tabla de seis tiempos de la última ejecución (`$CROK_HOME/computer-runs/`) |
+| `/computer-use stop` | Activa la parada de emergencia, termina Live y suelta teclas y botones |
+
 Algunas cosas lo mantienen predecible:
 
-- Las capturas se escalan para ajustarse a 1568 píxeles en el lado largo (unos 1,15 megapíxeles). El modelo señala en píxeles de la captura, y Crok los traslada de vuelta a la pantalla.
+- Las capturas se reducen a 1568 píxeles de lado largo (unos 1,15 megapíxeles). Una comparación de luminancia a 256 × 160 descarta las imágenes sin cambios. Antes del clic se rechazan acciones sobre imágenes de más de 1,5 s con cambios locales de píxeles o elementos desplazados más de 1 punto.
 - Solo una sesión a la vez controla el ratón y el teclado. A otra sesión que lo intente se le dice que el ordenador está en uso, hasta que la primera lleve dos minutos inactiva o haya salido.
 - Solo el agente principal recibe la herramienta `computer`; los subagentes no.
-- Las teclas y los botones del ratón que el modelo mantiene pulsados se sueltan cuando la acción termina o falla. `hold_key` y `wait` duran 60 segundos como máximo, y un `scroll` mueve 30 pasos como máximo.
+- Las teclas y los botones se sueltan al completar, fallar o detener la acción. `hold_key` y `wait` duran como máximo 60 segundos. Cada `scroll` avanza hasta 30 pasos.
 
-Para detener a Crok a mitad de una acción, detén el turno: `Ctrl+C` en la terminal, o el botón de detener en Crok Desktop.
+Para detener una acción, pulsa **Esc dos veces**, usa el ratón o teclado en `drive`, pulsa `Ctrl+C` en el terminal o haz clic en el botón de parada del compañero.
 
 ---
 
@@ -95,10 +156,10 @@ Para detener a Crok a mitad de una acción, detén el turno: `Ctrl+C` en la term
 
 Ambas herramientas pasan por las mismas aprobaciones que cualquier otra herramienta (consulta [Permisos y seguridad](22-permissions-and-safety.md)):
 
-- **Mirar se ejecuta sin preguntar**: las capturas de pantalla, leer una página, buscar texto, abrir y cambiar de pestaña, desplazarse en el navegador, mover el puntero y leer la consola o las solicitudes de red se tratan como leer un archivo.
+- **Mirar no requiere confirmación.** Las capturas, `observe`, `find`, leer páginas, buscar texto, abrir y cambiar pestañas, desplazarse en el navegador, mover el puntero, usar `point`/`draw`/`clear_drawings`/`say` en la guía y consultar la consola o las peticiones de red equivalen a leer un archivo.
 - **Abrir una dirección es un web fetch**: `navigate` se pregunta por sitio, y se le aplican las reglas `WebFetch(domain:…)` y los dominios recordados. Ir atrás, adelante o recargar no pregunta.
-- **Actuar pregunta primero**: hacer clic, escribir y las demás acciones que cambian una página o la pantalla. Responde **Sí, permitir acciones del navegador durante esta sesión** (o **Sí, permitir el uso del ordenador durante esta sesión**) para dejar de recibir la pregunta hasta que termine la sesión.
-- **Los scripts y las subidas preguntan siempre**: `javascript_exec` ejecuta código en la página, y `file_upload` envía archivos del directorio de trabajo de la sesión (nunca de fuera de él). Desactiva cualquiera de los dos con `[toolset.browser] javascript = false` o `file_upload = false`.
+- **Actuar pregunta primero**: hacer clic, pulsar elementos `#N`, escribir y las demás acciones que cambian una página o la pantalla. Responde **Sí, permitir acciones del navegador durante esta sesión** (o **Sí, permitir el uso del ordenador durante esta sesión**) para dejar de recibir la pregunta hasta que termine la sesión.
+- **Las acciones sensibles siempre piden permiso.** `javascript_exec`, `file_upload`, salir de una app (`⌘Q`), cerrar ventanas o pestañas (`⌘W`), los atajos destructivos y los campos de contraseña o credenciales quedan fuera de la autorización de sesión. Desactiva los scripts o las subidas con `[toolset.browser] javascript = false` o `file_upload = false`.
 
 Always-approve y Auto-review se aplican igual que a las demás herramientas. Para mantener el navegador en ciertos sitios, define `allowed_domains` o `blocked_domains` bajo `[toolset.browser]`; `navigate` rechaza los demás.
 
@@ -106,7 +167,7 @@ Always-approve y Auto-review se aplican igual que a las demás herramientas. Par
 
 ## Elegir un modelo
 
-Cualquier modelo que llame a herramientas puede usar ambas. Las capturas de pantalla necesitan un modelo que lea imágenes: el uso del ordenador depende de ellas. Con un modelo de solo texto, el navegador sigue funcionando mediante `read_page`, `find` y `get_page_text`.
+Cualquier modelo que llame a herramientas puede usar ambas. Las capturas requieren un modelo con visión. Los modelos de texto pueden usar `read_page`, `find` y `get_page_text` en el navegador y consultar la tabla `#N` de Accesibilidad del ordenador con `observe`.
 
 ---
 
@@ -123,6 +184,28 @@ headless = false                       # true = no window (profile = "crok" only
 blocked_domains = []                   # hosts navigate refuses, subdomains included
 javascript = true                      # offer javascript_exec
 file_upload = true                     # offer file_upload
+
+[toolset.computer]
+mode = "dry-run"                       # "dry-run" | "background" (Desktop default) | "drive" | "guide"
+drive_consent = false                  # required before "drive" mode can move the real mouse/keyboard
+capture_mode = "screen"                # "screen" (whole display) | "app" (Private: single app only)
+# target_app = "Safari"                # app name or bundle ID (required when capture_mode = "app")
+confirmations = true                   # ask before send/delete/pay/credentials (quit & close always ask)
+hide_password_managers = true          # black out password managers and pause on focused secure fields
+pointer_tolerance = "standard"         # "sensitive" | "standard" | "assistive"
+auto_observe_after_act = true          # reactively wait for screen settle and attach fresh frame after acting
+companion_speed = "fast"               # "slow" | "normal" | "fast" (companion cursor flight speed)
+live_backend = "auto"                  # "auto" | "gemini" | "openai" | "fast" (Live WebSocket or SSE Fast Stream)
+# live_model = "gemini-2.5-flash-native-audio-preview-12-2025"  # optional override for Live WebSocket model
+# fast_stream_model = "google/gemini-2.5-flash"                 # optional override for Fast SSE Stream model
+live_audio_out = true                  # play native voice replies during Live WebSocket sessions with barge-in
+speak_replies = false                  # opt-in macOS on-device speech for companion replies
+drawings_visible = true                # let the model see its own guide drawings in full-screen frames
+stale_ms = 1500                        # drop actions on frames older than this when local pixels changed
+app_notes = true                       # include per-app hints from $CROK_HOME/computer-app-notes.json
+show_companion = true                  # floating Skydive teardrop companion overlay (Crok Desktop)
+follow_cursor = true                   # companion rests near pointer when idle (Crok Desktop)
+menu_bar_companion = true              # menu bar icon and quick command popover (Crok Desktop)
 ```
 
 Todas las claves están listadas en la [Referencia de configuración](26-config-reference.md).
@@ -140,7 +223,10 @@ Todas las claves están listadas en la [Referencia de configuración](26-config-
 | «No one answered … within 120 s» | Puede que el diálogo esté detrás de otras ventanas o en otro escritorio. Inténtalo de nuevo y búscalo en Chrome. |
 | El navegador te pide iniciar sesión de nuevo | Con `profile = "crok"`, el navegador de Crok tiene su propio perfil: inicia sesión una vez en su ventana, o usa `profile = "user"` para trabajar en tu propio navegador. |
 | Las capturas del ordenador fallan o solo muestran el escritorio | Concede Grabación de pantalla a la app en la que se ejecuta Crok, y luego cierra y vuelve a abrir esa app. |
-| Los clics y la escritura no hacen nada | Concede Accesibilidad a la app en la que se ejecuta Crok. |
+| Los clics y la escritura no funcionan | Concede Accesibilidad a la app que ejecuta Crok y comprueba si `[toolset.computer] mode` está en `dry-run` o `guide`. |
+| «drive_consent_required» en modo Drive | Activa **Permitir modo Drive** en los ajustes de Crok Desktop o ejecuta `/computer-use drive-consent on`. |
+| Esc × 2 o mover el ratón no interrumpe la acción | Concede **Monitorización de entrada** a Crok Desktop o al terminal en **Ajustes del Sistema → Privacidad y seguridad**. |
+| «Screen paused: a password field is focused» | La protección de privacidad está activa. Sal del campo de contraseña o completa el inicio de sesión para reanudar la transmisión. |
 | Ajustes del Sistema muestra Crok Desktop activado, pero Crok dice que no está permitido | El permiso se concedió a una copia firmada de otra manera (una versión con firma ad hoc anterior a la actualización). Quita Crok Desktop de esa lista con **−** y vuelve a permitirlo. |
 | «Computer use is in use by another Crok session» | Otra sesión está usando el ordenador; se libera dos minutos después de la última acción de esa sesión, o cuando sale. |
 | Las herramientas faltan tras activarlas | Se leen cuando empieza una sesión: reinicia Crok, o inicia una tarea nueva en Crok Desktop. |

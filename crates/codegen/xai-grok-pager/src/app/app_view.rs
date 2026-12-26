@@ -4306,6 +4306,15 @@ impl AppView {
             && let Some(agent) = self.agents.get_mut(&id)
         {
             agent.reconcile_dock_before_paint();
+            // An unfocused terminal, a child takeover or a dashboard peek isn't a visit.
+            if self.notification_service.focus_tracker.is_focused()
+                && agent.active_subagent.is_none()
+                && agent.active_modal.is_none()
+                && agent.line_viewer.is_none()
+                && agent.block_viewer.is_none()
+            {
+                agent.unread_turn = None;
+            }
         }
         self.maybe_trigger_small_screen_tip();
         self.maybe_trigger_ssh_wrap_tip();
@@ -4827,6 +4836,7 @@ impl AppView {
                                         ));
                                     }
                                 }
+                                dashboard.remote_inbox = self.remote_here.inbox.clone();
                                 let dashboard_roster: &[crate::app::roster::RosterEntry] =
                                     if self.leader_mode {
                                         &self.leader_roster

@@ -1,12 +1,12 @@
 #!/bin/bash
-# The checks that need no build: the fork's shell scripts (shellcheck), its Python (compiles, and
+# The checks that need no build: Crok's shell scripts (shellcheck), its Python (compiles, and
 # the scripts' own unit tests), generated files that must match their sources, and the formatting
 # of the Rust sources. `make check` and the CI job "Checks" both run this.
 # Usage: .github/scripts/checks.sh (from anywhere in the checkout)
 #
 # It needs shellcheck, python3 (3.9 or later), git and the pinned Rust toolchain's cargo and
-# rustfmt. Upstream's shell and Python (crates/, third_party/) are left out: they are not this
-# fork's to restyle. Upstream's Rust is formatted already, so the format check covers every crate.
+# rustfmt. Shell and Python under crates/ and third_party/ are left out: they are not this
+# repository's to restyle. The format check covers every crate's Rust sources.
 set -uo pipefail
 
 cd "$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)" || exit 1

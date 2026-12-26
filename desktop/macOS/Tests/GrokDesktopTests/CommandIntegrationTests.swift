@@ -23,6 +23,10 @@ final class CommandIntegrationTests: XCTestCase {
                 .replacingOccurrences(of: "#!/usr/bin/env python3", with: "#!/usr/bin/python3")
             let recording = #"""
 class RecordingHarness(MockHarness):
+    def commands(self):
+        return super().commands() + [{"name": "coordinate", "description": "Delegate parallel work",
+                                     "input": {"hint": "<objective> | status"}}]
+
     def handle(self, message):
         with open(os.path.join(os.path.dirname(__file__), "requests.jsonl"), "a") as log:
             log.write(json.dumps(message) + "\n")
@@ -98,6 +102,23 @@ fixture.run()
         store.executeCommand(name: "help")
         XCTAssertTrue(store.showCommandPalette)
         XCTAssertTrue(fixture.prompts.isEmpty)
+    }
+
+    func testInboxOpensLocallyAndCoordinateReachesTheHarness() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanup() }
+        let store = fixture.store
+        store.draft = "/inbox"
+        store.send()
+        XCTAssertTrue(store.showInbox)
+        XCTAssertTrue(fixture.prompts.isEmpty)
+        XCTAssertEqual(DesktopCommands.turnPolicy("inbox", arguments: ""), .runNow)
+        store.showInbox = false
+        try await startTask(fixture)
+        XCTAssertTrue(store.availableCommands.contains { $0.name == "coordinate" })
+        store.executeCommand(name: "coordinate", arguments: "Check the app and the docs")
+        try await eventually { fixture.prompts.count == 2 && !store.run.isRunning }
+        XCTAssertEqual(fixture.prompts.last, "/coordinate Check the app and the docs")
     }
 
     func testHarnessCommandAndSkillPreserveExactSlashArguments() async throws {

@@ -2,7 +2,7 @@
 """Tests of check-doc-refs.py: `python3 .github/scripts/test_check_doc_refs.py`.
 
 Unit tests cover the pieces it reads documents with (code spans, headings, which Markdown is the
-fork's own, which document a bare name means). Component tests run both checks on a small made-up
+Crok's own, which document a bare name means). Component tests run both checks on a small made-up
 repository that passes, then break it one way at a time: a link, a path in backticks or a code
 block, a make target, a relay function, a document path, a section number, a title in either
 order. End to end, the script runs as a program in such a repository.
@@ -64,7 +64,7 @@ python3 src/main.py
     "src/main.py": (f'# See mobile/DESIGN{MD} §2, README{MD}, "Building from source" and mobile/DESIGN{MD}, "Sync".\n'
                     f'# The photos are explained in "Photos and files" in\n# mobile/DESIGN{MD}.\n'
                     f'print(open("README{MD}").read())\n'),
-    # Records, upstream's documents and vendored code are not checked.
+    # Records, non-project documents and vendored code are not checked.
     f"crates/tool/README{MD}": f"[gone](gone.txt) `src/gone.rs`, mobile/GONE{MD}, DESIGN{MD} §9\n",
     f"release/notes/v1.0.0/en{MD}": f"See mobile/GONE{MD} and DESIGN{MD} §9.\n",
     f"CHANGELOG{MD}": f"Moved mobile/GONE{MD}.\n",
@@ -110,7 +110,7 @@ class Reading(unittest.TestCase):
     def test_plain(self):
         self.assertEqual(refs.plain(' “**`Photos` and _files_**” '), "photos and files")
 
-    def test_which_markdown_is_the_forks(self):
+    def test_which_markdown_is_croks(self):
         own = [f"README{MD}", f"relay/docs/x{MD}", f"mobile/iOS/README{MD}", f"desktop/a/b{MD}", f"release/x{MD}",
                f"observability/a/b{MD}", f"evals/x{MD}", f".github/x/y{MD}", f"crates/codegen/crok-remote/README{MD}"]
         not_own = [f"relay/scripts/markdown-showcase{MD}", f"mobile/Android/app/src/main/resources/demo/x{MD}",
@@ -157,7 +157,7 @@ class Repository(unittest.TestCase):
     def test_the_fixture_passes(self):
         self.assertEqual(self.findings(), [])
 
-    # The fork's documents.
+    # Crok's documents.
 
     def test_a_broken_relative_link(self):
         n = self.add(f"README{MD}", "Also [old notes](docs/old.txt#top) and [the guide](docs/guide.txt?raw=1).")
@@ -185,7 +185,7 @@ class Repository(unittest.TestCase):
         n = self.add(f"README{MD}", "Call `sessions:remove`.")
         self.assertEqual(self.findings(), [f"README{MD}:{n}: `sessions:remove`, but relay/convex/sessions.ts exports no `remove`"])
 
-    def test_documents_that_are_not_the_forks_are_not_read(self):
+    def test_documents_that_are_not_croks_are_not_read(self):
         self.add(f"crates/tool/README{MD}", "`make gone` `sessions:gone` [x](y.txt)")
         self.add(f"release/notes/v1.0.0/en{MD}", "`src/gone.rs` [x](y.txt)")
         self.assertEqual(self.findings(), [])
@@ -224,7 +224,7 @@ class Repository(unittest.TestCase):
         n = self.add("src/main.py", f"# mobile/DESIGN{MD} §1 and mobile/DESIGN{MD} §9")
         self.assertEqual(self.findings(), [f"src/main.py:{n}: cites mobile/DESIGN{MD} §9, but it has no section 9"])
 
-    def test_records_and_upstream_are_not_read_for_citations(self):
+    def test_records_and_other_documents_are_not_read_for_citations(self):
         for path in (f"release/notes/v1.0.0/en{MD}", f"CHANGELOG{MD}", f"crates/tool/README{MD}", "third_party/lib/notes.txt"):
             self.add(path, f"mobile/DESIGN{MD} §9, mobile/GONE{MD}")
         self.assertEqual(self.findings(), [])

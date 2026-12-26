@@ -159,6 +159,10 @@ jobs:
           cargo test --locked -p xai-grok-config --test powershell_component
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
+      - name: Agent Observability tests (finding Node, the bridge, end to end)
+        shell: pwsh
+        run: cargo test --locked -p xai-grok-agento11y
+
       - name: End-to-end tests (CLI, headless, ACP over stdio, PowerShell)
         shell: pwsh
         run: cargo test --locked -p xai-grok-pager-bin --test cli_e2e --test headless_e2e --test acp_stdio_e2e --test powershell_e2e
@@ -168,6 +172,15 @@ jobs:
         run: |
           $env:PAGER_BINARY = "$PWD\target\debug\xai-grok-pager.exe"
           cargo test --locked -p xai-grok-pager-pty-harness --test crok_tui_e2e --test crok_tui_powershell_e2e -- --ignored
+
+      - name: Crok Desktop reports model usage through this crok.exe
+        # The one desktop test that needs a real crok; the rest run in "Desktop (Windows)".
+        shell: bash
+        working-directory: desktop/windows
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+          CROK_E2E_CROK="$(cygpath -m "$GITHUB_WORKSPACE")/target/debug/xai-grok-pager.exe" npm run test:e2e -- usage-report
 
   desktop-windows:
     name: Desktop (Windows)
@@ -344,7 +357,7 @@ jobs:
           cargo fmt --version
 
       - name: Scripts, generated files, formatting and the scripts' own tests
-        # shellcheck over the fork's shell scripts, its Python, the eval runner's and the observability
+        # shellcheck over Crok's shell scripts, its Python, the eval runner's and the observability
         # tool's unit tests, the desktop tutorial against the terminal's pages, and `cargo fmt --check`
         # over the Rust sources. `make check` locally.
         run: .github/scripts/checks.sh

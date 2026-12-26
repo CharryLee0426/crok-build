@@ -1304,6 +1304,9 @@ impl SessionActor {
             memory_configured: !self.memory.process_disabled
                 && (self.memory.backend_params.is_some()
                     || self.memory.configured_storage.is_some()),
+            subagents: tool_names
+                .iter()
+                .any(|n| xai_grok_tools::implementations::grok_build::task::is_task_tool_id(n)),
             scheduler: tool_names.iter().any(|n| {
                 n == xai_grok_tools::implementations::grok_build::SCHEDULER_CREATE_TOOL_NAME
             }),

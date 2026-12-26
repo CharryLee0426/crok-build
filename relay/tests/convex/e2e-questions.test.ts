@@ -70,6 +70,9 @@ describe("e2e: questions", () => {
     await ask(computer, hostId, sessionId, "ask_1#1");
     await computer.as.mutation(api.bridge.upsertSession, { hostId, sessionId, fields: { status: "waiting" } });
     for (const viewer of [phone.as, person.as, pc.as]) {
+      const [group] = await viewer.query(api.sessions.groups, {});
+      expect(group.sessions[0]).toMatchObject({ _id: sessionDocId, pendingKind: "question" });
+      expect(group.sessions[0]).not.toHaveProperty("pending");
       const seen = await viewer.query(api.sessions.get, { sessionDocId });
       expect(seen.status).toBe("waiting");
       expect(seen.pending).toMatchObject({
@@ -107,6 +110,7 @@ describe("e2e: questions", () => {
     await computer.as.mutation(api.bridge.setPending, { hostId, sessionId });
     await computer.as.mutation(api.bridge.completeCommand, { hostId, commandId, status: "done" });
     expect((await phone.as.query(api.sessions.get, { sessionDocId })).pending).toBeNull();
+    expect((await phone.as.query(api.sessions.list, {}))[0]).not.toHaveProperty("pendingKind");
     expect(
       await failure(
         person.as.mutation(api.commands.answer, { sessionDocId, interactionId: "ask_1#1", optionId: "skip" }),

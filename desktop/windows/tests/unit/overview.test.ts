@@ -2,7 +2,7 @@
 import { describe, it, expect } from "vitest";
 import {
   changeSummary, compactDollars, costDollars, costFromUsage, costFromUsageFile, costHeadline, costPrecise, mayUndercount, mergeCost,
-  parseNumstat, TICKS_PER_DOLLAR, type SessionCost,
+  parseNumstat, sessionCostReading, TICKS_PER_DOLLAR, type SessionCost,
 } from "@shared/overview";
 
 const cost = (ticks: number | null, rest: Partial<SessionCost> = {}): SessionCost => ({
@@ -93,6 +93,55 @@ describe("session cost", () => {
     expect(costFromUsageFile(`{"session": "x"}`)).toBeNull();
     expect(costFromUsageFile(`{"session": [1]}`)).toBeNull();
     expect(costFromUsageFile("")).toBeNull();
+  });
+
+  it("reads a session's cost from its live ledger over its recorded usage.json, subagents included", () => {
+    const recorded = (ticks: number, calls = 1) =>
+      JSON.stringify({ session: { modelCalls: calls, costUsdTicks: ticks, inputTokens: 500, outputTokens: 50 } });
+
+    // The live ledger has counted the main agent ($0.10) and a subagent ($0.25 so far); usage.json lags behind.
+    const withSubagent = sessionCostReading(recorded(1_000_000_000), {
+      usage: { modelCalls: 3, costUsdTicks: 3_500_000_000, inputTokens: 2_500, outputTokens: 550 },
+    })!;
+    expect(withSubagent.ticks).toBe(3_500_000_000);
+    expect(withSubagent.modelCalls).toBe(3);
+    expect(costHeadline(withSubagent)).toBe("$0.35");
+    expect(costPrecise(withSubagent)).toBe("$0.3500");
+
+    // A finished subagent's final bill lands in the ledger and replaces what was counted while it worked.
+    expect(costHeadline(sessionCostReading(recorded(1_000_000_000), {
+      usage: { modelCalls: 4, costUsdTicks: 7_000_000_000 },
+    })!)).toBe("$0.70");
+  });
+
+  it("falls back to usage.json when the session is closed or the live read fails", () => {
+    const file = JSON.stringify({ session: { modelCalls: 2, costUsdTicks: 2_000_000_000 } });
+    expect(costHeadline(sessionCostReading(file, null)!)).toBe("$0.20");
+    expect(costHeadline(sessionCostReading(file, { error: "session not found" })!)).toBe("$0.20");
+    expect(costHeadline(sessionCostReading(null, { usage: { modelCalls: 1, costUsdTicks: 500_000_000 } })!)).toBe("$0.05");
+    expect(sessionCostReading(null, null)).toBeNull();
+    expect(sessionCostReading("not json", null)).toBeNull();
+    expect(sessionCostReading(null, { usage: { modelCalls: 0 } })).toBeNull();
+  });
+
+  it("keeps a recorded figure, marked partial, when the live bill leaves its cost out", () => {
+    const merged = sessionCostReading(
+      JSON.stringify({ session: { modelCalls: 4, costUsdTicks: 5_000_000_000 } }),
+      { usage: { modelCalls: 6, usageIsIncomplete: true }, costUsdTicksAtLeast: 0 },
+    )!;
+    expect(merged.ticks, "the known figure stays").toBe(5_000_000_000);
+    expect(merged.isPartial).toBe(true);
+    expect(merged.isIncomplete).toBe(true);
+    expect(mayUndercount(merged)).toBe(true);
+    expect(costHeadline(merged)).toBe("$0.50");
+
+    const floor = sessionCostReading(null, {
+      usage: { modelCalls: 2, usageIsIncomplete: true },
+      costUsdTicksAtLeast: 2_500_000_000,
+    })!;
+    expect(floor.ticks).toBe(2_500_000_000);
+    expect(floor.isPartial).toBe(true);
+    expect(costHeadline(floor)).toBe("$0.25");
   });
 });
 

@@ -49,8 +49,8 @@ enum AgentCatalog {
         "codex", "opencode", "general-purpose", "explore", "plan", "browser-use", "grok-build-orchestrator",
     ]
 
-    /// The name a person sees for an agent. The harness's Build agents keep their upstream ids
-    /// (`grok-build`, `grok-build-plan`, …) in config.toml and sessions; this fork shows them as
+    /// The name a person sees for an agent. The harness's Build agents keep their existing ids
+    /// (`grok-build`, `grok-build-plan`, …) in config.toml and sessions; Crok shows them as
     /// `crok-build…`, as the terminal does. Every other name, a person's own `grok-build-mine`
     /// included, is shown as it is.
     static func displayName(_ name: String) -> String {

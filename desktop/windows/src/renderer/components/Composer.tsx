@@ -7,6 +7,7 @@ import { CommandIndex, commandIcon, isSkill, mergedCatalog, requiresArguments, t
 import { executeCommand } from "../store/actions";
 import { PERMISSION_MODES, type PermissionMode } from "@shared/config";
 import { reasoningName, t } from "@shared/l10n";
+import { filterModels, type ModelOption } from "@shared/session";
 import { addAttachments, baseName, formatBytes, isImagePath, mimeTypeFor, ATTACHMENT_LIMIT, type PromptAttachment } from "@shared/prompt";
 import { contextFraction, contextHelp, contextLevel, formatCount, formatPercent, formatRate, readoutHelp } from "@shared/tokens";
 import { newId } from "@shared/transcript";
@@ -16,10 +17,12 @@ import { EMPTY,
 } from "../store/store";
 import { useComposer, modeDetail, modeTitle, setFollowUpBehavior, setPermissionMode } from "../store/composer";
 import {
-  ArrowUpIcon, BrainIcon, ChevronDownIcon, FileIcon, FolderIcon, PaperclipIcon, PhotoIcon, PlanIcon, ShieldIcon, SparkIcon, StopIcon, XIcon,
+  ArrowUpIcon, ChevronDownIcon, FileIcon, FolderIcon, PaperclipIcon, PhotoIcon, PlanIcon, SearchIcon, ShieldIcon, SparkIcon, StopIcon, XIcon,
   BoltIcon, TrashIcon, SendIcon,
 } from "./icons";
-import { MenuList, Popover, Spinner, type MenuEntry } from "./ui";
+import { GitFooter } from "./GitFooter";
+import { ModelLogo } from "./ModelLogo";
+import { MenuList, Popover, Spinner, useListNavigation, type MenuEntry } from "./ui";
 
 export function Composer() {
   const draft = useStore((s) => s.draft);
@@ -191,6 +194,7 @@ export function Composer() {
         </div>
       </div>
       <StatusLine />
+      <GitFooter />
     </div>
   );
 }
@@ -372,15 +376,15 @@ function QueueList({ conversationID }: { conversationID: string }) {
   );
 }
 
-function PickerButton({ label, title, icon, open, setOpen, children, testID }: {
-  label: string; title: string; icon?: React.ReactNode; open: boolean; setOpen: (v: boolean) => void; children: React.ReactNode; testID?: string;
+function PickerButton({ label, title, icon, open, setOpen, children, testID, menuClassName = "min-w-60" }: {
+  label: string; title: string; icon?: React.ReactNode; open: boolean; setOpen: (v: boolean) => void; children: React.ReactNode; testID?: string; menuClassName?: string;
 }) {
   return (
     <div className="relative">
       <button className="flex h-7 max-w-48 items-center gap-1 rounded-md px-2 text-[12px] text-muted hover:bg-hover hover:text-ink" title={title} onClick={() => setOpen(!open)} data-testid={testID}>
         {icon}<span className="truncate">{label}</span><ChevronDownIcon size={11} />
       </button>
-      <Popover open={open} onClose={() => setOpen(false)} anchor="top-left" className="min-w-60">{children}</Popover>
+      <Popover open={open} onClose={() => setOpen(false)} anchor="top-left" className={menuClassName}>{children}</Popover>
     </div>
   );
 }
@@ -411,16 +415,63 @@ function AttachMenu() {
 function ModelPicker() {
   const run = useStore((s) => currentRun(s));
   const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
   usePickerEvent("model", setOpen);
-  const current = run.models.find((m) => m.id === run.modelID);
+  const models = useMemo(() => filterModels(run.models, query), [run.models, query]);
+  const pick = (model: ModelOption) => { setModel(model.id); setOpen(false); };
+  const { index, setIndex, onKeyDown } = useListNavigation(models, pick);
+  // Open on the current model, and after each query start at it if it still matches, else at the first result.
+  useEffect(() => {
+    if (!open) { setQuery(""); return; }
+    const selected = models.findIndex((model) => model.id === run.modelID);
+    setIndex(selected >= 0 ? selected : 0);
+  }, [open, models, run.modelID, setIndex]);
   if (!run.models.length) return null;
-  const entries: MenuEntry[] = run.models.map((model) => ({
-    id: model.id, label: model.name, detail: model.id !== model.name ? model.id : undefined, checked: model.id === run.modelID, onSelect: () => setModel(model.id),
-  }));
+  const current = run.models.find((m) => m.id === run.modelID);
   return (
-    <PickerButton label={current?.name ?? t("choose_model", "Choose model")} title={t("model", "Model")} open={open} setOpen={setOpen} testID="model-picker">
+    <PickerButton label={current?.name ?? t("choose_model", "Choose model")} title={t("model", "Model")} icon={current ? <ModelLogo model={current} size={14} /> : undefined} open={open} setOpen={setOpen} testID="model-picker" menuClassName="w-80">
       <div className="px-2 py-1 text-[11px] font-semibold uppercase text-muted">{t("model", "Model")}</div>
-      <MenuList entries={entries} onDone={() => setOpen(false)} />
+      <div className="relative px-1 pb-1">
+        <SearchIcon size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
+        <input
+          autoFocus
+          className="field w-full !pl-7"
+          value={query}
+          placeholder={t("search_models_placeholder", "Search models or providers")}
+          aria-label={t("search_models_placeholder", "Search models or providers")}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={onKeyDown}
+          data-testid="model-search"
+          spellCheck={false}
+        />
+      </div>
+      <div className="max-h-[60vh] overflow-y-auto outline-none" role="listbox" aria-label={t("model", "Model")}>
+        {models.length === 0 ? (
+          <div className="px-3 py-6 text-center text-[12px] text-muted" data-testid="model-empty">{t("no_matching_models", "No matching models")}</div>
+        ) : null}
+        {models.map((model, i) => (
+          <button
+            key={model.id}
+            type="button"
+            role="option"
+            aria-selected={i === index}
+            className="menu-item"
+            data-active={i === index}
+            data-checked={model.id === run.modelID}
+            onMouseEnter={() => setIndex(i)}
+            onClick={() => pick(model)}
+            data-testid="model-option"
+            data-model={model.id}
+          >
+            <ModelLogo model={model} size={16} />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate">{model.name}</span>
+              {model.id !== model.name ? <span className="block truncate text-xs text-muted">{model.id}</span> : null}
+            </span>
+            {model.id === run.modelID ? <span className="text-accent">✓</span> : null}
+          </button>
+        ))}
+      </div>
     </PickerButton>
   );
 }
@@ -435,7 +486,7 @@ function ReasoningPicker() {
     id: option.id, label: reasoningName(option.id, option.name), checked: option.id === run.reasoningID, onSelect: () => setReasoning(option.id),
   }));
   return (
-    <PickerButton label={current ? reasoningName(current.id, current.name) : t("effort_default", "Default")} title={t("thinking_level", "Thinking level")} icon={<BrainIcon size={13} />} open={open} setOpen={setOpen} testID="reasoning-picker">
+    <PickerButton label={current ? reasoningName(current.id, current.name) : t("effort_default", "Default")} title={t("thinking_level", "Thinking level")} open={open} setOpen={setOpen} testID="reasoning-picker">
       <div className="px-2 py-1 text-[11px] font-semibold uppercase text-muted">{t("thinking_level", "Thinking level")}</div>
       <MenuList entries={entries} onDone={() => setOpen(false)} />
     </PickerButton>

@@ -13,6 +13,9 @@ entry with `params` is a recorded record, sent with its own method and metadata)
 `fixture:wait` waits for Stop and `fixture:error` returns a protocol error.
 `fixture:cost` bills the turn as one model response (`response_completed` with the session's totals),
 and `_x.ai/session/usage` then answers with the session's tokens and cost, as the harness's ledger does.
+`fixture:live-cost` bills a first model response ($0.10) while the turn is still running, holds the
+turn open until CROK_FIXTURE_GATE_FILE exists (CROK_FIXTURE_GATE_FILE unset: no hold), then bills a
+second response ($0.20) and finishes: the cost moves mid-turn as a real turn's does.
 With `fixture:subagent-bill` the child of `fixture:subagents` spends too: the session's usage counts what
 it has spent so far while it works, and its final bill once it completes (a stopped one leaves the bill
 incomplete, with only a floor for the cost). The child's final answer is Markdown; `_x.ai/subagent/get`
@@ -32,8 +35,13 @@ prompt "from a phone" the way the remote-control bridge does (see `remote_turn`)
 CROK_FIXTURE_REMOTE_STATUS reports the bridge's link, and `remote login|logout|status`
 stands in for `crok remote` (see `remote_cli`). Sessions of another computer (`relay:` ids) are
 served the way the remote-control viewer serves them: `_x.ai/remote/new_session` starts one, its
-load lists that computer's models, and its first prompt runs there (see `load_relay_session`). Side questions
+load lists that computer's models, and its first prompt runs there (see `load_relay_session`).
+`_x.ai/remote/sessions` returns the JSON in CROK_FIXTURE_REMOTE_COMPUTERS (else no computers), and
+CROK_FIXTURE_REMOTE_REFRESH_LOG records each `_x.ai/remote/refresh`. Side questions
 (`_x.ai/btw`), the command catalog, MCPs, skills, and goals are also simulated over ACP.
+`trace view <session> --format html -o <file>` writes a small self-contained trace page for `/trace`
+(CROK_FIXTURE_TRACE_FAIL fails it, CROK_FIXTURE_TRACE_BYTES pads a long page, CROK_FIXTURE_TRACE_DELAY
+slows it and CROK_FIXTURE_TRACE_LOG appends each call's arguments).
 """
 
 import base64
@@ -339,6 +347,20 @@ class MockHarness:
         with open(os.path.join(folder, "output.json"), "w", encoding="utf-8") as output:
             json.dump({"schema_version": 1, "output": self.SUBAGENT_ANSWER}, output)
 
+    def record_session(self, session_id):
+        """Writes the session's folder where the harness keeps it. Only under a CROK_HOME a test has
+        set, never the user's own; `/trace` resolves the folder like the harness's readers do."""
+        home = os.environ.get("CROK_HOME")
+        cwd = self.sessions.get(session_id, {}).get("cwd")
+        if not home or not cwd:
+            return
+        folder = os.path.join(home, "sessions", urllib.parse.quote(cwd, safe=""), session_id)
+        os.makedirs(folder, exist_ok=True)
+        summary = os.path.join(folder, "summary.json")
+        if not os.path.exists(summary):
+            with open(summary, "w", encoding="utf-8") as handle:
+                json.dump({"sessionId": session_id, "cwd": cwd, "title": "Desktop task (fixture)", "updatedAt": "2026-09-21T12:00:00Z"}, handle)
+
     @staticmethod
     def mixed_round(index):
         """A round of `fixture:mixed`: like `long_round`, but its rows vary in height as a real
@@ -584,22 +606,47 @@ Final paragraph.
     # One `fixture:cost` turn: $0.01234 (10^10 ticks to the dollar) for 1,200 prompt tokens, 800 of them cached.
     TURN_BILL = {"inputTokens": 1_200, "cachedReadTokens": 800, "outputTokens": 300, "reasoningTokens": 20,
                  "modelCalls": 1, "apiDurationMs": 1_500, "costUsdTicks": 123_400_000}
+    # `fixture:live-cost`: a first response mid-turn ($0.10), then a second when the turn completes ($0.20).
+    LIVE_FIRST_BILL = {"inputTokens": 1_000, "cachedReadTokens": 0, "outputTokens": 200, "reasoningTokens": 0,
+                       "modelCalls": 1, "apiDurationMs": 500, "costUsdTicks": 1_000_000_000}
+    LIVE_SECOND_BILL = {"inputTokens": 1_500, "cachedReadTokens": 0, "outputTokens": 300, "reasoningTokens": 0,
+                        "modelCalls": 1, "apiDurationMs": 700, "costUsdTicks": 2_000_000_000}
 
-    def bill_turn(self, session_id):
-        """`fixture:cost`: counts the turn as one model response, reported as the harness reports it."""
+    def bill_response(self, session_id, bill):
+        """Counts `bill` as one model response, reported as the harness reports it: the call's usage
+        and the session's totals since it began, with a running subagent's spend so far included."""
         with self.state_lock:
             usage = self.billed.setdefault(session_id, dict.fromkeys(self.TURN_BILL, 0))
-            for key, value in self.TURN_BILL.items():
+            for key, value in bill.items():
                 usage[key] += value
             usage = dict(usage)
-        call = {"input_tokens": self.TURN_BILL["inputTokens"] - self.TURN_BILL["cachedReadTokens"],
-                "output_tokens": self.TURN_BILL["outputTokens"],
-                "cache_read_input_tokens": self.TURN_BILL["cachedReadTokens"], "cache_creation_input_tokens": 0}
-        totals = {"input_tokens": usage["inputTokens"] - usage["cachedReadTokens"], "output_tokens": usage["outputTokens"],
-                  "cache_read_input_tokens": usage["cachedReadTokens"], "cache_creation_input_tokens": 0}
+            running = dict(self.subagent_spend.get(session_id, {}))
+        for key, value in running.items():
+            usage[key] = usage.get(key, 0) + value
+        call = {"input_tokens": max(0, bill["inputTokens"] - bill["cachedReadTokens"]),
+                "output_tokens": bill["outputTokens"],
+                "cache_read_input_tokens": bill["cachedReadTokens"],
+                "cache_creation_input_tokens": bill.get("cacheCreationTokens", 0)}
+        totals = {"input_tokens": max(0, usage["inputTokens"] - usage["cachedReadTokens"] - usage.get("cacheCreationTokens", 0)),
+                  "output_tokens": usage["outputTokens"],
+                  "cache_read_input_tokens": usage["cachedReadTokens"],
+                  "cache_creation_input_tokens": usage.get("cacheCreationTokens", 0)}
         self.emit({"method": "_x.ai/session/update", "params": {"sessionId": session_id, "update": {
             "sessionUpdate": "response_completed", "stop_reason": "end_turn", "usage": call, "session_usage": totals,
             "tokens_per_sec": 200.0}}})
+
+    def bill_turn(self, session_id):
+        """`fixture:cost`: counts the turn as one model response, reported as the harness reports it."""
+        self.bill_response(session_id, self.TURN_BILL)
+
+    def wait_for_fixture_gate(self, stop):
+        """`fixture:live-cost`: holds the running turn until CROK_FIXTURE_GATE_FILE exists (or Stop)."""
+        gate = os.environ.get("CROK_FIXTURE_GATE_FILE")
+        if not gate:
+            return
+        deadline = time.time() + 60
+        while not stop.is_set() and not os.path.exists(gate) and time.time() < deadline:
+            stop.wait(0.05)
 
     def session_usage(self, request_id, params):
         """`_x.ai/session/usage` for a session of this computer: its totals since it began, with what
@@ -1101,6 +1148,15 @@ Final paragraph.
                 self.update(session_id, {"sessionUpdate": "tool_call_update", "toolCallId": tool_id, "status": "failed"})
                 finish("cancelled")
                 return
+            if "fixture:live-cost" in prompt:
+                # A model response while the turn is still running: the cost moves before the turn ends.
+                self.bill_response(session_id, self.LIVE_FIRST_BILL)
+                self.wait_for_fixture_gate(stop)
+                if stop.is_set():
+                    self.finish_fixture_subagent(session_id, "cancelled")
+                    self.update(session_id, {"sessionUpdate": "tool_call_update", "toolCallId": tool_id, "status": "failed"})
+                    finish("cancelled")
+                    return
             detail = "Offline fixture completed. No commands were executed and no files were changed."
             if interaction is not None:
                 detail += "\nClient reply: " + json.dumps(interaction, sort_keys=True)
@@ -1181,7 +1237,9 @@ Final paragraph.
             ]})
             self.finish_fixture_subagent(session_id, silent="fixture:subagent-silent" in prompt,
                                          record="fixture:subagent-record" in prompt)
-            if "fixture:cost" in prompt:
+            if "fixture:live-cost" in prompt:
+                self.bill_response(session_id, self.LIVE_SECOND_BILL)
+            elif "fixture:cost" in prompt:
                 self.bill_turn(session_id)
             finish("end_turn")
             if "fixture:remote" in prompt:
@@ -1265,6 +1323,22 @@ Final paragraph.
             self.remote_new_session(request_id, params)
         elif method == "_x.ai/remote/models":
             self.remote_models(request_id, params)
+        elif method == "_x.ai/remote/sessions":
+            payload = {"signedIn": True, "computers": []}
+            path = os.environ.get("CROK_FIXTURE_REMOTE_COMPUTERS")
+            if path:
+                try:
+                    with open(path, encoding="utf-8") as file:
+                        payload = json.load(file)
+                except (OSError, ValueError):
+                    pass
+            self.result(request_id, payload)
+        elif method == "_x.ai/remote/refresh":
+            log = os.environ.get("CROK_FIXTURE_REMOTE_REFRESH_LOG")
+            if log:
+                with open(log, "a", encoding="utf-8") as file:
+                    file.write("refresh\n")
+            self.result(request_id, {})
         elif method == "session/load" and str(params.get("sessionId", "")).startswith("relay:"):
             self.load_relay_session(request_id, params)
         elif method == "session/set_config_option" and str(params.get("sessionId", "")).startswith("relay:"):
@@ -1467,6 +1541,7 @@ Final paragraph.
                 self.error(request_id, -32602, "An absolute cwd and session ID are required.")
                 return
             self.sessions.setdefault(session_id, {"sessionId": session_id, "cwd": params["cwd"], "title": "Desktop task (fixture)", "updatedAt": "2026-09-21T12:00:00Z"})
+            self.record_session(session_id)
             if method == "session/load":
                 time.sleep(float(os.environ.get("CROK_FIXTURE_LOAD_DELAY", "0")))
                 for update in list(self.history.get(session_id, [])):
@@ -1571,6 +1646,53 @@ def remote_cli(args):
         sys.exit(2)
 
 
+def trace_cli(argv):
+    """Stands in for `crok trace view <session folder> --format html -o <file>`: a small offline report."""
+    log = os.environ.get("CROK_FIXTURE_TRACE_LOG")
+    if log:
+        with open(log, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps(argv) + "\n")
+    if len(argv) < 5 or argv[0] != "view" or "--format" not in argv or "html" not in argv or "-o" not in argv:
+        print("error: unexpected arguments for `crok trace view`", file=sys.stderr)
+        sys.exit(2)
+    source = argv[1]
+    output = argv[argv.index("-o") + 1]
+    delay = float(os.environ.get("CROK_FIXTURE_TRACE_DELAY", "0") or 0)
+    if delay > 0:
+        time.sleep(delay)
+    if os.environ.get("CROK_FIXTURE_TRACE_FAIL") == "1":
+        print("Error: could not read events.jsonl", file=sys.stderr)
+        print("  caused by: unexpected end of file", file=sys.stderr)
+        sys.exit(1)
+    session = os.path.basename(os.path.normpath(source))
+    head = (
+        "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">"
+        "<title>Trace - Crok Build</title></head><body>"
+        "<header id=\"fixture-trace-header\"><h1 id=\"fixture-trace-title\">Trace - Crok Build</h1>"
+        "<span id=\"fixture-trace-session\">{0}</span></header>"
+        "<section id=\"fixture-trace-timeline\" aria-label=\"Execution timeline\">"
+        "<div class=\"lane\" data-lane=\"user\">User</div><div class=\"lane\" data-lane=\"reasoning\">Reasoning</div>"
+        "<div class=\"lane\" data-lane=\"assistant\">Assistant</div><div class=\"lane\" data-lane=\"tool\">Tools</div></section>"
+        "<ol id=\"fixture-trace-transcript\"><li data-kind=\"user\">Fixture prompt</li>"
+        "<li data-kind=\"assistant\">Fixture reply</li></ol>"
+        "<script type=\"application/json\" id=\"trace-data\">{1}</script>"
+        "<script>document.documentElement.dataset.traceLoaded = \"true\";</script>"
+    ).format(session, json.dumps({"session_id": session, "events": [], "transcript": []}))
+    size = int(os.environ.get("CROK_FIXTURE_TRACE_BYTES", "0") or 0)
+    padding = ""
+    if size > 0:
+        row = "<p class=\"fixture-row\">" + ("long trace row " * 6) + "</p>\n"
+        needed = max(0, size - len(head) - 120)
+        padding = row * (needed // len(row) + 1)
+    tail = "<div id=\"fixture-trace-tail\">END-OF-LONG-TRACE</div></body></html>\n"
+    folder = os.path.dirname(os.path.abspath(output))
+    if folder:
+        os.makedirs(folder, exist_ok=True)
+    with open(output, "w", encoding="utf-8") as handle:
+        handle.write(head + padding + tail)
+    print("Trace saved to " + output, file=sys.stderr)
+
+
 if __name__ == "__main__":
     if sys.argv[1:] == ["agent", "stdio"]:
         MockHarness().run()
@@ -1578,6 +1700,8 @@ if __name__ == "__main__":
         print("Offline fixture: authentication is simulated. No credentials were used.")
     elif sys.argv[1:] and sys.argv[1] == "remote":
         remote_cli(sys.argv[2:])
+    elif sys.argv[1:] and sys.argv[1] == "trace":
+        trace_cli(sys.argv[2:])
     else:
         print(__doc__, file=sys.stderr)
         sys.exit(2)

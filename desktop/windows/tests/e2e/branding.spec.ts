@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { launch, openProject, sendPrompt, waitForIdle, type Launched } from "./app";
+import { removeTree } from "../remove-tree";
 
 // What the app calls the default agent and where its guides live. The harness reports the build agents by their
 // canonical ids (grok-build, grok-build-plan); the app shows them as crok-build and never as grok-build. `/docs`
@@ -34,7 +35,7 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   expect(crok.errors, "renderer errors").toEqual([]);
   await crok.close();
-  fs.rmSync(crok.home, { recursive: true, force: true });
+  removeTree(crok.home);
 });
 
 const opened = () => crok.app.evaluate(() => (globalThis as { __opened?: string[] }).__opened ?? []);

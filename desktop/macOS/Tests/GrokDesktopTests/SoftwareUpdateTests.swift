@@ -226,6 +226,37 @@ final class SoftwareUpdateTests: XCTestCase {
         XCTAssertEqual(model.phase, .waitingToQuit)
     }
 
+    func testTasksOfOtherComputersDoNotHoldUpTheUpdate() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("update-remote-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = AppStore(stateFile: dir.appendingPathComponent("state.json"), binaryPath: "/usr/bin/false")
+        defer { store.shutdown() }
+        let project = Project(path: dir.path)
+        let local = Conversation(projectID: project.id, title: "Local", sessionID: "local-session")
+        var remote = Conversation(projectID: RemoteSessions.projectID, title: "Remote", sessionID: "relay:k1")
+        remote.remote = RemoteTaskInfo(computer: "Office PC", deviceID: "d2", cwd: "/w/api")
+        store.state = DesktopState(projects: [project], conversations: [local, remote], selectedProjectID: project.id)
+        store.runs[remote.id] = RunState(isRunning: true)
+        XCTAssertEqual(store.runningLocalTaskCount, 0)
+        XCTAssertEqual(store.softwareUpdate.runningTasks(), 0)
+
+        let model = SoftwareUpdateModel(helper: helper(run: { _ in
+            SoftwareUpdateHelper.Result(status: 0, lines: [Self.checkLine], stderr: "")
+        }, stream: { _, _, _ in {} }), currentVersion: "1.4.0")
+        var quits = 0
+        model.runningTasks = { store.runningLocalTaskCount }
+        model.terminate = { quits += 1 }
+        await model.check()
+        model.install()
+        model.handle(#"{"event":"ready","version":"1.5.0"}"#)
+        XCTAssertEqual(quits, 1, "another computer's task keeps running there and does not stop at quit")
+
+        store.runs[local.id] = RunState(isRunning: true)
+        XCTAssertEqual(store.runningLocalTaskCount, 1)
+        XCTAssertEqual(store.softwareUpdate.runningTasks(), 1)
+    }
+
     func testQuittingForTheUpdateClosesEverySheetFirst() async {
         // AppKit refuses to quit while a sheet is attached to a window, and Software Update is one.
         let store = AppStore()

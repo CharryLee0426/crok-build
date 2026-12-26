@@ -39,6 +39,7 @@ pub(crate) enum BuiltinGate {
     MemoryConfigured,
     /// Checks `scheduler_create` only.
     Scheduler,
+    Subagents,
     Hooks,
     Plugins,
     Goal,
@@ -361,16 +362,28 @@ fn parse_goal_budget(trimmed: &str) -> (String, Option<i64>) {
     }
     (trimmed.to_string(), None)
 }
-const PROMPT_COMMANDS: &[BuiltinCommand] = &[BuiltinCommand {
-    name: "loop",
-    description: "Run a prompt on a recurring interval",
-    argument_hint: Some("[interval] <prompt>"),
-    aliases: &[],
-    model_authored_eligibility: ModelAuthoredEligibility::Denied,
-    gate: BuiltinGate::Scheduler,
-    workflow_projection: WorkflowProjection::None,
-    resolve: |_| unreachable!("/loop is dispatched via the PROMPT_COMMANDS path in resolve()"),
-}];
+const PROMPT_COMMANDS: &[BuiltinCommand] = &[
+    BuiltinCommand {
+        name: "loop",
+        description: "Run a prompt on a recurring interval",
+        argument_hint: Some("[interval] <prompt>"),
+        aliases: &[],
+        model_authored_eligibility: ModelAuthoredEligibility::Denied,
+        gate: BuiltinGate::Scheduler,
+        workflow_projection: WorkflowProjection::None,
+        resolve: |_| unreachable!("/loop is dispatched via the PROMPT_COMMANDS path in resolve()"),
+    },
+    BuiltinCommand {
+        name: "coordinate",
+        description: "Delegate parallel work and review the results in this session",
+        argument_hint: Some("<objective> | status"),
+        aliases: &[],
+        model_authored_eligibility: ModelAuthoredEligibility::Denied,
+        gate: BuiltinGate::Subagents,
+        workflow_projection: WorkflowProjection::None,
+        resolve: |_| unreachable!("/coordinate is a prompt command"),
+    },
+];
 /// Each field corresponds to a `BuiltinGate` variant.
 /// `Default` returns every gate disabled (fail-closed) so a forgotten initialization advertises only `BuiltinGate::AlwaysOn` commands.
 /// In test code, prefer `all_enabled()` when the gating itself isn't under test; otherwise the test silently loses coverage of any gated builtin.
@@ -384,6 +397,7 @@ pub(crate) struct CommandAvailability {
     /// Gates `/memory` (browse and toggle) so the user can re-enable memory after toggling it off.
     pub memory_configured: bool,
     pub scheduler: bool,
+    pub subagents: bool,
     pub hooks: bool,
     pub plugins: bool,
     pub goal: bool,
@@ -399,6 +413,7 @@ impl CommandAvailability {
             BuiltinGate::Memory => self.memory,
             BuiltinGate::MemoryConfigured => self.memory_configured,
             BuiltinGate::Scheduler => self.scheduler,
+            BuiltinGate::Subagents => self.subagents,
             BuiltinGate::Hooks => self.hooks,
             BuiltinGate::Plugins => self.plugins,
             BuiltinGate::Goal => self.goal,
@@ -413,6 +428,7 @@ impl CommandAvailability {
             memory: true,
             memory_configured: true,
             scheduler: true,
+            subagents: true,
             hooks: true,
             plugins: true,
             goal: true,
@@ -493,6 +509,7 @@ pub const PAGER_COMMAND_KEYS: &[&str] = &[
     "imagine",
     "imagine-video",
     "import-claude",
+    "inbox",
     "jump",
     "login",
     "logout",
@@ -1218,6 +1235,7 @@ pub(super) enum SlashCommandOutcome {
 #[derive(Debug)]
 pub(super) enum BuiltinAction {
     Compact,
+    CoordinateStatus,
     SetYolo {
         enabled: bool,
     },
@@ -1281,6 +1299,7 @@ pub(super) enum BuiltinAction {
 impl BuiltinAction {
     pub(crate) fn command_name(&self) -> &'static str {
         match self {
+            BuiltinAction::CoordinateStatus => "coordinate",
             BuiltinAction::Compact => "compact",
             BuiltinAction::SetYolo { .. } => "yolo",
             BuiltinAction::FlushMemory => "flush",
@@ -1314,6 +1333,7 @@ impl BuiltinAction {
     }
     pub(crate) fn args_provided(&self) -> bool {
         match self {
+            BuiltinAction::CoordinateStatus => true,
             BuiltinAction::Compact => false,
             BuiltinAction::SetYolo { .. } => true,
             BuiltinAction::FlushMemory => false,
@@ -1586,18 +1606,38 @@ pub(super) fn resolve_human_intent(
         .find(|c| slash_key(c.name) == command_key)
         && availability.allows(prompt_cmd.gate)
     {
-        let mut blocks = match prompt_cmd.name {
-            "loop" => build_loop_prompt_blocks(args),
-            other => {
-                unreachable!("prompt-only command /{other} has no resolver wired in resolve()")
-            }
-        };
         let display_text = if args.is_empty() {
             format!("/{command_name}")
         } else {
             format!("/{command_name} {args}")
         };
-        if let Some(acp::ContentBlock::Text(tb)) = blocks.first_mut() {
+        let mut blocks = match prompt_cmd.name {
+            "loop" => build_loop_prompt_blocks(args),
+            "coordinate" => {
+                // Keep attachments and any additional text blocks in their original order.
+                if args.is_empty() || args.eq_ignore_ascii_case("status") {
+                    return Err(SlashCommandOutcome::Builtin(
+                        BuiltinAction::CoordinateStatus,
+                    ));
+                }
+                let instruction = format!("{}\n\n{args}", include_str!("coordinate.md").trim());
+                let mut blocks = prompt_blocks;
+                if let Some(acp::ContentBlock::Text(text)) = blocks
+                    .iter_mut()
+                    .find(|b| matches!(b, acp::ContentBlock::Text(_)))
+                {
+                    text.text = instruction;
+                }
+                blocks
+            }
+            other => {
+                unreachable!("prompt-only command /{other} has no resolver wired in resolve()")
+            }
+        };
+        if let Some(acp::ContentBlock::Text(tb)) = blocks
+            .iter_mut()
+            .find(|b| matches!(b, acp::ContentBlock::Text(_)))
+        {
             let map = tb.meta.get_or_insert_with(acp::Meta::new);
             map.insert(
                 "displayText".to_string(),

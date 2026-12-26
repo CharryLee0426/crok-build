@@ -1,6 +1,6 @@
 //! Self-update for crok and Crok Desktop.
 //!
-//! Every release of the fork is one GitHub release carrying the Crok Desktop disk images and a
+//! Every Crok release is one GitHub release carrying the Crok Desktop disk images and a
 //! tarball of the standalone `crok` binary, plus `SHA256SUMS.txt` and its `ssh-keygen -Y`
 //! signature. The public key of the release signer is compiled into this crate; nothing a
 //! release page says is trusted until the manifest's signature checks against it.

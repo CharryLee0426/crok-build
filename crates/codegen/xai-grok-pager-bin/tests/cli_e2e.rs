@@ -51,7 +51,7 @@ fn version_flags_print_crok_release() {
     sandbox.assert_offline();
 }
 
-/// `crok version --json` reports the fork's release, the upstream version it is built on, and the
+/// `crok version --json` reports the Crok release, the runtime version it is built on, and the
 /// remote-control sign-in file this build reads.
 #[test]
 fn version_json_reports_release_and_remote_file() {
@@ -77,7 +77,7 @@ fn version_json_reports_release_and_remote_file() {
     sandbox.assert_offline();
 }
 
-/// `--help` is branded crok and lists the fork's own commands next to the inherited ones.
+/// `--help` is branded crok and lists Crok's own commands next to the shared ones.
 #[test]
 fn help_lists_crok_commands() {
     let sandbox = Sandbox::new();
@@ -97,7 +97,7 @@ fn help_lists_crok_commands() {
     for line in help.lines() {
         assert!(
             !line.contains("Usage: grok") && !line.contains("~/.grok"),
-            "upstream branding leaked into --help: {line}"
+            "grok branding leaked into --help: {line}"
         );
     }
     // Subcommand help works the same way.
@@ -701,7 +701,7 @@ fn login_with_piped_key_then_logout() {
 
 // ── crok upgrade --check ──────────────────────────────────────────────────────
 
-/// A stand-in for the fork's GitHub releases: `releases/latest` redirects to `tag`, and the
+/// A stand-in for Crok's GitHub releases: `releases/latest` redirects to `tag`, and the
 /// manifest and its signature are whatever the test serves (a forged pair here).
 fn release_server(tag: &'static str) -> MockHttp {
     MockHttp::start(move |request| {
@@ -764,7 +764,7 @@ fn upgrade_check_up_to_date() {
     sandbox.assert_offline();
 }
 
-/// A newer release whose manifest is not signed by the fork's key is refused: `upgrade --check`
+/// A newer release whose manifest is not signed by Crok's key is refused: `upgrade --check`
 /// fails with a signature error instead of offering it.
 #[test]
 fn upgrade_check_refuses_unsigned_manifest() {
