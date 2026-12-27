@@ -241,6 +241,47 @@ final class DeviceUseTests: XCTestCase {
         XCTAssertEqual(reloaded.appNotes.apps["Safari"]?.first, "system Use Cmd+L for URL bar")
     }
 
+    func testOpenRouterSignInSelectsFastStreamWithoutAChatModel() throws {
+        let auth = directory.appendingPathComponent("provider-auth")
+        try FileManager.default.createDirectory(at: auth, withIntermediateDirectories: true)
+        try #"{"provider":"openrouter","access_token":"test-key"}"#.write(
+            to: auth.appendingPathComponent("openrouter.json"), atomically: true, encoding: .utf8)
+
+        let backend = ComputerLiveCredentialResolver.resolveLiveBackend(
+            preference: .auto, customFastModel: " ", home: directory, environment: [:])
+        guard case .fastStream(let endpoint) = backend else { return XCTFail("Expected Fast Stream") }
+        XCTAssertEqual(endpoint.url.absoluteString, "https://openrouter.ai/api/v1/chat/completions")
+        XCTAssertEqual(endpoint.model, "google/gemini-3.5-flash-lite")
+    }
+
+    func testOpenRouterFastStreamAcceptsPickerIDsAndRoutingSlugs() throws {
+        for (configured, expected) in [
+            (" openrouter/google/custom ", "google/custom"),
+            ("google/custom", "google/custom"),
+            ("openrouter/openrouter/auto", "openrouter/auto"),
+            ("openrouter/auto", "openrouter/auto")
+        ] {
+            let endpoint = try XCTUnwrap(ComputerLiveCredentialResolver.resolveFastStreamEndpoint(
+                customModel: configured, home: directory, environment: ["OPENROUTER_API_KEY": "test-key"]))
+            XCTAssertEqual(endpoint.model, expected)
+        }
+    }
+
+    func testOpenRouter404IdentifiesModelAndSettingWithoutShowingRawData() throws {
+        let endpoint = try XCTUnwrap(ComputerLiveCredentialResolver.resolveFastStreamEndpoint(
+            customModel: "google/custom", home: directory, environment: ["OPENROUTER_API_KEY": "test-key"]))
+        let body = Data(#"{"error":{"message":"No endpoints match your data policy.","metadata":{"raw":"private"}}}"#.utf8)
+        let message = endpoint.openRouterNotFoundMessage(body: body)
+        XCTAssertTrue(message.contains("HTTP 404"))
+        XCTAssertTrue(message.contains("google/custom"))
+        XCTAssertTrue(message.contains("No endpoints match your data policy."))
+        XCTAssertTrue(message.contains("fast_stream_model"))
+        XCTAssertFalse(message.contains("private"))
+        XCTAssertFalse(endpoint.openRouterNotFoundMessage(body: Data("<html>".utf8)).contains("<html>"))
+        let echoed = Data(#"{"error":{"message":"Bearer test-key"}}"#.utf8)
+        XCTAssertFalse(endpoint.openRouterNotFoundMessage(body: echoed).contains("test-key"))
+    }
+
     func testLiveBackendSpeedAndAutoObserveSettingsPersist() {
         let cfg = directory.appendingPathComponent("config.toml")
         let settings = DeviceUseSettings(configURL: cfg)

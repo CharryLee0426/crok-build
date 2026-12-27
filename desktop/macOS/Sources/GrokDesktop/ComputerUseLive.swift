@@ -56,6 +56,18 @@ struct ComputerFastStreamEndpoint: Sendable {
     var extraHeaders: [String: String]
 
     var label: String { "fast-stream:\(providerName):\(model)" }
+
+    func openRouterNotFoundMessage(body: Data?) -> String {
+        var message = "OpenRouter returned HTTP 404 for \(model)."
+        // Show the routing explanation, never raw response bodies or provider metadata.
+        if let body, let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+           let error = object["error"] as? [String: Any],
+           let detail = (error["message"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !detail.isEmpty, !detail.contains(apiKey) {
+            message += " " + detail.prefix(240)
+        }
+        return message + " Check fast_stream_model under [toolset.computer] in config.toml and your OpenRouter provider settings."
+    }
 }
 
 enum ComputerResolvedLiveBackend: Sendable {
@@ -77,7 +89,7 @@ enum ComputerLiveCredentialResolver {
     static let defaultGeminiBaseURL = "https://generativelanguage.googleapis.com/v1beta"
     static let defaultOpenAIRealtimeModel = "gpt-realtime"
     static let defaultOpenAIBaseURL = "https://api.openai.com/v1"
-    static let defaultOpenRouterFastModel = "google/gemini-2.5-flash"
+    static let defaultOpenRouterFastModel = "google/gemini-3.5-flash-lite"
     static let defaultAnthropicFastModel = "claude-sonnet-4-5"
     static let defaultOpenAIFastModel = "gpt-4.1-mini"
     static let defaultGeminiFastModel = "gemini-2.5-flash"
@@ -121,6 +133,16 @@ enum ComputerLiveCredentialResolver {
             ?? providerAuthToken("anthropic", home: home)
     }
 
+    private static func openRouterFastModel(_ override: String?) -> String {
+        guard let model = override else { return defaultOpenRouterFastModel }
+        // Crok's picker adds a namespace to the API slug. Keep real slugs like openrouter/auto.
+        let prefix = "openrouter/"
+        if model.hasPrefix(prefix), model.dropFirst(prefix.count).contains("/") {
+            return String(model.dropFirst(prefix.count))
+        }
+        return model
+    }
+
     static func resolveFastStreamEndpoint(
         customModel: String? = nil,
         home: URL = GrokPaths.home,
@@ -138,7 +160,7 @@ enum ComputerLiveCredentialResolver {
                     format: .openAICompatible,
                     url: url,
                     apiKey: key,
-                    model: overrideVal ?? defaultOpenRouterFastModel,
+                    model: openRouterFastModel(overrideVal),
                     extraHeaders: [
                         "HTTP-Referer": "https://crok.build",
                         "X-Title": "Crok Computer Use",
@@ -1038,8 +1060,14 @@ final class ComputerFastStreamPlanner {
 
             let (bytes, response) = try await URLSession.shared.bytes(for: req)
             if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                var message = "\(endpoint.providerName) returned HTTP \(http.statusCode)."
+                if endpoint.providerName == "openrouter", http.statusCode == 404 {
+                    let body = try? await bytes.prefix(8192).reduce(into: Data()) { $0.append($1) }
+                    try Task.checkCancellation()
+                    message = endpoint.openRouterNotFoundMessage(body: body)
+                }
                 throw NSError(domain: "CrokComputerLive", code: http.statusCode, userInfo: [
-                    NSLocalizedDescriptionKey: "\(endpoint.providerName) returned HTTP \(http.statusCode)."
+                    NSLocalizedDescriptionKey: message
                 ])
             }
 

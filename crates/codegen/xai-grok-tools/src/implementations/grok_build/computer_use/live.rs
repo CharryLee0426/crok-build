@@ -24,7 +24,7 @@ const DEFAULT_GEMINI_LIVE_MODEL: &str = "gemini-2.5-flash-native-audio-preview-1
 const DEFAULT_GEMINI_BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta";
 const DEFAULT_OPENAI_REALTIME_MODEL: &str = "gpt-realtime";
 const DEFAULT_OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
-const DEFAULT_OPENROUTER_FAST_MODEL: &str = "google/gemini-2.5-flash";
+const DEFAULT_OPENROUTER_FAST_MODEL: &str = "google/gemini-3.5-flash-lite";
 const DEFAULT_ANTHROPIC_FAST_MODEL: &str = "claude-sonnet-4-5";
 const DEFAULT_OPENAI_FAST_MODEL: &str = "gpt-4.1-mini";
 const DEFAULT_GEMINI_FAST_MODEL: &str = "gemini-2.5-flash";
@@ -52,6 +52,20 @@ pub struct FastStreamEndpoint {
 impl FastStreamEndpoint {
     pub fn label(&self) -> String {
         format!("fast-stream:{}:{}", self.provider_name, self.model)
+    }
+
+    fn openrouter_not_found_message(&self, body: &[u8]) -> String {
+        let mut message = format!("OpenRouter returned HTTP 404 for {}.", self.model);
+        if let Ok(object) = serde_json::from_slice::<serde_json::Value>(body)
+            && let Some(detail) = object["error"]["message"].as_str().map(str::trim)
+            && !detail.is_empty()
+            && !detail.contains(&self.api_key)
+        {
+            message.push(' ');
+            message.extend(detail.chars().take(240));
+        }
+        message.push_str(" Check fast_stream_model under [toolset.computer] in config.toml and your OpenRouter provider settings.");
+        message
     }
 }
 
@@ -142,6 +156,15 @@ fn anthropic_api_key() -> Option<String> {
     non_empty_env("ANTHROPIC_API_KEY").or_else(|| read_provider_auth_token("anthropic"))
 }
 
+fn openrouter_fast_model(custom: Option<&str>) -> &str {
+    let model = custom.unwrap_or(DEFAULT_OPENROUTER_FAST_MODEL);
+    // Strip Crok's picker namespace, but preserve API slugs such as openrouter/auto.
+    model
+        .strip_prefix("openrouter/")
+        .filter(|slug| slug.contains('/'))
+        .unwrap_or(model)
+}
+
 /// Resolve the best HTTP SSE endpoint for the Fast Line-by-Line Streaming Planner.
 /// Works with every vision-capable provider configured in Crok (OpenRouter, Anthropic, OpenAI, Gemini).
 pub fn resolve_fast_stream_endpoint(params: &ComputerParams) -> Result<FastStreamEndpoint, String> {
@@ -149,8 +172,7 @@ pub fn resolve_fast_stream_endpoint(params: &ComputerParams) -> Result<FastStrea
         .fast_stream_model
         .as_deref()
         .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned);
+        .filter(|s| !s.is_empty());
 
     if let Some(api_key) = openrouter_api_key() {
         let base = non_empty_env("OPENROUTER_BASE_URL")
@@ -160,7 +182,7 @@ pub fn resolve_fast_stream_endpoint(params: &ComputerParams) -> Result<FastStrea
             api_format: FastStreamApiFormat::OpenAICompatible,
             url: format!("{}/chat/completions", base.trim_end_matches('/')),
             api_key,
-            model: custom_model.unwrap_or_else(|| DEFAULT_OPENROUTER_FAST_MODEL.to_owned()),
+            model: openrouter_fast_model(custom_model).to_owned(),
             extra_headers: vec![
                 ("HTTP-Referer".to_owned(), "https://crok.build".to_owned()),
                 ("X-Title".to_owned(), "Crok Computer Use".to_owned()),
@@ -176,7 +198,9 @@ pub fn resolve_fast_stream_endpoint(params: &ComputerParams) -> Result<FastStrea
             api_format: FastStreamApiFormat::AnthropicMessages,
             url: format!("{}/v1/messages", base.trim_end_matches('/')),
             api_key,
-            model: custom_model.unwrap_or_else(|| DEFAULT_ANTHROPIC_FAST_MODEL.to_owned()),
+            model: custom_model
+                .unwrap_or(DEFAULT_ANTHROPIC_FAST_MODEL)
+                .to_owned(),
             extra_headers: vec![("anthropic-version".to_owned(), "2023-06-01".to_owned())],
         });
     }
@@ -189,7 +213,7 @@ pub fn resolve_fast_stream_endpoint(params: &ComputerParams) -> Result<FastStrea
             api_format: FastStreamApiFormat::OpenAICompatible,
             url: format!("{}/chat/completions", base.trim_end_matches('/')),
             api_key,
-            model: custom_model.unwrap_or_else(|| DEFAULT_OPENAI_FAST_MODEL.to_owned()),
+            model: custom_model.unwrap_or(DEFAULT_OPENAI_FAST_MODEL).to_owned(),
             extra_headers: Vec::new(),
         });
     }
@@ -202,7 +226,7 @@ pub fn resolve_fast_stream_endpoint(params: &ComputerParams) -> Result<FastStrea
             api_format: FastStreamApiFormat::OpenAICompatible,
             url: format!("{}/openai/chat/completions", base.trim_end_matches('/')),
             api_key,
-            model: custom_model.unwrap_or_else(|| DEFAULT_GEMINI_FAST_MODEL.to_owned()),
+            model: custom_model.unwrap_or(DEFAULT_GEMINI_FAST_MODEL).to_owned(),
             extra_headers: Vec::new(),
         });
     }
@@ -531,6 +555,16 @@ where
             .map_err(|e| format!("{} stream request failed: {e}", endpoint.provider_name))?;
         if !resp.status().is_success() {
             let status = resp.status();
+            if endpoint.provider_name == "openrouter" && status == reqwest::StatusCode::NOT_FOUND {
+                const MAX_ERROR_BYTES: usize = 8192;
+                let mut body = Vec::new();
+                while body.len() < MAX_ERROR_BYTES
+                    && let Ok(Some(chunk)) = resp.chunk().await
+                {
+                    body.extend_from_slice(&chunk[..chunk.len().min(MAX_ERROR_BYTES - body.len())]);
+                }
+                return Err(endpoint.openrouter_not_found_message(&body));
+            }
             let err_body = resp.text().await.unwrap_or_default();
             let snippet: String = err_body.chars().take(240).collect();
             return Err(format!(
@@ -1708,6 +1742,42 @@ async fn run_openai_realtime_loop(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn openrouter_fast_stream_uses_api_slugs() {
+        assert_eq!(openrouter_fast_model(None), "google/gemini-3.5-flash-lite");
+        for (configured, expected) in [
+            ("openrouter/google/custom", "google/custom"),
+            ("google/custom", "google/custom"),
+            ("openrouter/openrouter/auto", "openrouter/auto"),
+            ("openrouter/auto", "openrouter/auto"),
+        ] {
+            assert_eq!(openrouter_fast_model(Some(configured)), expected);
+        }
+    }
+
+    #[test]
+    fn openrouter_404_identifies_model_without_echoing_raw_errors_or_keys() {
+        let endpoint = FastStreamEndpoint {
+            provider_name: "openrouter".into(),
+            api_format: FastStreamApiFormat::OpenAICompatible,
+            url: "https://openrouter.ai/api/v1/chat/completions".into(),
+            api_key: "test-key".into(),
+            model: "google/custom".into(),
+            extra_headers: vec![],
+        };
+        let message = endpoint.openrouter_not_found_message(
+            br#"{"error":{"message":"No endpoints match your data policy.","metadata":{"raw":"private"}}}"#,
+        );
+        assert!(message.contains("HTTP 404 for google/custom"));
+        assert!(message.contains("No endpoints match your data policy."));
+        assert!(message.contains("fast_stream_model"));
+        assert!(!message.contains("private"));
+        for body in ["<html>", r#"{"error":{"message":"Bearer test-key"}}"#] {
+            let message = endpoint.openrouter_not_found_message(body.as_bytes());
+            assert!(!message.contains("<html>") && !message.contains("test-key"));
+        }
+    }
 
     #[tokio::test]
     async fn live_owner_rejects_another_agent_and_a_rebound_tab_until_stop() {
