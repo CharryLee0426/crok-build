@@ -969,9 +969,9 @@ struct DeviceUseSettingsSection: View {
                     .labelsHidden().toggleStyle(.switch)
             }
 
-            row(L10n.t("device_follow_cursor", "Follow pointer when idle"),
-                detail: L10n.t("device_follow_cursor_detail", "Keeps the resting companion gently near your pointer when no task is running.")) {
-                Toggle(L10n.t("device_follow_cursor", "Follow pointer when idle"),
+            row(L10n.t("device_follow_cursor", "Keep status near pointer"),
+                detail: L10n.t("device_follow_cursor_detail", "Status messages follow your pointer between actions. The orange cursor appears only during computer use actions.")) {
+                Toggle(L10n.t("device_follow_cursor", "Keep status near pointer"),
                        isOn: Binding(get: { model.followCursor }, set: { store.banner = model.setFollowCursor($0) }))
                     .labelsHidden().toggleStyle(.switch)
             }

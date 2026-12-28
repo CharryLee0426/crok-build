@@ -37,31 +37,38 @@ static MEMORY_CACHE: LazyLock<Mutex<HashMap<PathBuf, CachedCatalog>>> =
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 pub struct OpenRouterArchitecture {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "metadata")]
     pub input_modalities: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "metadata")]
     pub output_modalities: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 pub struct OpenRouterTopProvider {
+    #[serde(default, deserialize_with = "token_count")]
     pub context_length: Option<u64>,
+    #[serde(default, deserialize_with = "token_count")]
     pub max_completion_tokens: Option<u64>,
 }
 
 /// Prices are decimal USD per token, as returned by OpenRouter.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 pub struct OpenRouterPricing {
+    #[serde(default, deserialize_with = "metadata")]
     pub prompt: Option<String>,
+    #[serde(default, deserialize_with = "metadata")]
     pub completion: Option<String>,
+    #[serde(default, deserialize_with = "metadata")]
     pub input_cache_read: Option<String>,
+    #[serde(default, deserialize_with = "metadata")]
     pub input_cache_write: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 pub struct OpenRouterReasoning {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "metadata")]
     pub supported_efforts: Vec<String>,
+    #[serde(default, deserialize_with = "metadata")]
     pub default_effort: Option<String>,
 }
 
@@ -69,28 +76,40 @@ pub struct OpenRouterReasoning {
 pub struct OpenRouterModel {
     /// API routing slug, e.g. `anthropic/claude-sonnet-4`.
     pub id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "metadata")]
     pub name: String,
+    #[serde(default, deserialize_with = "metadata")]
     pub description: Option<String>,
+    #[serde(default, deserialize_with = "token_count")]
     pub context_length: Option<u64>,
-    #[serde(default, deserialize_with = "null_default")]
-    pub supported_parameters: Vec<String>,
-    #[serde(default, deserialize_with = "null_default")]
+    #[serde(default, deserialize_with = "metadata")]
+    pub supported_parameters: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "metadata")]
     pub architecture: OpenRouterArchitecture,
-    #[serde(default, deserialize_with = "null_default")]
+    #[serde(default, deserialize_with = "metadata")]
     pub top_provider: OpenRouterTopProvider,
-    #[serde(default, deserialize_with = "null_default")]
+    #[serde(default, deserialize_with = "metadata")]
     pub pricing: OpenRouterPricing,
-    #[serde(default, deserialize_with = "null_default")]
+    #[serde(default, deserialize_with = "metadata")]
     pub reasoning: OpenRouterReasoning,
 }
 
-fn null_default<'de, D, T>(deserializer: D) -> std::result::Result<T, D::Error>
+// Optional metadata is not a contract. A changed field must not invalidate
+// the model's slug, its other capabilities or the rest of the catalog.
+fn metadata<'de, D, T>(deserializer: D) -> std::result::Result<T, D::Error>
 where
     D: serde::Deserializer<'de>,
-    T: Deserialize<'de> + Default,
+    T: serde::de::DeserializeOwned + Default,
 {
-    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
+}
+
+fn token_count<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<u64>, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(value.as_u64().or_else(|| value.as_str()?.parse().ok()))
 }
 
 impl OpenRouterModel {
@@ -111,7 +130,9 @@ impl OpenRouterModel {
     }
 
     pub fn supports_reasoning(&self) -> bool {
-        self.supports_parameter("reasoning") || self.supports_parameter("reasoning_effort")
+        !self.reasoning.supported_efforts.is_empty()
+            || self.supports_parameter("reasoning")
+            || self.supports_parameter("reasoning_effort")
     }
 
     /// The output limit a request to this model asks for by default: the catalog's ceiling, held
@@ -125,7 +146,10 @@ impl OpenRouterModel {
     }
 
     pub fn supports_parameter(&self, parameter: &str) -> bool {
-        self.supported_parameters.iter().any(|p| p == parameter)
+        self.supported_parameters
+            .iter()
+            .flatten()
+            .any(|p| p == parameter)
     }
 
     fn supports_text_output(&self) -> bool {
@@ -141,21 +165,39 @@ impl OpenRouterModel {
 
 #[derive(Deserialize)]
 struct ModelsResponse {
+    #[serde(deserialize_with = "model_rows")]
     data: Vec<OpenRouterModel>,
+}
+
+// Keep the envelope strict. Skip non-objects and rows without a string ID.
+// normalize_models rejects the entire snapshot if no chat model survived.
+fn model_rows<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Vec<OpenRouterModel>, D::Error> {
+    let rows = Vec::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|row| serde_json::from_value(row).ok())
+        .collect())
 }
 
 #[derive(Clone, Deserialize, Serialize)]
 struct CachedCatalog {
     version: u32,
     fetched_at: u64,
+    #[serde(deserialize_with = "model_rows")]
     models: Vec<OpenRouterModel>,
 }
 
 impl CachedCatalog {
-    fn fresh_at(&self, now: u64) -> bool {
-        // A clock adjustment must not leave a future-dated cache fresh forever.
+    fn due_in(&self, now: u64) -> Duration {
         now.checked_sub(self.fetched_at)
-            .is_some_and(|age| age < CACHE_TTL.as_secs())
+            .map(|age| CACHE_TTL.saturating_sub(Duration::from_secs(age)))
+            .unwrap_or_default()
+    }
+
+    fn fresh_at(&self, now: u64) -> bool {
+        !self.due_in(now).is_zero()
     }
 }
 
@@ -170,27 +212,66 @@ pub fn read_cached_models(cache_path: &Path) -> Result<Vec<OpenRouterModel>> {
     Ok(cache.models)
 }
 
-/// One model's prices from the last valid catalog, without a network request or a copy of the
-/// whole catalog. `id` is the routing slug, without the `openrouter/` picker prefix.
+/// Read a single routing slug without copying the whole snapshot on every turn.
+pub fn cached_model(cache_path: &Path, id: &str) -> Option<OpenRouterModel> {
+    with_cache(cache_path, |cache| {
+        cache.models.iter().find(|model| model.id == id).cloned()
+    })?
+}
+
 pub fn cached_pricing(cache_path: &Path, id: &str) -> Option<OpenRouterPricing> {
-    let find = |cache: &CachedCatalog| {
+    with_cache(cache_path, |cache| {
         cache
             .models
             .iter()
             .find(|model| model.id == id)
             .map(|model| model.pricing.clone())
-    };
+    })?
+}
+
+/// Time until the OpenRouter catalog expires. A missing or future-dated
+/// snapshot is due now. Use the recorded fetch time even if the file was copied.
+pub fn refresh_due_in(cache_path: &Path) -> Duration {
+    with_cache(cache_path, |cache| cache.due_in(unix_now())).unwrap_or_default()
+}
+
+fn with_cache<T>(cache_path: &Path, read: impl FnOnce(&CachedCatalog) -> T) -> Option<T> {
     {
         let memory = MEMORY_CACHE
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(cache) = memory.get(cache_path) {
-            return find(cache);
+            return Some(read(cache));
         }
     }
     let cache = read_cache(cache_path).ok()?;
     remember_cache(cache_path, &cache);
-    find(&cache)
+    Some(read(&cache))
+}
+
+/// Adopt a valid snapshot written by another process, without making an HTTP
+/// request. A local fetch updates memory before writing to disk, so its own
+/// file notification is normally a no-op. Report only picker content changes.
+pub fn reload_cached_models(cache_path: &Path) -> Result<bool> {
+    let disk = read_cache(cache_path)?;
+    let now = unix_now();
+    let mut memory = MEMORY_CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let changed = if let Some(current) = memory.get(cache_path) {
+        // Two processes can refresh in the same second. Prefer the atomic
+        // disk replacement on a tie, but never regress to an older snapshot.
+        if disk.fetched_at > now
+            || (current.fetched_at <= now && disk.fetched_at < current.fetched_at)
+        {
+            return Ok(false);
+        }
+        current.models != disk.models
+    } else {
+        true
+    };
+    memory.insert(cache_path.to_owned(), disk);
+    Ok(changed)
 }
 
 /// Refresh an absent/stale catalog, or force a refresh regardless of age.
@@ -218,14 +299,9 @@ async fn refresh_models_from(
     force: bool,
     models_url: &str,
 ) -> Result<Vec<OpenRouterModel>> {
-    let cached = match (memory_cache(cache_path), read_cache(cache_path).ok()) {
-        (Some(memory), Some(disk)) if disk.fetched_at > memory.fetched_at => Some(disk),
-        (Some(memory), _) => Some(memory),
-        (None, disk) => disk,
-    };
-    if let Some(cache) = &cached {
-        remember_cache(cache_path, cache);
-    }
+    // An absent or unreadable disk cache must leave a live snapshot intact.
+    let _ = reload_cached_models(cache_path);
+    let cached = memory_cache(cache_path);
     if !force
         && let Some(cache) = &cached
         && cache.fresh_at(unix_now())
@@ -311,7 +387,10 @@ fn normalize_models(models: Vec<OpenRouterModel>) -> Result<Vec<OpenRouterModel>
         // Reject invalid routing slugs and non-chat models, but never filter by
         // tool support, provider, pricing or an allowlist of known model names.
         if model.id.is_empty()
-            || model.id.chars().any(char::is_whitespace)
+            || model
+                .id
+                .chars()
+                .any(|c| c.is_whitespace() || c.is_control())
             || !model.supports_text_output()
         {
             continue;
@@ -442,6 +521,117 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn mixed_catalog_keeps_new_chat_models_and_independent_capabilities() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("catalog.json");
+        cache(&path, &["old/retired"], 1);
+        let response = serde_json::json!({"data":[
+            null, 23, {}, {"id": false}, {"id":"invalid slug"},
+            {"id":"moonshotai/kimi-k3.2-flash", "name":null, "description":{"localized":"Kimi"},
+             "context_length":"262144", "pricing":{"prompt":"0.001", "completion":{}},
+             "top_provider":{"max_completion_tokens":"32768", "context_length":0},
+             "supported_parameters":["tools","reasoning","future_flag"],
+             "reasoning":{"supported_efforts":["high","future"], "default_effort":{}},
+             "architecture":{"input_modalities":null, "output_modalities":["text"]}},
+            {"id":"~future/flash-latest:free","supported_parameters":null,"reasoning":"new format"},
+            {"id":"vendor/text","supported_parameters":[],"context_length":-1},
+            {"id":"vendor/audio","architecture":{"input_modalities":null,"output_modalities":["audio"]}}
+        ]});
+        let (url, server) = serve_once(200, response.to_string()).await;
+        let models = refresh_models_from(&reqwest::Client::new(), &path, false, &url)
+            .await
+            .unwrap();
+        server.await.unwrap();
+        assert_eq!(models.len(), 3);
+        assert_eq!(read_cache(&path).unwrap().models, models);
+        let kimi = cached_model(&path, "moonshotai/kimi-k3.2-flash").unwrap();
+        assert_eq!(kimi.name, kimi.id);
+        assert_eq!(kimi.context_length, Some(262144));
+        assert_eq!(kimi.default_output_limit(), Some(32768));
+        assert!(kimi.supports_tools() && kimi.supports_reasoning());
+        assert_eq!(kimi.reasoning.supported_efforts, ["high", "future"]);
+        assert_eq!(kimi.pricing.prompt.as_deref(), Some("0.001"));
+        assert!(kimi.pricing.completion.is_none());
+        assert_eq!(
+            cached_model(&path, "~future/flash-latest:free")
+                .unwrap()
+                .supported_parameters,
+            None
+        );
+        assert_eq!(
+            cached_model(&path, "vendor/text")
+                .unwrap()
+                .supported_parameters,
+            Some(vec![])
+        );
+        assert!(cached_model(&path, "old/retired").is_none());
+    }
+
+    #[tokio::test]
+    async fn all_bad_rows_do_not_replace_a_good_snapshot_even_on_force() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("catalog.json");
+        cache(&path, &["vendor/offline"], 1);
+        let before = std::fs::read(&path).unwrap();
+        let (url, server) = serve_once(
+            200,
+            r#"{"data":[null,{},{"id":3},{"id":"bad slug"}]}"#.into(),
+        )
+        .await;
+        assert!(
+            refresh_models_from(&reqwest::Client::new(), &path, true, &url)
+                .await
+                .is_err()
+        );
+        server.await.unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert!(refresh_due_in(&path).is_zero());
+        assert!(cached_model(&path, "vendor/offline").is_some());
+    }
+
+    #[test]
+    fn disk_notifications_deduplicate_own_writes_and_reject_stale_or_broken_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("catalog.json");
+        let now = unix_now();
+        cache(&path, &["vendor/a"], now - 10);
+        assert!(reload_cached_models(&path).unwrap());
+        assert!(!reload_cached_models(&path).unwrap());
+        cache(&path, &["vendor/a"], now);
+        assert!(!reload_cached_models(&path).unwrap());
+        cache(&path, &["vendor/b"], now);
+        assert!(reload_cached_models(&path).unwrap());
+        assert!(cached_model(&path, "vendor/b").is_some());
+        for stamp in [now - 5, now + 3600] {
+            cache(&path, &["vendor/rejected"], stamp);
+            assert!(!reload_cached_models(&path).unwrap());
+        }
+        std::fs::write(&path, b"{").unwrap();
+        assert!(reload_cached_models(&path).is_err());
+        assert!(cached_model(&path, "vendor/b").is_some());
+    }
+
+    #[tokio::test]
+    async fn a_same_second_replacement_or_a_future_clock_cannot_hide_new_models() {
+        for offset in [0, 86400] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("catalog.json");
+            let now = unix_now();
+            cache(&path, &["vendor/old"], now + offset);
+            assert!(cached_model(&path, "vendor/old").is_some());
+            assert_eq!(refresh_due_in(&path).is_zero(), offset != 0);
+            cache(&path, &["vendor/new"], now);
+            let result =
+                refresh_models_from(&reqwest::Client::new(), &path, false, "invalid://unused")
+                    .await
+                    .unwrap();
+            assert_eq!(result.first().unwrap().id, "vendor/new");
+            assert!(cached_model(&path, "vendor/new").is_some());
+            assert!(refresh_due_in(&path) > Duration::from_secs(3500));
+        }
+    }
+
     #[test]
     fn the_default_output_limit_is_the_listed_one_up_to_the_ceiling() {
         let listed = |limit: serde_json::Value| -> Option<u64> {
@@ -467,6 +657,11 @@ mod tests {
             fetched_at: 100,
             models: vec![model("a/b")],
         };
+        assert_eq!(cache.due_in(100), CACHE_TTL);
+        assert_eq!(
+            cache.due_in(100 + CACHE_TTL.as_secs() - 17),
+            Duration::from_secs(17)
+        );
         assert!(cache.fresh_at(100));
         assert!(cache.fresh_at(100 + CACHE_TTL.as_secs() - 1));
         assert!(!cache.fresh_at(100 + CACHE_TTL.as_secs()));

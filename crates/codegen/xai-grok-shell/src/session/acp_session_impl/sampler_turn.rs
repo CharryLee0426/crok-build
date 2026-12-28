@@ -801,10 +801,8 @@ impl SessionActor {
             &cfg.base_url,
         );
         let request_compression = crate::util::config::request_compression_for_url(&cfg.base_url);
-        let supports_tools =
-            crate::agent::builtin_providers::tool_support(&cfg.api_backend, &cfg.model);
-        let (supports_reasoning, lightest_reasoning_effort) =
-            crate::agent::builtin_providers::reasoning_support(&cfg.api_backend, &cfg.model);
+        let openrouter =
+            crate::agent::builtin_providers::openrouter_capabilities(&cfg.api_backend, &cfg.model);
         let supports_images =
             crate::agent::builtin_providers::image_support(&cfg.api_backend, &cfg.model);
         let anthropic =
@@ -859,9 +857,7 @@ impl SessionActor {
                 None
             },
             supports_backend_search: self.supports_backend_search.get(),
-            supports_tools,
-            supports_reasoning,
-            lightest_reasoning_effort,
+            openrouter,
             supports_images,
             anthropic,
             compactions_remaining: self.compactions_remaining.get(),

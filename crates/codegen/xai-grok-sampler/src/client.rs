@@ -389,8 +389,7 @@ struct ClientDefaults {
     reasoning_summary: Option<xai_grok_sampling_types::ReasoningSummary>,
     extra_response_includes: Vec<String>,
     doom_loop_recovery: Option<xai_grok_sampling_types::DoomLoopRecoveryPolicy>,
-    supports_tools: Option<bool>,
-    openrouter_reasoning: crate::provider_compat::OpenRouterReasoning,
+    openrouter: crate::config::OpenRouterCapabilities,
     supports_images: Option<bool>,
     anthropic: Option<xai_grok_sampling_types::AnthropicOptions>,
 }
@@ -717,11 +716,7 @@ impl SamplingClient {
             reasoning_summary: config.reasoning_summary,
             extra_response_includes: config.extra_response_includes,
             doom_loop_recovery: config.doom_loop_recovery,
-            supports_tools: config.supports_tools,
-            openrouter_reasoning: crate::provider_compat::OpenRouterReasoning {
-                supported: config.supports_reasoning,
-                lightest_effort: config.lightest_reasoning_effort,
-            },
+            openrouter: config.openrouter,
             supports_images: config.supports_images,
             anthropic: config.anthropic,
         };
@@ -1107,38 +1102,9 @@ impl SamplingClient {
             builder,
             sent_bearer,
         } = self.post(self.endpoint("chat/completions"));
-        let mut sent_output_limit = None;
-        let built_request = if self.defaults.api_backend == ApiBackend::OpenRouter {
-            let mut body = serde_json::to_value(&payload).map_err(SamplingError::Serialization)?;
-            crate::provider_compat::prepare_openrouter_request(
-                &mut body,
-                self.defaults.supports_tools,
-                payload
-                    .prompt_cache_key
-                    .as_deref()
-                    .or(payload.x_grok_conv_id.as_deref()),
-                self.defaults.context_window,
-                self.defaults.openrouter_reasoning,
-            );
-            sent_output_limit = self.sent_output_limit(&body);
-            self.build_json_request(grok_headers.apply(builder), &body)
-                .await?
-        } else if let Some(dialect) =
-            crate::provider_compat::ChatDialect::of(&self.defaults.api_backend)
-        {
-            let mut body = serde_json::to_value(&payload).map_err(SamplingError::Serialization)?;
-            crate::provider_compat::prepare_dialect_request(
-                dialect,
-                &mut body,
-                self.defaults.supports_images,
-            );
-            self.build_json_request(grok_headers.apply(builder), &body)
-                .await?
-        } else {
-            self.build_json_request(grok_headers.apply(builder), &payload)
-                .await?
-        };
-        let response = self.send(built_request).await?;
+        let (response, sent_output_limit) = self
+            .send_chat_request(grok_headers.apply(builder), &payload, &payload, None)
+            .await?;
 
         let status = response.status();
         request_region
@@ -1150,13 +1116,106 @@ impl SamplingClient {
             .await
     }
 
+    /// Both chat paths must adapt the same payload. Only retry a rejected
+    /// HTTP request, never a stream that might already have emitted a tool call.
+    async fn send_chat_request<T: Serialize + Sync>(
+        &self,
+        builder: reqwest::RequestBuilder,
+        wire: &T,
+        payload: &ChatCompletionRequest,
+        mut timing: Option<&mut StreamSpanTiming>,
+    ) -> Result<(
+        reqwest::Response,
+        Option<crate::provider_compat::SentOutputLimit>,
+    )> {
+        let mut router_body = None;
+        let mut sent_limit = None;
+        let mut retry = None;
+        let request = if self.defaults.api_backend == ApiBackend::OpenRouter {
+            let mut body = serde_json::to_value(wire)?;
+            crate::provider_compat::prepare_openrouter_request(
+                &mut body,
+                payload
+                    .prompt_cache_key
+                    .as_deref()
+                    .or(payload.x_grok_conv_id.as_deref()),
+                self.defaults.context_window,
+                &self.defaults.openrouter,
+            );
+            sent_limit = self.sent_output_limit(&body);
+            retry = builder.try_clone();
+            let request = self.build_json_request(builder, &body).await?;
+            router_body = Some(body);
+            request
+        } else if let Some(dialect) =
+            crate::provider_compat::ChatDialect::of(&self.defaults.api_backend)
+        {
+            let mut body = serde_json::to_value(wire)?;
+            crate::provider_compat::prepare_dialect_request(
+                dialect,
+                &mut body,
+                self.defaults.supports_images,
+            );
+            self.build_json_request(builder, &body).await?
+        } else {
+            self.build_json_request(builder, wire).await?
+        };
+        let response = self
+            .execute_chat_request(request, timing.as_deref_mut())
+            .await?;
+        let status = response.status();
+        if matches!(status.as_u16(), 400 | 422)
+            && let (Some(mut body), Some(builder)) = (router_body, retry)
+            && extract_should_retry(response.headers()) != Some(false)
+        {
+            let model_metadata = extract_model_metadata(response.headers());
+            let retry_after_secs = extract_retry_after(response.headers());
+            let should_retry = extract_should_retry(response.headers());
+            let bytes = response.bytes().await?;
+            let message = user_facing_api_error_message(status, &bytes);
+            // An exact ceiling may be present only in the raw provider response.
+            // Let the existing retry loop use that limit before guessing a budget.
+            if !self.note_refused_output_limit(sent_limit.as_ref(), status, &bytes)
+                && crate::provider_compat::relax_openrouter_options(&mut body, &message)
+            {
+                tracing::info!(model = %self.defaults.model, "retrying rejected OpenRouter request with provider defaults");
+                sent_limit = self.sent_output_limit(&body);
+                let request = self.build_json_request(builder, &body).await?;
+                let response = self.execute_chat_request(request, timing).await?;
+                return Ok((response, sent_limit));
+            }
+            return Err(SamplingError::Api {
+                status,
+                message,
+                model_metadata,
+                retry_after_secs,
+                should_retry,
+                error_code: parse_error_code(&bytes),
+            });
+        }
+        Ok((response, sent_limit))
+    }
+
+    async fn execute_chat_request(
+        &self,
+        request: reqwest::Request,
+        timing: Option<&mut StreamSpanTiming>,
+    ) -> Result<reqwest::Response> {
+        if let Some(timing) = timing {
+            Self::log_request_headers(&request, "chat/completions");
+            self.execute_stream_request(request, timing).await
+        } else {
+            self.send(request).await
+        }
+    }
+
     /// Learn from an error response that refuses the output limit the request asked for.
     fn note_refused_output_limit(
         &self,
         sent: Option<&crate::provider_compat::SentOutputLimit>,
         status: reqwest::StatusCode,
         body: &[u8],
-    ) {
+    ) -> bool {
         if let Some(sent) = sent
             && crate::provider_compat::learn_output_limit_from_response(
                 sent,
@@ -1166,7 +1225,9 @@ impl SamplingClient {
             .is_some()
         {
             self.output_limit_lowered.store(true, Ordering::Relaxed);
+            return true;
         }
+        false
     }
 
     /// Serialize `payload` onto `builder` the way `RequestBuilder::json` does
@@ -1296,46 +1357,13 @@ impl SamplingClient {
         let http_request = grok_headers
             .apply(builder)
             .header(ACCEPT, HeaderValue::from_static("text/event-stream"));
-        let mut sent_output_limit = None;
-        let built_request = if self.defaults.api_backend == ApiBackend::OpenRouter {
-            let mut body =
-                serde_json::to_value(&streaming_request).map_err(SamplingError::Serialization)?;
-            crate::provider_compat::prepare_openrouter_request(
-                &mut body,
-                self.defaults.supports_tools,
-                payload
-                    .prompt_cache_key
-                    .as_deref()
-                    .or(payload.x_grok_conv_id.as_deref()),
-                self.defaults.context_window,
-                self.defaults.openrouter_reasoning,
-            );
-            sent_output_limit = self.sent_output_limit(&body);
-            self.build_json_request(http_request, &body).await?
-        } else if let Some(dialect) =
-            crate::provider_compat::ChatDialect::of(&self.defaults.api_backend)
-        {
-            let mut body =
-                serde_json::to_value(&streaming_request).map_err(SamplingError::Serialization)?;
-            crate::provider_compat::prepare_dialect_request(
-                dialect,
-                &mut body,
-                self.defaults.supports_images,
-            );
-            self.build_json_request(http_request, &body).await?
-        } else {
-            self.build_json_request(http_request, &streaming_request)
-                .await?
-        };
-
-        tracing::debug!(
-            url = %built_request.url(),
-            method = %built_request.method(),
-            "Sending chat/completions request"
-        );
-        Self::log_request_headers(&built_request, "chat/completions");
-        let response = self
-            .execute_stream_request(built_request, &mut span_timing)
+        let (response, sent_output_limit) = self
+            .send_chat_request(
+                http_request,
+                &streaming_request,
+                &payload,
+                Some(&mut span_timing),
+            )
             .await?;
 
         let status = response.status();
@@ -2789,6 +2817,148 @@ mod tests {
             model: "test-model".to_string(),
             context_window: 8192,
             ..Default::default()
+        }
+    }
+
+    /// Capture the actual HTTP bodies, including any retry before the stream opens.
+    async fn router_exchange(
+        streaming: bool,
+        backend: ApiBackend,
+        status: u16,
+        error: serde_json::Value,
+        reject_again: bool,
+    ) -> (Result<()>, Vec<serde_json::Value>) {
+        let bodies = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = bodies.clone();
+        let app = Router::new().route("/v1/chat/completions", post(move |bytes: Bytes| {
+            let error = error.clone();
+            let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            let mut requests = seen.lock().unwrap();
+            requests.push(body);
+            let reject = requests.len() == 1 || reject_again;
+            async move {
+                let response = axum::response::Response::builder();
+                if reject {
+                    response.status(status).header("content-type", "application/json")
+                        .body(axum::body::Body::from(error.to_string())).unwrap()
+                } else if streaming {
+                    response.header("content-type", "text/event-stream")
+                        .body(axum::body::Body::from("data: [DONE]\n\n")).unwrap()
+                } else {
+                    response.header("content-type", "application/json")
+                        .body(axum::body::Body::from(r#"{"id":"ok","object":"chat.completion","created":1,"model":"fixture","choices":[]}"#)).unwrap()
+                }
+            }
+        }));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let client = SamplingClient::new(SamplerConfig {
+            base_url: format!("http://{addr}/v1"),
+            api_backend: backend,
+            context_window: 262144,
+            ..minimal_config()
+        })
+        .unwrap();
+        let mut request = ChatCompletionRequest::new(
+            "moonshotai/kimi-k3.2-flash",
+            vec![ChatRequestMessage::user("Check the tests")],
+        );
+        request.max_tokens = Some(131072);
+        request.temperature = Some(0.1);
+        request.top_p = Some(0.8);
+        request.reasoning_effort = Some(xai_grok_sampling_types::ReasoningEffort::High);
+        request.prompt_cache_key = Some("session".into());
+        request.tools = Some(vec![
+            xai_grok_sampling_types::types::ToolDefinition::function(
+                "read",
+                Some("Read a file"),
+                serde_json::json!({"type":"object"}),
+            ),
+        ]);
+        let result = if streaming {
+            client.chat_completion_stream(request).await.map(|_| ())
+        } else {
+            client.chat_completion(request).await.map(|_| ())
+        };
+        server.abort();
+        let requests = std::mem::take(&mut *bodies.lock().unwrap());
+        (result, requests)
+    }
+
+    #[tokio::test]
+    async fn openrouter_kimi_retries_a_rejected_parameter_once_on_both_chat_paths() {
+        use serde_json::json;
+        let raw = json!({"error":{"message":"Only temperature=1 is supported for this model"}});
+        for streaming in [false, true] {
+            let error = json!({"error":{"message":"Provider returned error","code":400,
+                "metadata":{"raw":raw.to_string(), "provider_name":"Moonshot"}}});
+            let (result, bodies) =
+                router_exchange(streaming, ApiBackend::OpenRouter, 400, error, false).await;
+            result.unwrap();
+            let [first, retry] = bodies.as_slice() else {
+                panic!("expected exactly one retry")
+            };
+            assert_eq!(first["model"], "moonshotai/kimi-k3.2-flash");
+            assert!(first.get("temperature").is_some());
+            assert!(retry.get("temperature").is_none());
+            assert_eq!(retry.get("stream").is_some(), streaming);
+            for key in [
+                "model",
+                "messages",
+                "tools",
+                "session_id",
+                "max_tokens",
+                "top_p",
+                "reasoning",
+                "stream_options",
+            ] {
+                assert_eq!(first.get(key), retry.get(key), "{key}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn openrouter_opaque_400_retries_once_but_never_switches_models_or_drops_tools() {
+        let error = serde_json::json!({"error":{"message":"Provider returned error","code":400}});
+        let (result, bodies) =
+            router_exchange(true, ApiBackend::OpenRouter, 400, error, true).await;
+        assert!(matches!(
+            result,
+            Err(SamplingError::Api {
+                status: reqwest::StatusCode::BAD_REQUEST,
+                ..
+            })
+        ));
+        let [first, retry] = bodies.as_slice() else {
+            panic!("unbounded retry")
+        };
+        assert_eq!(first["max_tokens"], 131072);
+        assert_eq!(retry["max_tokens"], 8192);
+        assert!(retry.get("reasoning").is_none());
+        assert!(retry.get("temperature").is_none());
+        assert_eq!(first["tools"], retry["tools"]);
+        assert_eq!(first["model"], retry["model"]);
+    }
+
+    #[tokio::test]
+    async fn openrouter_does_not_retry_auth_limits_malformed_input_or_other_backends() {
+        for (backend, status, message) in [
+            (ApiBackend::OpenRouter, 400, "Invalid message role"),
+            (
+                ApiBackend::OpenRouter,
+                400,
+                "Maximum context length exceeded",
+            ),
+            (ApiBackend::OpenRouter, 401, "Provider returned error"),
+            (ApiBackend::OpenRouter, 402, "Provider returned error"),
+            (ApiBackend::OpenRouter, 429, "Provider returned error"),
+            (ApiBackend::ChatCompletions, 400, "Provider returned error"),
+        ] {
+            let error = serde_json::json!({"error":{"message":message, "code":status}});
+            let (result, bodies) = router_exchange(false, backend, status, error, false).await;
+            assert!(result.is_err(), "{status} {message}");
+            assert_eq!(bodies.len(), 1);
         }
     }
 

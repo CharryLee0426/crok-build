@@ -563,6 +563,7 @@ struct ErrorResponse {
 #[derive(Debug, Deserialize)]
 struct ErrorBody {
     message: Option<String>,
+    metadata: Option<serde_json::Value>,
     #[serde(rename = "type")]
     kind: Option<String>,
     /// Semantic code (e.g. [`INVALID_IMAGE_ERROR_CODE`]), distinct from the `type` slot.
@@ -601,15 +602,62 @@ struct ParsedError {
     code: Option<ApiErrorCode>,
 }
 
+/// OpenRouter may wrap an upstream validation error as JSON inside a string.
+/// Only surface the structured message, never the raw body or request metadata.
+fn provider_detail(metadata: &serde_json::Value) -> Option<String> {
+    let raw = metadata.get("raw")?;
+    let decoded;
+    let inner = if let Some(text) = raw.as_str() {
+        decoded = serde_json::from_str::<serde_json::Value>(text).ok()?;
+        &decoded
+    } else {
+        raw
+    };
+    let message = inner
+        .pointer("/error/message")
+        .or_else(|| inner.get("message"))?
+        .as_str()?
+        .trim();
+    let lower = message.to_ascii_lowercase();
+    if message.is_empty()
+        || message.starts_with('<')
+        || message.starts_with('{')
+        || [
+            "</",
+            "bearer ",
+            "sk-",
+            "api_key",
+            "api-key",
+            "authorization",
+            "data:image/",
+        ]
+        .iter()
+        .any(|s| lower.contains(s))
+    {
+        return None;
+    }
+    Some(truncate_user_error(
+        &message.split_whitespace().collect::<Vec<_>>().join(" "),
+    ))
+}
+
 /// Extract the error fields from either error format.
 fn try_parse_error(data: &str) -> Option<ParsedError> {
     if let Ok(resp) = serde_json::from_str::<ErrorResponse>(data) {
+        let mut message = resp
+            .error
+            .message
+            .unwrap_or_else(|| "unknown error".to_string());
+        if message
+            .trim()
+            .eq_ignore_ascii_case("provider returned error")
+            && let Some(detail) = resp.error.metadata.as_ref().and_then(provider_detail)
+        {
+            message = detail;
+        }
         return Some(ParsedError {
             error_type: resp.error.kind.unwrap_or_else(|| "unknown".to_string()),
-            message: resp
-                .error
-                .message
-                .unwrap_or_else(|| "unknown error".to_string()),
+            message,
             code: resp.error.code.as_deref().map(ApiErrorCode::parse),
         });
     }
@@ -773,6 +821,50 @@ fn message_looks_overloaded(message: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn openrouter_structured_provider_errors_survive_http_and_stream_wrapping() {
+        use serde_json::json;
+        let raw = json!({"error":{"message":"Unsupported temperature", "private":"never display"}});
+        for detail in [
+            raw.clone(),
+            json!(raw.to_string()),
+            json!({"message":"Unsupported temperature"}),
+        ] {
+            let body = json!({"error":{"code":400, "message":"Provider returned error",
+                "metadata":{"raw":detail, "user_id":"private-id"}}})
+            .to_string();
+            assert_eq!(
+                user_facing_api_error_message(StatusCode::BAD_REQUEST, body.as_bytes()),
+                "Unsupported temperature"
+            );
+            assert!(
+                matches!(try_parse_stream_error(&body), Some(SamplingError::StreamError { message, .. }) if message == "Unsupported temperature")
+            );
+        }
+    }
+
+    #[test]
+    fn openrouter_provider_detail_is_bounded_and_never_dumps_raw_metadata() {
+        use serde_json::json;
+        let display = |raw| {
+            let body =
+                json!({"error":{"message":"Provider returned error", "metadata":{"raw":raw}}});
+            parse_error_bytes(body.to_string().as_bytes())
+        };
+        for raw in [
+            json!("raw internal log"),
+            json!({"request":"secret"}),
+            json!({"message":"<html>Oops</html>"}),
+            json!({"message":"Bearer secret"}),
+            json!({"message":"key sk-test"}),
+        ] {
+            assert_eq!(display(raw), "Provider returned error");
+        }
+        let long = display(json!({"message":"é".repeat(600)}));
+        assert_eq!(long.chars().count(), MAX_USER_ERROR_BODY_CHARS + 1);
+        assert!(long.ends_with('…'));
+    }
 
     #[test]
     fn overloaded_detects_stream_and_api_shapes() {

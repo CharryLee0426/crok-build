@@ -519,6 +519,19 @@ fn refuse_with_a_400(limit: u64) -> axum::response::Response {
         .into_response()
 }
 
+/// Some endpoints send plain text that should never be displayed verbatim.
+fn refuse_with_plain_metadata(limit: u64) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    (
+        StatusCode::BAD_REQUEST,
+        axum::Json(json!({"error": {
+            "message": "Provider returned error", "code": 400,
+            "metadata": {"raw": format!("max_tokens must be at most {limit}")},
+        }})),
+    )
+        .into_response()
+}
+
 /// `model` on the stand-in, listed with twice the output its provider takes.
 fn listed_too_high(base_url: String, model: &str) -> SamplerConfig {
     SamplerConfig {
@@ -541,6 +554,11 @@ async fn a_refused_output_limit_is_learned_and_the_turn_sent_again_at_once() {
             262_144,
         ),
         ("fixture-refuses/with-a-400", refuse_with_a_400, 16_384),
+        (
+            "fixture-refuses/plain-limit",
+            refuse_with_plain_metadata,
+            32_768,
+        ),
     ] {
         let (server, asked) = output_limit_server(limit, refuse).await;
         let (event_tx, mut event_rx) = mpsc::unbounded_channel();

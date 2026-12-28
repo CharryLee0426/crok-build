@@ -294,7 +294,7 @@ pub struct ComputerParams {
     pub app_notes: bool,
     /// Show the Skydive-style floating companion cursor overlay (Crok Desktop).
     pub show_companion: bool,
-    /// Companion follows cursor when idle (Crok Desktop).
+    /// Companion status follows the pointer between actions (Crok Desktop).
     pub follow_cursor: bool,
     /// Show the menu-bar quick companion icon & popover (Crok Desktop).
     pub menu_bar_companion: bool,

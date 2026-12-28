@@ -330,6 +330,13 @@ final class ComputerBuddyModel: ObservableObject {
     @Published private(set) var burstStart: Double?
     @Published private(set) var ripple: (point: CGPoint, time: Double)?
 
+    // The overlay stays mounted for speech, status, and approvals. A bridge or
+    // instant command may point or draw without starting a planner run.
+    var showsCursor: Bool {
+        guard visible, state != .waiting, state != .paused, state != .error else { return false }
+        return state == .working || flight != nil || tracePath != nil || holdUntil != nil
+    }
+
     var followPointer = true
     var pillRect: CGRect?
     var onStop: (() -> Void)?
@@ -342,6 +349,7 @@ final class ComputerBuddyModel: ObservableObject {
     private var velocity = CGPoint.zero
     private var lastAdvance: Double = 0
     private var lastStateChange: Double = 0
+    private var stateRevision: UInt = 0
     private var errorStart: Double?
     private var stateReset: Double?
     private var rawLevel: Double = 0
@@ -370,7 +378,11 @@ final class ComputerBuddyModel: ObservableObject {
     }
 
     func set(state s: ComputerBuddyState, text: String? = nil) {
+        stateRevision &+= 1
         let changed = s != state
+        if s == .paused || s == .error {
+            cancelMotion()
+        }
         state = s
         labelText = text ?? s.word
         if changed { lastStateChange = Self.now }
@@ -380,6 +392,15 @@ final class ComputerBuddyModel: ObservableObject {
         if s != .waiting, let c = confirm {
             confirm = nil
             onConfirm?(c.id, false)
+        }
+    }
+
+    func beginObservation() -> () -> Void {
+        set(state: .working, text: L10n.t("device_state_observing", "Looking…"))
+        let revision = stateRevision
+        return { [weak self] in
+            guard let self, self.stateRevision == revision else { return }
+            self.set(state: .idle)
         }
     }
 
@@ -414,7 +435,8 @@ final class ComputerBuddyModel: ObservableObject {
         }
         confirm = nil
         onConfirm?(c.id, approved)
-        set(state: approved ? .working : .idle)
+        // Approval alone does not mean an action started. The client may disconnect.
+        set(state: .idle)
     }
 
     func hoverConfirm(_ inside: Bool) {
@@ -456,6 +478,17 @@ final class ComputerBuddyModel: ObservableObject {
     }
 
     func clickRipple(at p: CGPoint) { ripple = (p, Self.now) }
+
+    func cancelMotion() {
+        clearHold()
+        flight = nil
+        landing.removeAll()
+        ripple = nil
+        pose.trail = []
+        pose.tilt = 0
+        pose.scale = 1
+        velocity = .zero
+    }
 
     func clearHold() {
         holdUntil = nil
@@ -846,7 +879,7 @@ private struct ComputerOverlayRootView: View {
         let onThisScreen = CGRect(origin: .zero, size: size).insetBy(dx: -60, dy: -60).contains(tip)
         ZStack(alignment: .topLeading) {
             Color.clear
-            if !pose.trail.isEmpty && !ComputerTheme.Motion.reduce {
+            if model.showsCursor && !pose.trail.isEmpty && !ComputerTheme.Motion.reduce {
                 Canvas { ctx, _ in
                     for d in pose.trail {
                         let p = local(d.point)
@@ -856,7 +889,7 @@ private struct ComputerOverlayRootView: View {
                 }
                 .allowsHitTesting(false)
             }
-            if let r = model.ripple {
+            if model.visible, let r = model.ripple {
                 let k = max(0, (pose.time - r.time) / 0.6)
                 Circle().stroke(ComputerTheme.Palette.canopy, lineWidth: 2)
                     .frame(width: 26, height: 26)
@@ -866,12 +899,14 @@ private struct ComputerOverlayRootView: View {
                     .allowsHitTesting(false)
             }
             if model.visible && onThisScreen {
-                ComputerBuddyView(state: model.state, micLevel: model.micLevel, time: pose.time,
-                                  breath: pose.breath, burst: model.burstStart.map { pose.time - $0 })
-                    .scaleEffect(pose.scale, anchor: UnitPoint(x: 16 / 28, y: 16 / 28))
-                    .rotationEffect(.degrees(pose.tilt), anchor: UnitPoint(x: 16 / 28, y: 16 / 28))
-                    .position(x: tip.x - 3 + 14 + pose.shake, y: tip.y - 3 + 14)
-                    .allowsHitTesting(false)
+                if model.showsCursor {
+                    ComputerBuddyView(state: model.state, micLevel: model.micLevel, time: pose.time,
+                                      breath: pose.breath, burst: model.burstStart.map { pose.time - $0 })
+                        .scaleEffect(pose.scale, anchor: UnitPoint(x: 16 / 28, y: 16 / 28))
+                        .rotationEffect(.degrees(pose.tilt), anchor: UnitPoint(x: 16 / 28, y: 16 / 28))
+                        .position(x: tip.x - 3 + 14 + pose.shake, y: tip.y - 3 + 14)
+                        .allowsHitTesting(false)
+                }
                 if let b = model.bubble {
                     let flip = center.x + 24 + 240 > size.width
                     let w: CGFloat = 264, h: CGFloat = 140
@@ -934,6 +969,7 @@ final class ComputerOverlayController {
                 forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
             ) { [weak self] _ in
                 Task { @MainActor [weak self] in
+                    guard self?.timer != nil else { return }
                     self?.drawing.rebuild()
                     self?.rebuild()
                 }
@@ -943,6 +979,10 @@ final class ComputerOverlayController {
 
     func hide() {
         model.answerConfirm(false)
+        model.cancelMotion()
+        model.set(state: .idle)
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        observer = nil
         timer?.invalidate()
         timer = nil
         panels.forEach { $0.orderOut(nil) }

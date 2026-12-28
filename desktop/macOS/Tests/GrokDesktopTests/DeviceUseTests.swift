@@ -417,6 +417,70 @@ final class ComputerUseCoreTests: XCTestCase {
         }
     }
 
+    func testCompanionCursorRequiresWorkRegardlessOfPointerFollowing() {
+        let model = ComputerBuddyModel()
+        XCTAssertFalse(model.showsCursor)
+        for follows in [false, true] {
+            model.followPointer = follows
+            for state in ComputerBuddyState.allCases {
+                model.set(state: state)
+                model.advance(pointer: CGPoint(x: 80, y: 120))
+                XCTAssertEqual(model.showsCursor, state == .working, state.rawValue)
+                model.visible = false
+                XCTAssertFalse(model.showsCursor)
+                model.visible = true
+            }
+        }
+    }
+
+    func testStandaloneGuideIsVisibleOnlyUntilItFinishesOrIsStopped() {
+        let model = ComputerBuddyModel()
+        let target = CGPoint(x: 50, y: 90)
+        model.point(to: target, hold: 1)
+        XCTAssertTrue(model.showsCursor)
+        model.advance(pointer: .zero, now: ComputerBuddyModel.now + 3)
+        XCTAssertFalse(model.showsCursor)
+        for interruption in [ComputerBuddyState.paused, .error] {
+            model.set(state: .working)
+            model.point(to: target)
+            model.set(state: interruption)
+            XCTAssertFalse(model.showsCursor)
+            model.set(state: .idle)
+            XCTAssertFalse(model.showsCursor)
+            XCTAssertTrue(model.pose.trail.isEmpty)
+            XCTAssertNil(model.ripple)
+        }
+    }
+
+    func testObservationCleanupDoesNotHideLaterWorkOrLeaveAnIdleCursor() {
+        let model = ComputerBuddyModel()
+        let first = model.beginObservation()
+        XCTAssertTrue(model.showsCursor)
+        let next = model.beginObservation()
+        first()
+        XCTAssertTrue(model.showsCursor)
+        next()
+        XCTAssertFalse(model.showsCursor)
+        let finish = model.beginObservation()
+        model.set(state: .working, text: "Clicking")
+        finish()
+        XCTAssertTrue(model.showsCursor)
+        XCTAssertEqual(model.labelText, "Clicking")
+    }
+
+    func testApprovalAndSpeechRemainAvailableWithoutAnIdleCursor() {
+        let model = ComputerBuddyModel()
+        model.say("Ready")
+        XCTAssertNotNil(model.bubble)
+        XCTAssertFalse(model.showsCursor)
+        model.requestConfirm(id: "pending", summary: "Proceed?")
+        XCTAssertNotNil(model.confirm)
+        XCTAssertFalse(model.showsCursor)
+        model.answerConfirm(false)
+        XCTAssertNil(model.confirm)
+        XCTAssertFalse(model.showsCursor)
+    }
+
     func testBridgeConstantTimeEqualAndConfirmSettleAntiSelfClick() {
         XCTAssertTrue(ComputerUseBridge.constantTimeEqual("deadbeef", "deadbeef"))
         XCTAssertFalse(ComputerUseBridge.constantTimeEqual("deadbeef", "deadbeee"))
@@ -448,6 +512,22 @@ final class ComputerUseCoreTests: XCTestCase {
         XCTAssertEqual(results.count, 1)
         XCTAssertEqual(results.first?.0, "c1")
         XCTAssertEqual(results.first?.1, true)
+        XCTAssertFalse(model.showsCursor, "Approval itself is not an action")
+    }
+
+    func testOpenRouterFastStreamUsesProviderTemperatureAndKeepsScreenInput() throws {
+        for provider in ["openrouter", "openai"] {
+            let endpoint = ComputerFastStreamEndpoint(providerName: provider, format: .openAICompatible,
+                url: URL(fileURLWithPath: "/unused"), apiKey: "fixture", model: "moonshotai/kimi-k3.2-flash", extraHeaders: [:])
+            let request = try ComputerFastStreamPlanner.buildURLRequest(endpoint: endpoint,
+                systemPrompt: "system", userPrompt: "goal", jpegData: Data([0]), mimeType: "image/jpeg")
+            let data = try XCTUnwrap(request.httpBody)
+            let body = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            XCTAssertEqual(body["temperature"] != nil, provider != "openrouter")
+            XCTAssertEqual(body["model"] as? String, endpoint.model)
+            XCTAssertEqual(body["stream"] as? Bool, true)
+            XCTAssertTrue(String(decoding: data, as: UTF8.self).contains("image_url"))
+        }
     }
 
     func testCancelledLiveStartDoesNotTouchTheBackend() async throws {

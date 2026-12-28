@@ -64,7 +64,7 @@ fn new_filtered_debouncer<F: notify_debouncer_mini::DebounceEventHandler>(
 pub enum ConfigChangeEvent {
     AuthChanged,
     GlobalConfigChanged,
-    /// `~/.grok/models_cache.json` changed — the on-disk `/v1/models` catalog cache was rewritten, possibly by **another** grok process sharing the same `~/.grok` (the writer may also be this process; the [`ModelsManager`](crate::agent::remote_config::ModelsManager) dedupes by content before applying).
+    /// The xAI or OpenRouter catalog cache was rewritten, possibly by **another** grok process sharing the same `~/.grok` (the writer may also be this process; the [`ModelsManager`](crate::agent::remote_config::ModelsManager) dedupes by content before applying).
     ModelsCacheChanged,
     ProjectConfigChanged {
         path: PathBuf,
@@ -80,7 +80,7 @@ pub enum ConfigChangeEvent {
     HomeClaudeJsonChanged,
 }
 
-/// Watches `~/.grok/` for `auth.json`, `config.toml`, and `models_cache.json` changes, plus any extra paths (project `.grok/config.toml`, `.mcp.json`, etc.) provided at startup.
+/// Watches `~/.grok/` for `auth.json`, `config.toml`, and model catalog changes, plus any extra paths (project `.grok/config.toml`, `.mcp.json`, etc.) provided at startup.
 /// Uses `notify-debouncer-mini` for built-in debounce that coalesces rapid editor writes (including write-then-rename patterns). Self-write suppression is intentionally omitted.
 /// When the agent writes `auth.json` or `config.toml`, the watcher fires and the [`ConfigReloader`](super::reloader::ConfigReloader) re-reads it. The reloader's own content-based deduplication (auth key hash, toml value comparison) skips the update when nothing actually changed.
 pub struct ConfigFileWatcher {
@@ -320,7 +320,9 @@ fn classify_watched_path(
         Some("config.toml") if parent == Some(grok_home) => {
             Some(ConfigChangeEvent::GlobalConfigChanged)
         }
-        Some("models_cache.json") if parent == Some(grok_home) => {
+        Some("models_cache.json" | crate::agent::builtin_providers::OPENROUTER_CACHE_FILE)
+            if parent == Some(grok_home) =>
+        {
             Some(ConfigChangeEvent::ModelsCacheChanged)
         }
         Some("config.toml") => Some(ConfigChangeEvent::ProjectConfigChanged {
@@ -1657,6 +1659,24 @@ mod tests {
         assert!(!watcher.watched_cwds.contains(p));
         watcher.unwatch_path(p);
         assert!(!watcher.watched_cwds.contains(p));
+    }
+
+    #[test]
+    fn openrouter_refresh_watches_only_the_home_catalog() {
+        let home = Path::new("/home/test/.crok");
+        for name in ["models_cache.json", "openrouter-models.json"] {
+            assert!(matches!(
+                classify_watched_path(&home.join(name), home, None, None),
+                Some(ConfigChangeEvent::ModelsCacheChanged)
+            ));
+            assert!(
+                classify_watched_path(&home.join("project").join(name), home, None, None).is_none()
+            );
+        }
+        assert!(
+            classify_watched_path(&home.join("openrouter-models.json.tmp"), home, None, None)
+                .is_none()
+        );
     }
 
     /// An external `config.toml` referent must classify as global, not project.

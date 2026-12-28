@@ -4,7 +4,9 @@ Crok connects to custom model endpoints for alternative providers, self-hosted m
 
 ## OpenRouter model discovery
 
-After `crok login openrouter`, or when `OPENROUTER_API_KEY` is set, Crok fetches OpenRouter's public model catalog on startup when its cache is older than one hour. Running agents check hourly and update the `/model` picker automatically. Newly published models appear without a software update. The last successful catalog is retained during network failures in `~/.crok/openrouter-models.json`; credential values are never stored in this cache. `[features] remote_fetch = false` disables automatic network refresh.
+Sign in with `crok login openrouter` or set `OPENROUTER_API_KEY`. Crok discovers new chat models from OpenRouter’s public catalog without a software update or per-model configuration. You can use a new model by its full ID even before the next refresh.
+
+The catalog expires one hour after a successful fetch. Running agents refresh the picker at expiry. If a refresh fails, they keep the last usable catalog and check again in five minutes. Crok stores model metadata in `~/.crok/openrouter-models.json` and keeps credentials separate. Running agents also watch that file for updates from `crok models --refresh`. Set `[features] remote_fetch = false` to disable automatic network refresh.
 
 ```bash
 crok models             # list available models
@@ -14,7 +16,11 @@ crok --model openrouter/<provider>/<model>
 
 OpenRouter model IDs in the picker have an `openrouter/` prefix; requests use the original provider/model slug. All text-output chat models are included, including those without tool support. Models without tools can answer prompts but cannot run coding actions. Image-only, audio-only, embedding, and other non-chat models are outside this coding agent's text conversation interface.
 
-Catalog metadata supplies context limits, output limits, and capabilities. User `[model.*]` overrides take precedence over discovery. To choose a default:
+Crok uses the catalog’s context and output limits, tool support, image inputs, sampling parameters, and reasoning efforts. A malformed catalog entry does not block other models. Models with missing capability information use provider defaults where possible. Text-only models receive a note in place of each image.
+
+When an endpoint rejects a sampling option before a response starts, Crok can retry once with provider defaults. If the provider returns only a generic HTTP 400 or 422 error, the retry also limits output to at most 8,192 tokens for that request. Crok keeps the same model and tool definitions. Account permissions, credit limits, and provider availability still apply.
+
+User `[model.*]` overrides take precedence over discovered defaults. To choose a default model, set `[models] default` as shown below.
 
 ```toml
 [models]

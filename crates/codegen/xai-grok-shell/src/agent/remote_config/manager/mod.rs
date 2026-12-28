@@ -802,9 +802,18 @@ impl ModelsManager {
         }
     }
 
-    /// Hot-reload the catalog from `~/.grok/models_cache.json` after an external write (config-watcher detected).
+    /// A CLI refresh should reach already running pickers without waiting
+    /// for the next timer or triggering another network request.
     pub(crate) fn reload_from_disk_cache(&self) {
+        use crate::agent::builtin_providers::{enabled, openrouter_cache_path};
+        use xai_grok_login::provider_auth::ModelProvider;
         self.reload_from_cache_manager(&self.inner.cache);
+        if enabled(&self.inner.cfg.read(), ModelProvider::OpenRouter)
+            && xai_grok_models::openrouter::reload_cached_models(&openrouter_cache_path())
+                .unwrap_or(false)
+        {
+            self.rebuild_provider_catalog();
+        }
     }
 
     fn reload_from_cache_manager(&self, cache: &ModelsCacheManager) {
@@ -942,23 +951,22 @@ impl ModelsManager {
     /// OpenRouter publishes new models independently of xAI catalog etags.
     /// A weak reference lets this timer stop after the agent is dropped.
     pub(crate) fn start_provider_refresh_watcher(&self) {
+        use crate::agent::builtin_providers::{provider_refresh_delay, take_refresh_owed};
         let weak = Arc::downgrade(&self.inner);
+        let mut wait = if take_refresh_owed() {
+            std::time::Duration::ZERO
+        } else {
+            provider_refresh_delay(&self.inner.cfg.read())
+        };
         tokio::spawn(async move {
-            // A start that went on with saved model lists due a refresh
-            // (`warm_catalog_at_start`) has them fetched now, behind it.
-            let mut wait = if crate::agent::builtin_providers::take_refresh_owed() {
-                std::time::Duration::ZERO
-            } else {
-                xai_grok_models::openrouter::CACHE_TTL
-            };
             loop {
                 tokio::time::sleep(wait).await;
-                wait = xai_grok_models::openrouter::CACHE_TTL;
                 let Some(inner) = weak.upgrade() else {
                     break;
                 };
                 let manager = Self { inner };
                 manager.refresh_provider_catalog().await;
+                wait = provider_refresh_delay(&manager.inner.cfg.read());
             }
         });
     }
@@ -968,6 +976,10 @@ impl ModelsManager {
     pub(crate) async fn refresh_provider_catalog(&self) {
         let cfg = self.inner.cfg.read().clone();
         crate::agent::builtin_providers::warm_catalog(&cfg).await;
+        self.rebuild_provider_catalog();
+    }
+
+    fn rebuild_provider_catalog(&self) {
         let cfg = self.inner.cfg.read().clone();
         if self.inner.user_selected_model.load(Ordering::Relaxed) {
             self.apply_config(cfg);

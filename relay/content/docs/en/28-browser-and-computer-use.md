@@ -71,7 +71,9 @@ Pages cannot stop the work with a dialog: alerts are accepted, confirmations and
 
 ## The Computer (macOS)
 
-The `computer` tool brings a Skydive / Freefall-style desktop companion and automation engine to both **Crok Desktop** and the **terminal TUI** (macOS only). It sees live screen frames, reads Accessibility `#N` UI element tables, executes zero-LLM instant commands, renders a floating 60 Hz companion cursor and guide markup on screen, and gives you instant user-priority control with a global **Esc × 2** kill switch.
+The `computer` tool brings a Skydive / Freefall-style desktop companion and automation engine to both **Crok Desktop** and the **terminal TUI** (macOS only). It sees live screen frames, reads Accessibility `#N` UI element tables, executes zero-LLM instant commands, draws guides on screen, and gives you instant user-priority control with a global **Esc × 2** kill switch.
+
+The orange companion cursor appears while Crok works, including when it points to a target or draws a guide. You can leave Computer Use enabled without a second cursor following your mouse. Status messages and approval controls remain available.
 
 ### Four Execution Modes
 
@@ -197,14 +199,14 @@ auto_observe_after_act = true          # reactively wait for screen settle and a
 companion_speed = "fast"               # "slow" | "normal" | "fast" (companion cursor flight speed)
 live_backend = "auto"                  # "auto" | "gemini" | "openai" | "fast" (Live WebSocket or SSE Fast Stream)
 # live_model = "gemini-2.5-flash-native-audio-preview-12-2025"  # optional override for Live WebSocket model
-# fast_stream_model = "google/gemini-2.5-flash"                 # optional override for Fast SSE Stream model
+# fast_stream_model = "google/gemini-3.5-flash-lite"            # OpenRouter default for Fast Stream
 live_audio_out = true                  # play native voice replies during Live WebSocket sessions with barge-in
 speak_replies = false                  # opt-in macOS on-device speech for companion replies
 drawings_visible = true                # let the model see its own guide drawings in full-screen frames
 stale_ms = 1500                        # drop actions on frames older than this when local pixels changed
 app_notes = true                       # include per-app hints from $CROK_HOME/computer-app-notes.json
 show_companion = true                  # floating Skydive teardrop companion overlay (Crok Desktop)
-follow_cursor = true                   # companion rests near pointer when idle (Crok Desktop)
+follow_cursor = true                   # status follows pointer between actions (Crok Desktop)
 menu_bar_companion = true              # menu bar icon and quick command popover (Crok Desktop)
 ```
 
@@ -223,6 +225,7 @@ Every key is listed in the [Configuration Reference](26-config-reference.md).
 | "No one answered … within 120 s" | The dialog may be behind other windows or on another desktop. Try again and look for it in Chrome. |
 | The browser asks you to sign in again | With `profile = "crok"`, Crok's browser has its own profile: sign in once in its window, or use `profile = "user"` to work in your own browser. |
 | Computer screenshots fail or show only the desktop | Grant Screen Recording to the app Crok runs in, then quit and reopen that app. |
+| Fast Stream returns HTTP 404 from OpenRouter | Fast Stream selects its own model independently of the chat picker. In `~/.crok/config.toml` under `[toolset.computer]`, remove an outdated `fast_stream_model` override or set it to an available vision model such as `"google/gemini-3.5-flash-lite"`. Restart Crok. If the notice mentions a data policy, check your OpenRouter provider settings. |
 | Clicks and typing do nothing | Grant Accessibility to the app Crok runs in, or check whether `[toolset.computer] mode` is `dry-run` or `guide`. |
 | "drive_consent_required" when using Drive mode | Turn on **Allow Drive mode** in Crok Desktop Settings or run `/computer-use drive-consent on`. |
 | Esc × 2 or mouse takeover does not interrupt | Grant **Input Monitoring** to Crok Desktop (or your terminal app) in **System Settings → Privacy & Security**. |

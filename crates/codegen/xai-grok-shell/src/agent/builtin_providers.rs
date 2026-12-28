@@ -74,7 +74,7 @@ pub(crate) fn provider_auth_methods(
 }
 
 /// The saved model lists, by file name in the crok home.
-const OPENROUTER_CACHE_FILE: &str = "openrouter-models.json";
+pub(crate) const OPENROUTER_CACHE_FILE: &str = "openrouter-models.json";
 const DEEPSEEK_CACHE_FILE: &str = "deepseek-models.json";
 const ANTHROPIC_CACHE_FILE: &str = "anthropic-models.json";
 const META_CACHE_FILE: &str = "meta-models.json";
@@ -214,6 +214,10 @@ pub async fn refresh_openrouter_models(cfg: &Config, force: bool) -> anyhow::Res
     if !enabled(cfg, ModelProvider::OpenRouter) && !force {
         return Ok(0);
     }
+    // Startup, model-list requests and the timer can all arrive together.
+    // Recheck the shared cache after the first fetch instead of racing it.
+    static REFRESH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _guard = REFRESH.lock().await;
     let models = openrouter::refresh_models(
         &xai_grok_http::shared_client(),
         &openrouter_cache_path(),
@@ -313,6 +317,24 @@ pub(crate) async fn warm_catalog(cfg: &Config) {
     }
 }
 
+/// Schedule against the last successful fetch. Starting an agent shortly
+/// before expiry must not postpone discovery by another full TTL.
+pub(crate) fn provider_refresh_delay(cfg: &Config) -> std::time::Duration {
+    if !crate::util::config::resolve_remote_fetch_enabled()
+        || !enabled(cfg, ModelProvider::OpenRouter)
+    {
+        return openrouter::CACHE_TTL;
+    }
+    let remaining = openrouter::refresh_due_in(&openrouter_cache_path());
+    if remaining.is_zero() {
+        // A failed automatic refresh keeps the old timestamp. Retry soon
+        // without spinning on an offline or unavailable endpoint.
+        std::time::Duration::from_secs(5 * 60)
+    } else {
+        remaining
+    }
+}
+
 /// What a start does about the providers' model lists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CatalogAtStart {
@@ -325,9 +347,8 @@ pub(crate) enum CatalogAtStart {
     FetchFirst,
 }
 
-/// Decides from the saved lists alone, without a request. A list's age is its file's: only the
-/// choice between [`CatalogAtStart::Fresh`] and [`CatalogAtStart::RefreshBehind`] hangs on it, and
-/// the refresh itself goes by the time recorded inside.
+/// Decides from the saved lists alone. Check the recorded OpenRouter timestamp
+/// as well as the file age so copying a cache cannot prolong its lifetime.
 pub(crate) fn catalog_at_start(cfg: &Config) -> CatalogAtStart {
     catalog_at_start_in(cfg, &xai_grok_config::grok_home())
 }
@@ -372,7 +393,10 @@ fn catalog_at_start_in(cfg: &Config, home: &std::path::Path) -> CatalogAtStart {
             .ok()
             .and_then(|modified| modified.elapsed().ok())
             .is_some_and(|age| age < openrouter::CACHE_TTL);
-        if !recent {
+        if !recent
+            || (path.ends_with(OPENROUTER_CACHE_FILE)
+                && openrouter::refresh_due_in(&path).is_zero())
+        {
             state = CatalogAtStart::RefreshBehind;
         }
     }
@@ -454,35 +478,38 @@ pub(crate) fn meta_models() -> Vec<MetaModel> {
     meta::read_cached_models(&meta_cache_path()).unwrap_or_else(|_| meta::builtin_models())
 }
 
-/// Whether tools apply to `model` on `backend`, where the provider's catalog says.
-/// Only OpenRouter lists models without them.
-pub(crate) fn tool_support(backend: &ApiBackend, model: &str) -> Option<bool> {
-    (*backend == ApiBackend::OpenRouter)
-        .then(|| {
-            cached_models()
-                .iter()
-                .find(|entry| entry.id == model)
-                .map(OpenRouterModel::supports_tools)
-        })
-        .flatten()
-}
-
-/// Whether `model` on `backend` reasons and the least effort it takes, where the provider's catalog
-/// says. Only OpenRouter's is read: there the sampler gives a reasoning model's short calls room to
-/// reason, at that effort.
-pub(crate) fn reasoning_support(
+/// Read all capabilities together so a refresh cannot mix two generations
+/// of metadata on the same request.
+pub(crate) fn openrouter_capabilities(
     backend: &ApiBackend,
     model: &str,
-) -> (Option<bool>, Option<ReasoningEffort>) {
+) -> xai_grok_sampler::config::OpenRouterCapabilities {
     if *backend != ApiBackend::OpenRouter {
-        return (None, None);
+        return Default::default();
     }
-    cached_models()
-        .iter()
-        .find(|entry| entry.id == model)
-        .map_or((None, None), |entry| {
-            (Some(entry.supports_reasoning()), lightest_effort(entry))
-        })
+    openrouter::cached_model(&openrouter_cache_path(), model)
+        .map(catalog_capabilities)
+        .unwrap_or_default()
+}
+
+fn catalog_capabilities(
+    model: OpenRouterModel,
+) -> xai_grok_sampler::config::OpenRouterCapabilities {
+    let known = model.supported_parameters.is_some();
+    xai_grok_sampler::config::OpenRouterCapabilities {
+        supports_tools: known.then(|| model.supports_tools()),
+        supports_reasoning: (known || !model.reasoning.supported_efforts.is_empty())
+            .then(|| model.supports_reasoning()),
+        lightest_reasoning_effort: lightest_effort(&model),
+        image_input: (!model.architecture.input_modalities.is_empty())
+            .then(|| model.supports_images()),
+        max_output_tokens: model
+            .top_provider
+            .max_completion_tokens
+            .filter(|limit| *limit > 0),
+        supported_parameters: model.supported_parameters,
+        supported_efforts: model.reasoning.supported_efforts,
+    }
 }
 
 /// The least of the efforts `model` lists that crok knows.
@@ -1059,6 +1086,23 @@ mod tests {
             let _deepseek = EnvGuard::set("DEEPSEEK_API_KEY", "fixture");
             assert_eq!(state(&cfg), CatalogAtStart::FetchFirst);
         }
+
+        // A recently copied cache can already be expired.
+        let copied = tempfile::tempdir().unwrap();
+        save_list(
+            copied.path(),
+            OPENROUTER_CACHE_FILE,
+            list(),
+            Duration::from_secs(7200),
+        );
+        std::fs::File::open(copied.path().join(OPENROUTER_CACHE_FILE))
+            .unwrap()
+            .set_modified(std::time::SystemTime::now())
+            .unwrap();
+        assert_eq!(
+            catalog_at_start_in(&cfg, copied.path()),
+            CatalogAtStart::RefreshBehind
+        );
 
         // A saved list that cannot be read is no list.
         let broken = tempfile::tempdir().unwrap();
@@ -1924,6 +1968,33 @@ mod tests {
     }
 
     #[test]
+    fn openrouter_unknown_capabilities_are_distinct_from_explicit_exclusions() {
+        let capabilities = |row| catalog_capabilities(serde_json::from_value(row).unwrap());
+        let sparse = capabilities(serde_json::json!({"id":"future/unknown"}));
+        assert_eq!(sparse.supports_tools, None);
+        assert_eq!(sparse.supports_reasoning, None);
+        assert_eq!(sparse.image_input, None);
+        let text = capabilities(serde_json::json!({
+            "id":"future/text", "supported_parameters":[],
+            "architecture":{"input_modalities":["text"]}
+        }));
+        assert_eq!(text.supports_tools, Some(false));
+        assert_eq!(text.supports_reasoning, Some(false));
+        assert_eq!(text.image_input, Some(false));
+        let chat = capabilities(serde_json::json!({
+            "id":"future/chat", "supported_parameters":["tools","reasoning"],
+            "architecture":{"input_modalities":["text","image"]},
+            "reasoning":{"supported_efforts":["high","low","unknown"]},
+            "top_provider":{"max_completion_tokens":1024}
+        }));
+        assert_eq!(chat.supports_tools, Some(true));
+        assert_eq!(chat.supports_reasoning, Some(true));
+        assert_eq!(chat.image_input, Some(true));
+        assert_eq!(chat.lightest_reasoning_effort, Some(ReasoningEffort::Low));
+        assert_eq!(chat.max_output_tokens, Some(1024));
+    }
+
+    #[test]
     fn capabilities_come_from_each_providers_own_list() {
         assert_eq!(image_support(&ApiBackend::Glm, "glm-5.3"), Some(false));
         assert_eq!(image_support(&ApiBackend::Glm, "glm-5.3-flash"), Some(true));
@@ -1942,11 +2013,20 @@ mod tests {
             ApiBackend::OpenAiCodex,
         ] {
             assert_eq!(image_support(&backend, "glm-5.3"), None);
-            assert_eq!(tool_support(&backend, "glm-5.3"), None);
+            assert_eq!(
+                openrouter_capabilities(&backend, "glm-5.3").supports_tools,
+                None
+            );
         }
         // Tools are never withheld from DeepSeek or GLM models: all of theirs take them.
-        assert_eq!(tool_support(&ApiBackend::DeepSeek, "deepseek-v4-pro"), None);
-        assert_eq!(tool_support(&ApiBackend::Glm, "glm-5.3"), None);
+        assert_eq!(
+            openrouter_capabilities(&ApiBackend::DeepSeek, "deepseek-v4-pro").supports_tools,
+            None
+        );
+        assert_eq!(
+            openrouter_capabilities(&ApiBackend::Glm, "glm-5.3").supports_tools,
+            None
+        );
     }
 
     #[test]

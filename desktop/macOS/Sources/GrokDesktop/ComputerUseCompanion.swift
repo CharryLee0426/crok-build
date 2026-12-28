@@ -438,7 +438,7 @@ final class ComputerUseController: ObservableObject, ComputerLiveHost {
     }
 
     func stopLiveSession() {
-        let wasStarting = liveStartup != nil
+        let wasRunning = liveSession != nil || fastPlanner != nil || liveStartup != nil
         liveStartup?.cancel()
         liveStartup = nil
         if let planner = fastPlanner {
@@ -453,7 +453,9 @@ final class ComputerUseController: ObservableObject, ComputerLiveHost {
         liveBackendLabel = ""
         liveMuted = false
         overlay.model.setMicLevel(0)
-        if overlay.model.state == .listening || (wasStarting && overlay.model.state == .thinking) {
+        let state = overlay.model.state
+        if state == .listening || (wasRunning && (state == .thinking || state == .working)) {
+            overlay.model.cancelMotion()
             overlay.model.set(state: .idle, text: "")
         }
     }
@@ -560,7 +562,7 @@ final class ComputerUseController: ObservableObject, ComputerLiveHost {
         // 2. Active Persistent Live WebSocket Session (Gemini Live / OpenAI Realtime)
         if let live = liveSession, live.isConnected {
             beginRun(title: trimmed)
-            overlay.model.set(state: .working, text: L10n.t("device_state_working", "Working"))
+            overlay.model.set(state: .thinking, text: ComputerBuddyState.thinking.word)
             Task { @MainActor [weak self] in
                 await live.sendText(trimmed)
                 self?.finishCurrentRun(landed: true)
@@ -792,7 +794,10 @@ final class ComputerUseController: ObservableObject, ComputerLiveHost {
 
     private func handleObserve(params: [String: Any]) async throws -> [String: Any] {
         let includeElements = (params["include_elements"] as? Bool) ?? true
-        overlay.model.set(state: .working, text: L10n.t("device_state_observing", "Looking…"))
+        // A standalone observation has no matching "done" RPC. Release its
+        // indicator on every exit, including capture failure and cancellation.
+        let finishObservation = overlay.model.beginObservation()
+        defer { finishObservation() }
 
         let cap = try await ensureCapturer()
         let frame = await cap.captureFreshFrame()

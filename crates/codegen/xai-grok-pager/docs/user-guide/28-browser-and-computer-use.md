@@ -71,7 +71,9 @@ Pages cannot stop the work with a dialog: alerts are accepted, confirmations and
 
 ## The Computer (macOS)
 
-The `computer` tool brings a Skydive / Freefall-style desktop companion and automation engine to both **Crok Desktop** and the **terminal TUI** (macOS only). It sees live screen frames, reads Accessibility `#N` UI element tables, executes zero-LLM instant commands, renders a floating 60 Hz companion cursor and guide markup on screen, and gives you instant user-priority control with a global **Esc × 2** kill switch.
+The `computer` tool brings a Skydive / Freefall-style desktop companion and automation engine to both **Crok Desktop** and the **terminal TUI** (macOS only). It sees live screen frames, reads Accessibility `#N` UI element tables, executes zero-LLM instant commands, draws guides on screen, and gives you instant user-priority control with a global **Esc × 2** kill switch.
+
+The orange companion cursor appears while Crok works, including when it points to a target or draws a guide. You can leave Computer Use enabled without a second cursor following your mouse. Status messages and approval controls remain available.
 
 ### Four Execution Modes
 
@@ -204,7 +206,7 @@ drawings_visible = true                # let the model see its own guide drawing
 stale_ms = 1500                        # drop actions on frames older than this when local pixels changed
 app_notes = true                       # include per-app hints from $CROK_HOME/computer-app-notes.json
 show_companion = true                  # floating Skydive teardrop companion overlay (Crok Desktop)
-follow_cursor = true                   # companion rests near pointer when idle (Crok Desktop)
+follow_cursor = true                   # status follows pointer between actions (Crok Desktop)
 menu_bar_companion = true              # menu bar icon and quick command popover (Crok Desktop)
 ```
 

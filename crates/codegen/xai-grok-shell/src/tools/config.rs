@@ -207,9 +207,7 @@ impl ShellToolsetConfig {
     /// Optionally layers sampling credentials onto the web search config.
     pub fn new(base: Option<Self>, sampling_config: Option<SamplerConfig>) -> Self {
         let default_base = SamplerConfig {
-            supports_tools: None,
-            supports_reasoning: None,
-            lightest_reasoning_effort: None,
+            openrouter: Default::default(),
             supports_images: None,
             anthropic: None,
             api_key: None,

@@ -823,16 +823,20 @@ fn build_fast_stream_request_body(
                     }
                 }));
             }
-            serde_json::json!({
+            let mut body = serde_json::json!({
                 "model": endpoint.model,
                 "stream": true,
                 "max_tokens": 450,
-                "temperature": 0.1,
                 "messages": [
                     { "role": "system", "content": system_prompt },
                     { "role": "user", "content": content }
                 ]
-            })
+            });
+            // Some OpenRouter routes require their own fixed temperature.
+            if endpoint.provider_name != "openrouter" {
+                body["temperature"] = serde_json::json!(0.1);
+            }
+            body
         }
         FastStreamApiFormat::AnthropicMessages => {
             let mut content = Vec::new();
@@ -1753,6 +1757,31 @@ mod tests {
             ("openrouter/auto", "openrouter/auto"),
         ] {
             assert_eq!(openrouter_fast_model(Some(configured)), expected);
+        }
+    }
+
+    #[test]
+    fn openrouter_fast_stream_leaves_sampling_to_the_routed_model() {
+        for provider in ["openrouter", "openai"] {
+            let endpoint = FastStreamEndpoint {
+                provider_name: provider.into(),
+                api_format: FastStreamApiFormat::OpenAICompatible,
+                url: "https://unused.invalid".into(),
+                api_key: "unused".into(),
+                model: "moonshotai/kimi-k3.2-flash".into(),
+                extra_headers: vec![],
+            };
+            let body = build_fast_stream_request_body(
+                &endpoint,
+                "system",
+                "goal",
+                Some("AA=="),
+                "image/jpeg",
+            );
+            assert_eq!(body.get("temperature").is_some(), provider != "openrouter");
+            assert_eq!(body["model"], endpoint.model);
+            assert_eq!(body["stream"], true);
+            assert_eq!(body["messages"][1]["content"][1]["type"], "image_url");
         }
     }
 

@@ -3,11 +3,11 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex, PoisonError};
 
+use crate::config::OpenRouterCapabilities;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::{Value, json};
 use xai_grok_sampling_types::{
-    AnthropicOptions, ApiBackend, PromptCacheTtl, ReasoningEffort, Result, SamplingError, messages,
-    rs,
+    AnthropicOptions, ApiBackend, PromptCacheTtl, Result, SamplingError, messages, rs,
 };
 
 /// Codex's sticky-routing token. The first response of a turn carries it; every later request of
@@ -175,15 +175,6 @@ pub(crate) fn prepare_codex_request(body: &mut Value) {
 /// OpenRouter's documented limit for `session_id`.
 const OPENROUTER_SESSION_ID_MAX_CHARS: usize = 256;
 
-/// How an OpenRouter model reasons, from the catalog.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct OpenRouterReasoning {
-    /// Whether the model reasons; `None` when the catalog doesn't say, which is taken to mean it may.
-    pub(crate) supported: Option<bool>,
-    /// The least effort the model takes.
-    pub(crate) lightest_effort: Option<ReasoningEffort>,
-}
-
 /// The least output a request to a model that reasons is given on OpenRouter. The reasoning is
 /// spent from the same budget, and some models (Muse Spark) cannot be told not to reason, so a call
 /// sized for its answer alone (a session title asks for 100 tokens) ends before it answers.
@@ -193,25 +184,53 @@ const OPENROUTER_REASONING_MIN_TOKENS: u64 = 4096;
 /// `context_window` is the model's, from the catalog; `0` (unknown) leaves `max_tokens` as it is.
 pub(crate) fn prepare_openrouter_request(
     body: &mut Value,
-    supports_tools: Option<bool>,
     cache_key: Option<&str>,
     context_window: u64,
-    reasoning: OpenRouterReasoning,
+    capabilities: &OpenRouterCapabilities,
 ) {
     let Some(body) = body.as_object_mut() else {
         return;
     };
-    if let Some(effort) = body.remove("reasoning_effort") {
+    if let Some(effort) = body.remove("reasoning_effort")
+        && capabilities.supports_reasoning != Some(false)
+        && (capabilities.supported_efforts.is_empty()
+            || capabilities
+                .supported_efforts
+                .iter()
+                .any(|name| Some(name.as_str()) == effort.as_str()))
+    {
         body.insert("reasoning".into(), json!({"effort": effort}));
     }
     body.remove("search_parameters");
-    if supports_tools == Some(false) {
+    if capabilities.supports_tools == Some(false) {
         for key in ["tools", "tool_choice", "parallel_tool_calls"] {
             body.remove(key);
         }
     }
     ask_for_forced_tool_in_words(body);
-    leave_room_to_reason(body, reasoning);
+    if let Some(parameters) = &capabilities.supported_parameters {
+        // A provider may accept tools but reject an explicit tool_choice.
+        // Never turn a caller's "none" into permission to call a tool.
+        for key in [
+            "temperature",
+            "top_p",
+            "frequency_penalty",
+            "presence_penalty",
+            "tool_choice",
+            "parallel_tool_calls",
+        ] {
+            if parameters.iter().any(|p| p == key) {
+                continue;
+            }
+            if key == "tool_choice" && body.get(key).and_then(Value::as_str) == Some("none") {
+                body.remove("tools");
+                body.remove("parallel_tool_calls");
+            }
+            body.remove(key);
+        }
+    }
+    leave_room_to_reason(body, capabilities);
+    prepare_chat_images(body, capabilities.image_input);
     // Without a session OpenRouter pins a provider only after it has seen a cache hit, so the first
     // requests of a conversation can land on providers that each keep their own cache.
     // OpenAI and Meta route on `prompt_cache_key` themselves.
@@ -245,6 +264,77 @@ pub(crate) fn prepare_openrouter_request(
     }
     hold_to_learned_output_limit(body);
     fit_output_to_context(body, context_window);
+}
+
+/// Make one conservative retry when a route rejects sampling options. The
+/// public catalog describes a model, not every endpoint that may serve it.
+/// Keep the model, tool contract, history and signed reasoning intact.
+pub(crate) fn relax_openrouter_options(body: &mut Value, message: &str) -> bool {
+    let Some(body) = body.as_object_mut() else {
+        return false;
+    };
+    let text = message.trim().to_ascii_lowercase();
+    let opaque = text.rsplit(": ").next() == Some("provider returned error");
+    // A model switch or restored history can contain a tool call made
+    // without reasoning. Never invent the missing thought or signature.
+    if text.contains("reasoning_content")
+        && ["missing", "required", "must be passed"]
+            .iter()
+            .any(|term| text.contains(term))
+        && body.get("reasoning") != Some(&json!({"enabled":false}))
+    {
+        body.insert("reasoning".into(), json!({"enabled":false}));
+        return true;
+    }
+    if !opaque
+        && (![
+            "unsupported",
+            "not support",
+            "invalid",
+            "only",
+            "not allowed",
+            "must be",
+            "must equal",
+            "fixed",
+            "not permitted",
+            "not available",
+        ]
+        .iter()
+        .any(|term| text.contains(term))
+            || xai_grok_sampling_types::is_context_length_error(message))
+    {
+        return false;
+    }
+    let mut changed = false;
+    for key in [
+        "temperature",
+        "top_p",
+        "frequency_penalty",
+        "presence_penalty",
+        "reasoning",
+        "parallel_tool_calls",
+        "prompt_cache_key",
+        "tool_choice",
+    ] {
+        if key == "tool_choice" && body.get(key).and_then(Value::as_str) != Some("auto") {
+            continue;
+        }
+        if (opaque || text.contains(key)) && body.remove(key).is_some() {
+            changed = true;
+        }
+    }
+    // Some routes hide their true output ceiling. Never raise a caller's
+    // budget or teach the shared limit cache a guessed value.
+    if opaque
+        && body
+            .get("max_tokens")
+            .and_then(Value::as_u64)
+            .is_some_and(|n| n > 8192)
+    {
+        body.insert("max_tokens".into(), json!(8192));
+        changed = true;
+    }
+    changed
 }
 
 /// The name a model's learned output limit is kept under: the picker's id for the model.
@@ -514,17 +604,28 @@ fn tool_call_instruction(name: Option<&str>) -> String {
 /// Such a call is sized for its answer alone, so it is given [`OPENROUTER_REASONING_MIN_TOKENS`],
 /// and unless it names an effort it asks for the least the model takes: left to the model's
 /// default, Muse Spark spent over 1,000 tokens reasoning about a session title.
-fn leave_room_to_reason(body: &mut serde_json::Map<String, Value>, reasoning: OpenRouterReasoning) {
+fn leave_room_to_reason(
+    body: &mut serde_json::Map<String, Value>,
+    capabilities: &OpenRouterCapabilities,
+) {
     let short = body
         .get("max_tokens")
         .and_then(Value::as_u64)
         .is_some_and(|limit| limit < OPENROUTER_REASONING_MIN_TOKENS);
-    if !short || reasoning.supported == Some(false) {
+    if !short || capabilities.supports_reasoning == Some(false) {
         return;
     }
-    body.insert("max_tokens".into(), json!(OPENROUTER_REASONING_MIN_TOKENS));
+    let floor =
+        OPENROUTER_REASONING_MIN_TOKENS.min(capabilities.max_output_tokens.unwrap_or(u64::MAX));
+    if body
+        .get("max_tokens")
+        .and_then(Value::as_u64)
+        .is_some_and(|n| n < floor)
+    {
+        body.insert("max_tokens".into(), json!(floor));
+    }
     if !body.contains_key("reasoning")
-        && let Some(effort) = reasoning.lightest_effort
+        && let Some(effort) = capabilities.lightest_reasoning_effort
     {
         body.insert("reasoning".into(), json!({"effort": effort}));
     }
@@ -1122,52 +1223,62 @@ pub(crate) fn prepare_dialect_request(
             body.remove("presence_penalty");
         }
     }
-    let model = body
-        .get("model")
-        .and_then(Value::as_str)
-        .unwrap_or("This model")
-        .to_owned();
     if let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) {
-        let mut prepared = Vec::with_capacity(messages.len());
-        // Images a tool returned, waiting for the end of its run of results.
-        let mut tool_images: Vec<Value> = Vec::new();
-        for mut message in std::mem::take(messages) {
-            let role = message
-                .get("role")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned();
-            if role != "tool" {
-                flush_tool_images(&mut prepared, &mut tool_images);
-            }
+        for message in messages {
             if let Some(message) = message.as_object_mut() {
                 message.remove("model_id");
                 if dialect == ChatDialect::Meta {
                     // Chat Completions carries no reasoning across turns, and the field is not one Meta takes.
                     message.remove("reasoning_content");
                 }
-                if reasoning_required && role == "assistant" {
+                if reasoning_required
+                    && message.get("role").and_then(Value::as_str) == Some("assistant")
+                {
                     message
                         .entry("reasoning_content")
                         .or_insert_with(|| json!(""));
                 }
-                if let Some(content) = message.get_mut("content") {
-                    let images =
-                        take_images(content, role != "user" || supports_images == Some(false));
-                    if supports_images == Some(false) {
-                        if !images.is_empty() {
-                            append_text(
-                                content,
-                                &format!(
-                                    "[{} image(s) left out: {model} reads text only.]",
-                                    images.len()
-                                ),
-                            );
-                        }
-                    } else {
-                        // Only a user message may carry images.
-                        tool_images.extend(images);
-                    }
+            }
+        }
+    }
+    prepare_chat_images(body, supports_images);
+}
+
+/// Chat providers commonly accept images only in user messages. Keep tool
+/// results contiguous so every tool_call_id still follows its assistant turn.
+fn prepare_chat_images(body: &mut serde_json::Map<String, Value>, supports_images: Option<bool>) {
+    let model = body
+        .get("model")
+        .and_then(Value::as_str)
+        .unwrap_or("This model")
+        .to_owned();
+    if let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) {
+        if !messages
+            .iter()
+            .any(|msg| msg.get("content").is_some_and(Value::is_array))
+        {
+            return;
+        }
+        let mut prepared = Vec::with_capacity(messages.len());
+        let mut tool_images = Vec::new();
+        for mut message in std::mem::take(messages) {
+            let role = message.get("role").and_then(Value::as_str);
+            if role != Some("tool") {
+                flush_tool_images(&mut prepared, &mut tool_images);
+            }
+            let remove = role != Some("user") || supports_images == Some(false);
+            if let Some(content) = message.get_mut("content") {
+                let images = take_images(content, remove);
+                if supports_images != Some(false) {
+                    tool_images.extend(images);
+                } else if !images.is_empty() {
+                    append_text(
+                        content,
+                        &format!(
+                            "[{} image(s) left out: {model} reads text only.]",
+                            images.len()
+                        ),
+                    );
                 }
             }
             prepared.push(message);
@@ -1488,14 +1599,120 @@ mod tests {
         let mut body = json!({"messages":[],"tools":[{"type":"function"}],"tool_choice":"auto","parallel_tool_calls":true});
         prepare_openrouter_request(
             &mut body,
-            Some(false),
             None,
             0,
-            OpenRouterReasoning::default(),
+            &OpenRouterCapabilities {
+                supports_tools: Some(false),
+                ..Default::default()
+            },
         );
         assert!(body.get("tools").is_none());
         assert!(body.get("tool_choice").is_none());
         assert!(body.get("parallel_tool_calls").is_none());
+    }
+
+    #[test]
+    fn openrouter_new_models_use_only_advertised_options_without_dropping_tools() {
+        let caps = OpenRouterCapabilities {
+            supports_tools: Some(true),
+            supports_reasoning: Some(true),
+            supported_parameters: Some(vec!["tools".into(), "reasoning".into(), "top_p".into()]),
+            supported_efforts: vec!["high".into()],
+            max_output_tokens: Some(1024),
+            ..Default::default()
+        };
+        let mut body = title_request();
+        body["model"] = json!("future/chat:free");
+        body["reasoning_effort"] = json!("none");
+        body["top_p"] = json!(0.9);
+        prepare_openrouter_request(&mut body, None, 4096, &caps);
+        assert_eq!(body["tools"], title_request()["tools"]);
+        assert_eq!(body["max_tokens"], 1024);
+        assert_eq!(body["top_p"], 0.9);
+        for key in [
+            "temperature",
+            "reasoning_effort",
+            "reasoning",
+            "tool_choice",
+        ] {
+            assert!(body.get(key).is_none(), "{key}");
+        }
+        assert!(
+            body["messages"][1]["content"]
+                .as_str()
+                .unwrap()
+                .contains("session_title")
+        );
+        let mut forbidden = title_request();
+        forbidden["tool_choice"] = json!("none");
+        forbidden["reasoning_effort"] = json!("high");
+        prepare_openrouter_request(&mut forbidden, None, 0, &caps);
+        assert!(forbidden.get("tools").is_none());
+        assert_eq!(forbidden["reasoning"]["effort"], "high");
+    }
+
+    #[test]
+    fn openrouter_preserves_tool_order_and_signed_reasoning_across_image_adaptation() {
+        for vision in [Some(false), Some(true), None] {
+            let mut body = with_images();
+            let details = json!([{"type":"reasoning.encrypted","data":"signed"}]);
+            body["messages"][1]["reasoning_details"] = details.clone();
+            body["messages"][1]["reasoning_content"] = json!("summary");
+            body["reasoning_effort"] = json!("high");
+            let caps = OpenRouterCapabilities {
+                image_input: vision,
+                supports_reasoning: Some(false),
+                ..Default::default()
+            };
+            prepare_openrouter_request(&mut body, None, 0, &caps);
+            assert!(body.get("reasoning").is_none());
+            assert_eq!(body["messages"][1]["reasoning_details"], details);
+            assert!(body["messages"][1].get("reasoning").is_none());
+            assert_eq!(body["messages"][2]["tool_call_id"], "call-1");
+            assert_eq!(body["messages"][3]["tool_call_id"], "call-2");
+            assert!(body["messages"][2]["content"].is_string());
+            if vision == Some(false) {
+                assert!(!body.to_string().contains("base64"));
+                assert!(
+                    body["messages"][0]["content"]
+                        .as_str()
+                        .unwrap()
+                        .contains("reads text only")
+                );
+            } else {
+                assert_eq!(body["messages"][4]["role"], "user");
+                assert_eq!(body["messages"][4]["content"].as_array().unwrap().len(), 3);
+            }
+        }
+    }
+
+    #[test]
+    fn openrouter_missing_reasoning_on_old_tool_calls_uses_non_thinking_retry() {
+        let mut body = with_images();
+        body["reasoning"] = json!({"effort":"high"});
+        let history = body["messages"].clone();
+        let rejection =
+            "thinking is enabled but reasoning_content is missing in assistant tool call message";
+        assert!(relax_openrouter_options(&mut body, rejection));
+        assert_eq!(body["reasoning"], json!({"enabled":false}));
+        assert_eq!(body["messages"], history);
+        assert!(!relax_openrouter_options(&mut body, rejection));
+    }
+
+    #[test]
+    fn openrouter_retry_keeps_explicit_constraints_and_is_a_noop_when_unchanged() {
+        let mut body = json!({"model":"p/m","tool_choice":"none","max_tokens":1000,
+            "messages":[],"response_format":{"type":"json_schema"}});
+        let original = body.clone();
+        assert!(!relax_openrouter_options(
+            &mut body,
+            "Provider returned error"
+        ));
+        assert_eq!(body, original);
+        body["temperature"] = json!(0.1);
+        assert!(!relax_openrouter_options(&mut body, "top_p is unsupported"));
+        assert!(relax_openrouter_options(&mut body, "invalid temperature"));
+        assert_eq!(body, original);
     }
 
     /// The session-title request: a forced `session_title` call with a 100-token budget.
@@ -1514,16 +1731,19 @@ mod tests {
         })
     }
 
-    const MUSE_SPARK: OpenRouterReasoning = OpenRouterReasoning {
-        supported: Some(true),
-        lightest_effort: Some(ReasoningEffort::Minimal),
-    };
+    fn muse_spark() -> OpenRouterCapabilities {
+        OpenRouterCapabilities {
+            supports_reasoning: Some(true),
+            lightest_reasoning_effort: Some(xai_grok_sampling_types::ReasoningEffort::Minimal),
+            ..Default::default()
+        }
+    }
 
     #[test]
     fn openrouter_asks_for_a_forced_tool_call_in_words() {
         // Meta's endpoints answer anything but `auto` with a 400.
         let mut body = title_request();
-        prepare_openrouter_request(&mut body, Some(true), None, 0, MUSE_SPARK);
+        prepare_openrouter_request(&mut body, None, 0, &muse_spark());
         assert_eq!(body.get("tool_choice"), Some(&json!("auto")));
         assert_eq!(
             body.pointer("/messages/1/content").and_then(Value::as_str),
@@ -1541,7 +1761,7 @@ mod tests {
         let mut any = title_request();
         any["tool_choice"] = json!("required");
         any["messages"][1]["content"] = json!([{"type": "text", "text": "fix it"}]);
-        prepare_openrouter_request(&mut any, None, None, 0, MUSE_SPARK);
+        prepare_openrouter_request(&mut any, None, 0, &muse_spark());
         assert_eq!(any.get("tool_choice"), Some(&json!("auto")));
         assert_eq!(
             any.pointer("/messages/1/content/1"),
@@ -1551,7 +1771,7 @@ mod tests {
         for choice in ["auto", "none"] {
             let mut free = title_request();
             free["tool_choice"] = json!(choice);
-            prepare_openrouter_request(&mut free, None, None, 0, MUSE_SPARK);
+            prepare_openrouter_request(&mut free, None, 0, &muse_spark());
             assert_eq!(free.get("tool_choice"), Some(&json!(choice)));
             assert_eq!(
                 free.pointer("/messages/1/content"),
@@ -1565,7 +1785,7 @@ mod tests {
     fn openrouter_gives_a_reasoning_model_room_to_answer_a_short_call() {
         // Muse Spark cannot stop reasoning: 100 tokens ended in reasoning with no title.
         let mut body = title_request();
-        prepare_openrouter_request(&mut body, None, None, MILLION_TOKEN_WINDOW, MUSE_SPARK);
+        prepare_openrouter_request(&mut body, None, MILLION_TOKEN_WINDOW, &muse_spark());
         assert_eq!(
             body.get("max_tokens"),
             Some(&json!(OPENROUTER_REASONING_MIN_TOKENS))
@@ -1575,7 +1795,7 @@ mod tests {
         // An effort the caller chose is kept.
         let mut chosen = title_request();
         chosen["reasoning_effort"] = json!("high");
-        prepare_openrouter_request(&mut chosen, None, None, 0, MUSE_SPARK);
+        prepare_openrouter_request(&mut chosen, None, 0, &muse_spark());
         assert_eq!(
             chosen.get("max_tokens"),
             Some(&json!(OPENROUTER_REASONING_MIN_TOKENS))
@@ -1584,7 +1804,7 @@ mod tests {
 
         // A model the catalog doesn't know may reason: it gets the room but no effort.
         let mut unknown = title_request();
-        prepare_openrouter_request(&mut unknown, None, None, 0, OpenRouterReasoning::default());
+        prepare_openrouter_request(&mut unknown, None, 0, &OpenRouterCapabilities::default());
         assert_eq!(
             unknown.get("max_tokens"),
             Some(&json!(OPENROUTER_REASONING_MIN_TOKENS))
@@ -1596,22 +1816,22 @@ mod tests {
     fn openrouter_leaves_the_budget_of_a_long_call_or_a_model_that_does_not_reason() {
         let mut long = title_request();
         long["max_tokens"] = json!(8_192);
-        prepare_openrouter_request(&mut long, None, None, 0, MUSE_SPARK);
+        prepare_openrouter_request(&mut long, None, 0, &muse_spark());
         assert_eq!(long.get("max_tokens"), Some(&json!(8_192)));
         assert!(long.get("reasoning").is_none());
 
         let mut plain = title_request();
-        let no_reasoning = OpenRouterReasoning {
-            supported: Some(false),
-            lightest_effort: None,
+        let no_reasoning = OpenRouterCapabilities {
+            supports_reasoning: Some(false),
+            ..Default::default()
         };
-        prepare_openrouter_request(&mut plain, None, None, 0, no_reasoning);
+        prepare_openrouter_request(&mut plain, None, 0, &no_reasoning);
         assert_eq!(plain.get("max_tokens"), Some(&json!(100)));
         assert!(plain.get("reasoning").is_none());
 
         let mut unlimited = title_request();
         unlimited.as_object_mut().unwrap().remove("max_tokens");
-        prepare_openrouter_request(&mut unlimited, None, None, 0, MUSE_SPARK);
+        prepare_openrouter_request(&mut unlimited, None, 0, &muse_spark());
         assert!(unlimited.get("max_tokens").is_none());
         assert!(unlimited.get("reasoning").is_none());
     }
@@ -1672,10 +1892,9 @@ mod tests {
             let mut body = claude_tool_loop(model);
             prepare_openrouter_request(
                 &mut body,
-                None,
                 Some("session-1"),
                 0,
-                OpenRouterReasoning::default(),
+                &OpenRouterCapabilities::default(),
             );
             assert_eq!(
                 cache_markers(&body),
@@ -1703,7 +1922,7 @@ mod tests {
         let mut first = json!({"model": "anthropic/claude-sonnet-5.5", "messages": [
             {"role": "system", "content": "Be precise."},
             {"role": "user", "content": "Read hello.txt"}]});
-        prepare_openrouter_request(&mut first, None, None, 0, OpenRouterReasoning::default());
+        prepare_openrouter_request(&mut first, None, 0, &OpenRouterCapabilities::default());
         assert_eq!(
             cache_markers(&first),
             ["/messages/0/content/0", "/messages/1/content/0"]
@@ -1716,7 +1935,7 @@ mod tests {
             {"role": "assistant", "content": "", "tool_calls": [
                 {"id": "call-1", "type": "function", "function": {"name": "read", "arguments": "{}"}}]},
             {"role": "tool", "tool_call_id": "call-1", "content": "hello"}]});
-        prepare_openrouter_request(&mut tool_tip, None, None, 0, OpenRouterReasoning::default());
+        prepare_openrouter_request(&mut tool_tip, None, 0, &OpenRouterCapabilities::default());
         assert_eq!(
             cache_markers(&tool_tip),
             ["/messages/1/content/0", "/messages/3"]
@@ -1735,10 +1954,9 @@ mod tests {
             let mut body = claude_tool_loop(model);
             prepare_openrouter_request(
                 &mut body,
-                None,
                 Some("session-1"),
                 0,
-                OpenRouterReasoning::default(),
+                &OpenRouterCapabilities::default(),
             );
             assert!(cache_markers(&body).is_empty(), "{model}");
             assert_eq!(
@@ -1752,13 +1970,7 @@ mod tests {
         // OpenRouter rejects a session id over 256 characters, and an empty one routes nowhere.
         for key in ["", &"k".repeat(257)] {
             let mut body = claude_tool_loop("openai/gpt-5.6-sol");
-            prepare_openrouter_request(
-                &mut body,
-                None,
-                Some(key),
-                0,
-                OpenRouterReasoning::default(),
-            );
+            prepare_openrouter_request(&mut body, Some(key), 0, &OpenRouterCapabilities::default());
             assert!(body.get("session_id").is_none());
             assert!(body.get("prompt_cache_key").is_none());
         }
@@ -1786,10 +1998,9 @@ mod tests {
     fn sent_max_tokens(mut body: Value, context_window: u64) -> Option<u64> {
         prepare_openrouter_request(
             &mut body,
-            None,
             Some("session-1"),
             context_window,
-            OpenRouterReasoning::default(),
+            &OpenRouterCapabilities::default(),
         );
         body.get("max_tokens").and_then(Value::as_u64)
     }

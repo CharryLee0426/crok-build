@@ -783,8 +783,16 @@ final class ComputerLiveSession {
         let t0 = ProcessInfo.processInfo.systemUptime
         switch name {
         case "act", "draw":
+            guard !Task.isCancelled, !host.liveIsStopped else { return ["ok": false, "error": "stopped"] }
             isActing = true
-            defer { isActing = false }
+            host.liveUpdateHUD(state: .working, text: ComputerBuddyState.working.word, latencyMs: nil)
+            defer {
+                isActing = false
+                if !Task.isCancelled && !host.liveIsStopped {
+                    let ms = (ProcessInfo.processInfo.systemUptime - t0) * 1000
+                    host.liveUpdateHUD(state: .listening, text: L10n.t("device_live_listening", "Live — listening"), latencyMs: ms)
+                }
+            }
             let lines = (args["lines"] as? [String] ?? []).prefix(12)
             var summaries: [String] = []
             var allOk = true
@@ -799,8 +807,6 @@ final class ComputerLiveSession {
                 if !res.ok { allOk = false }
                 summaries.append(res.ok ? res.message : (res.error ?? "failed"))
             }
-            let ms = (ProcessInfo.processInfo.systemUptime - t0) * 1000
-            host.liveUpdateHUD(state: .listening, text: L10n.t("device_live_listening", "Live — listening"), latencyMs: ms)
             return ["ok": allOk, "result": summaries.joined(separator: "; ")]
 
         case "find":
@@ -1100,6 +1106,10 @@ final class ComputerFastStreamPlanner {
                     firstActionMs = (ProcessInfo.processInfo.systemUptime - startedAt) * 1000
                 }
                 let res = await host.liveExecuteLine(line, confirmed: false)
+                guard !Task.isCancelled, !host.liveIsStopped else {
+                    stoppedReason = "Stopped"
+                    return false
+                }
                 if res.ok {
                     totalActions += 1
                     turnExecuted += 1
@@ -1211,7 +1221,7 @@ final class ComputerFastStreamPlanner {
         return out
     }
 
-    private static func buildURLRequest(
+    static func buildURLRequest(
         endpoint: ComputerFastStreamEndpoint,
         systemPrompt: String,
         userPrompt: String,
@@ -1245,16 +1255,18 @@ final class ComputerFastStreamPlanner {
                     ],
                 ])
             }
-            body = [
+            var chat: [String: Any] = [
                 "model": endpoint.model,
                 "stream": true,
                 "max_tokens": 450,
-                "temperature": 0.1,
                 "messages": [
                     ["role": "system", "content": systemPrompt],
                     ["role": "user", "content": content],
                 ],
             ]
+            // Some OpenRouter routes require their own fixed temperature.
+            if endpoint.providerName != "openrouter" { chat["temperature"] = 0.1 }
+            body = chat
         case .anthropicMessages:
             var content: [[String: Any]] = []
             if let jpegData {

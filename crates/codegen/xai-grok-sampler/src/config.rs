@@ -32,6 +32,31 @@ pub enum RequestCompression {
     Zstd,
 }
 
+/// One snapshot per request, including subagents and short side calls.
+/// Missing metadata leaves the decision to the router.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OpenRouterCapabilities {
+    /// OpenRouter model catalog capability; `None` preserves provider defaults.
+    #[serde(default)]
+    pub supports_tools: Option<bool>,
+
+    /// Whether the model reasons, from the OpenRouter catalog; `None` when it doesn't say.
+    /// The reasoning is spent from the output budget, so a request with a small one is given more.
+    #[serde(default)]
+    pub supports_reasoning: Option<bool>,
+
+    /// The least reasoning effort the model takes, from the OpenRouter catalog.
+    /// A request with a small output budget and no effort of its own asks for it.
+    #[serde(default)]
+    pub lightest_reasoning_effort: Option<ReasoningEffort>,
+
+    pub image_input: Option<bool>,
+    pub supported_parameters: Option<Vec<String>>,
+    pub supported_efforts: Vec<String>,
+    pub max_output_tokens: Option<u64>,
+}
+
 /// All knobs that control a single sampling request.
 /// Auth is selected separately via `auth_scheme`, while `api_backend` controls only the request/response protocol shape.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -106,19 +131,8 @@ pub struct SamplerConfig {
     #[serde(default)]
     pub supports_backend_search: bool,
 
-    /// OpenRouter model catalog capability; `None` preserves provider defaults.
-    #[serde(default)]
-    pub supports_tools: Option<bool>,
-
-    /// Whether the model reasons, from the OpenRouter catalog; `None` when it doesn't say.
-    /// The reasoning is spent from the output budget, so a request with a small one is given more.
-    #[serde(default)]
-    pub supports_reasoning: Option<bool>,
-
-    /// The least reasoning effort the model takes, from the OpenRouter catalog.
-    /// A request with a small output budget and no effort of its own asks for it.
-    #[serde(default)]
-    pub lightest_reasoning_effort: Option<ReasoningEffort>,
+    #[serde(flatten)]
+    pub openrouter: OpenRouterCapabilities,
 
     /// Whether the model reads images, where its provider's catalog says so (DeepSeek, GLM).
     /// `Some(false)` sends a note in place of each image; `None` sends images as they are.
@@ -184,9 +198,7 @@ impl Default for SamplerConfig {
             attribution_callback: None,
             bearer_resolver: None,
             supports_backend_search: false,
-            supports_tools: None,
-            supports_reasoning: None,
-            lightest_reasoning_effort: None,
+            openrouter: OpenRouterCapabilities::default(),
             supports_images: None,
             anthropic: None,
             compactions_remaining: None,
