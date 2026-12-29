@@ -83,6 +83,7 @@ step "LLM usage backfill tests" python3 observability/grafana-llm/test_backfill.
 step "release library and notes check tests" python3 release/test_release_lib.py
 step "release notes assembly tests" python3 release/notes/test_assemble.py
 step "release workflow plan and eval step tests" python3 .github/scripts/release/test_release_steps.py
+step "macOS runner capacity retry tests" python3 .github/scripts/test_retry_macos.py
 step "build cache tool tests" python3 bin/test_crok_build_cache.py
 step "crok-test and crok-import-grok tests" python3 bin/test_bin_scripts.py
 step "mock model server tests" python3 relay/scripts/test_mock_llm.py

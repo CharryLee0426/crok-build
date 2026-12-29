@@ -12,7 +12,8 @@
 # the way release/publish.sh does it on a Mac, and SHA256SUMS.txt over all the files is signed with the
 # release key, so `crok upgrade` and Check for Updates… install from it. The signing material lives in the
 # "release" environment, which only main may use; release/ci-secrets.sh sets it up. See "Releases" in
-# release/README.md.
+# release/README.md. After completion retry-macos.yml can requeue unassigned Mac jobs.
+# Publish still runs only through this workflow's dependencies and environment.
 name: Release
 
 on:

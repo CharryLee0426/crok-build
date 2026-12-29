@@ -8,7 +8,8 @@
 #
 # Branch protection (.github/rulesets/protect-main.json) requires one check, "All builds" (the last job),
 # so jobs can be added, renamed or split without touching the ruleset. See "Continuous integration" in
-# README.md.
+# README.md. After completion retry-macos.yml can requeue unassigned Mac jobs and this
+# gate together. Keep the gate strict on every attempt.
 name: CI
 
 on:

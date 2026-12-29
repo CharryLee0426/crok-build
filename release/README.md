@@ -59,6 +59,15 @@ dev.chenli.crok.desktop` and `tccutil reset ScreenCapture dev.chenli.crok.deskto
 which the "Protect main" ruleset allows only by merging a pull request. A merge that leaves
 `VERSION` alone releases nothing.
 
+**Mac runner capacity.** [Retry unassigned macOS jobs](../.github/workflows/retry-macos.yml)
+can retry a completed Release up to three times when GitHub could not allocate a
+hosted Mac and no other build failed. The original run keeps its successful artifacts.
+For example, if iOS never got a runner, GitHub retries iOS and then evaluates
+**Publish** with the original dependencies, signing environment and release plan.
+The retry stops if the branch has moved or this version or a newer one has already
+been released. A failed signing or publishing step needs investigation. See the
+retry workflow's summary for its decision and the link to the original run.
+
 **The version.** `VERSION` is the one number every client carries: crok, Crok Desktop for macOS
 and Windows, the web app (Profile › Version) and the iOS and Android apps (Profile, and the
 version the phone's settings show). Most builds read the file; the two that cannot keep a copy:

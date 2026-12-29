@@ -1,0 +1,40 @@
+# GitHub can cancel a queued Mac job before any of its steps run. The rerun API
+# only accepts a completed workflow, so recovery runs separately on Linux.
+name: Retry unassigned macOS jobs
+
+on:
+  workflow_run:
+    workflows: [CI, Release]
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: retry-macos-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  retry:
+    if: >-
+      ${{ github.event.workflow_run.head_repository.full_name == github.repository &&
+          contains(fromJSON('["failure", "cancelled", "timed_out"]'), github.event.workflow_run.conclusion) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+      pull-requests: read
+    steps:
+      # workflow_run has write access. Use only this workflow's trusted default-branch
+      # revision, never a PR checkout, cache, artifact or script from the failed run.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+
+      - name: Check runner allocation and retry eligible jobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/retry_macos.py

@@ -213,6 +213,18 @@ PowerShell)**, which build `crok` and run the
 `make test-tui-pc` suites, and **Desktop (Windows)**, which runs the Windows app's
 typecheck, unit, component and end-to-end tests and packages it.
 
+[Retry unassigned macOS jobs](.github/workflows/retry-macos.yml) watches **CI** and
+**Release** once the workflow is on the default branch. When GitHub explicitly reports
+that it could not assign a hosted Mac, a Linux job requests **Re-run failed jobs**.
+This preserves successful builds and reruns their failed peers and downstream checks.
+The wait is one, two and four minutes for attempts 1, 2 and 3. Manual reruns count
+towards the four-attempt limit. The original run shows the new attempt.
+
+The retry requires a current branch or open pull request in this repository. A queue
+warning alone, a manual cancellation or another build or test failure prevents a
+retry. **All builds** still has to pass. See [the release guide](release/README.md)
+for how this affects publication.
+
 The ruleset is kept in
 [`.github/rulesets/protect-main.json`](.github/rulesets/protect-main.json).
 Apply it as a repository admin, to a new repository or after changing the file
